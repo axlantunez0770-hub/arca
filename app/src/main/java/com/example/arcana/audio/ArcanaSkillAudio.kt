@@ -1005,6 +1005,145 @@ class ArcanaSkillAudio(
         runCatching { track.release() }
     }
 
+    // ---------------- MEZCLA IMPERFECTA ----------------
+
+    /** 1. Todas las manos convergen simultáneamente al centro. */
+    fun playMezclaGather(eventKey: String? = null) {
+        if (!canPlay("mezcla_gather", 320L, eventKey)) return
+        val vol = effectiveVolume(0.38f)
+        if (vol <= 0f) return
+        playEagleWingBurst(durationMs = 460, volume = vol * 0.9f, flaps = 2, pitchFactor = 1.15f, rising = true)
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 293.66, freqEnd = 440.0, durationMs = 280, delayMs = 40, harmonic = 0.24f, gain = 0.52f, softWave = true),
+                ToneSpec(freqStart = 349.23, freqEnd = 523.25, durationMs = 240, delayMs = 150, harmonic = 0.20f, gain = 0.45f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 2. Ráfaga mágica de cartas barajándose en el centro. */
+    fun playMezclaShuffle(eventKey: String? = null) {
+        if (!canPlay("mezcla_shuffle", 450L, eventKey)) return
+        val vol = effectiveVolume(0.36f)
+        if (vol <= 0f) return
+        playEagleWingBurst(durationMs = 820, volume = vol * 0.78f, flaps = 5, pitchFactor = 1.32f, rising = true)
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 440.0, freqEnd = 493.88, durationMs = 110, delayMs = 0, harmonic = 0.22f, gain = 0.42f, softWave = true),
+                ToneSpec(freqStart = 523.25, freqEnd = 587.33, durationMs = 110, delayMs = 180, harmonic = 0.22f, gain = 0.44f, softWave = true),
+                ToneSpec(freqStart = 493.88, freqEnd = 659.25, durationMs = 120, delayMs = 360, harmonic = 0.24f, gain = 0.46f, softWave = true),
+                ToneSpec(freqStart = 587.33, freqEnd = 783.99, durationMs = 160, delayMs = 540, harmonic = 0.26f, gain = 0.52f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 3. Redistribución aleatoria desde el centro hacia cada asiento. */
+    fun playMezclaRedistribute(eventKey: String? = null) {
+        if (!canPlay("mezcla_redist", 350L, eventKey)) return
+        val vol = effectiveVolume(0.38f)
+        if (vol <= 0f) return
+        playEagleWingBurst(durationMs = 520, volume = vol * 0.85f, flaps = 3, pitchFactor = 1.05f, rising = false)
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 659.25, freqEnd = 523.25, durationMs = 200, delayMs = 0, harmonic = 0.20f, gain = 0.54f),
+                ToneSpec(freqStart = 587.33, freqEnd = 783.99, durationMs = 260, delayMs = 140, harmonic = 0.24f, gain = 0.58f)
+            ),
+            volume = vol
+        )
+    }
+
+    // ---------------- BAJO CERO ----------------
+
+    /** Congelación glacial: ráfaga helada + cristales agudos al impactar al afectado. */
+    fun playBajoCeroFreeze(eventKey: String? = null) {
+        if (!canPlay("bajo_cero_freeze", 450L, eventKey)) return
+        val vol = effectiveVolume(0.42f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 1174.66, freqEnd = 1760.0, durationMs = 260, delayMs = 0, harmonic = 0.14f, gain = 0.58f, softWave = true),
+                ToneSpec(freqStart = 1567.98, freqEnd = 2093.0, durationMs = 310, delayMs = 150, harmonic = 0.12f, gain = 0.52f),
+                ToneSpec(freqStart = 880.0, freqEnd = 523.25, durationMs = 380, delayMs = 360, harmonic = 0.18f, gain = 0.46f, softWave = true),
+                ToneSpec(freqStart = 1396.91, freqEnd = 1975.53, durationMs = 280, delayMs = 420, harmonic = 0.10f, gain = 0.48f)
+            ),
+            volume = vol
+        )
+    }
+
+    // ---------------- DALTONISMO GLOBAL ----------------
+
+    /** 1. Aparición de la rueda cromática de los 4 colores. */
+    fun playDaltonismoAppear(eventKey: String? = null) {
+        if (!canPlay("dalt_appear", 400L, eventKey)) return
+        val vol = effectiveVolume(0.34f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 392.0, freqEnd = 493.88, durationMs = 180, delayMs = 0, harmonic = 0.25f, gain = 0.55f),
+                ToneSpec(freqStart = 493.88, freqEnd = 587.33, durationMs = 180, delayMs = 70, harmonic = 0.22f, gain = 0.50f),
+                ToneSpec(freqStart = 587.33, freqEnd = 739.99, durationMs = 220, delayMs = 140, harmonic = 0.20f, gain = 0.45f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 2. Giro acelerado antes de fundirse los pigmentos. */
+    fun playDaltonismoSpin(eventKey: String? = null) {
+        if (!canPlay("dalt_spin", 450L, eventKey)) return
+        val vol = effectiveVolume(0.30f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 329.63, freqEnd = 659.25, durationMs = 520, delayMs = 0, harmonic = 0.30f, gain = 0.55f, softWave = true),
+                ToneSpec(freqStart = 493.88, freqEnd = 987.77, durationMs = 520, delayMs = 40, harmonic = 0.20f, gain = 0.36f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 3. Fusión orgánica de pintura mezclada. */
+    fun playDaltonismoMix(eventKey: String? = null) {
+        if (!canPlay("dalt_mix", 450L, eventKey)) return
+        val vol = effectiveVolume(0.38f)
+        if (vol <= 0f) return
+        playEagleWingBurst(durationMs = 420, volume = vol * 0.72f, flaps = 2, pitchFactor = 0.88f, rising = false)
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 523.25, freqEnd = 349.23, durationMs = 360, delayMs = 0, harmonic = 0.28f, gain = 0.58f, softWave = true),
+                ToneSpec(freqStart = 783.99, freqEnd = 466.16, durationMs = 340, delayMs = 60, harmonic = 0.18f, gain = 0.42f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 4. Restauración de los colores reales cuando expira Daltonismo Global. */
+    fun playDaltonismoEnd(eventKey: String? = null) {
+        if (!canPlay("dalt_end", 600L, eventKey)) return
+        val vol = effectiveVolume(0.34f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 440.0, freqEnd = 523.25, durationMs = 190, delayMs = 0, harmonic = 0.18f, gain = 0.52f),
+                ToneSpec(freqStart = 554.37, freqEnd = 659.25, durationMs = 200, delayMs = 95, harmonic = 0.18f, gain = 0.54f),
+                ToneSpec(freqStart = 659.25, freqEnd = 880.0, durationMs = 300, delayMs = 190, harmonic = 0.22f, gain = 0.58f)
+            ),
+            volume = vol
+        )
+    }
+
+    // ---------------- TRANSICIÓN DE ALMA (TURNO) ----------------
+
+    /** Transición visual silenciosa: se eliminó el sonido agudo de cambio de turno. */
+    fun playSoulAppear(eventKey: String? = null) { /* Intencionalmente silencioso */ }
+
+    /** Transición visual silenciosa: se eliminó el sonido agudo de cambio de turno. */
+    fun playSoulTravel(eventKey: String? = null) { /* Intencionalmente silencioso */ }
+
+    /** Transición visual silenciosa: se eliminó el sonido agudo de cambio de turno. */
+    fun playSoulTransfer(eventKey: String? = null) { /* Intencionalmente silencioso */ }
+
     fun stopAll() {
         val snapshot = activeTracks.toList()
         activeTracks.clear()

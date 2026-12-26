@@ -2203,5 +2203,137 @@ class ArcanaEngineTest {
         assertEquals(SkillId.DIVIDE_Y_VENCERAS, divideEv!!.skillId)
         assertEquals("p2", divideEv.activatorId)
     }
+
+    @Test
+    fun mezclaImperfectaUsesUnlockedPoolPreservesLocksAndConserves112Cards() {
+        for (playerCount in listOf(2, 4, 8)) {
+            var state = ArcanaGameEngine.startNewGame(
+                playersInput = samplePlayers(playerCount),
+                selectedSkillSlots = default16Skills,
+                startingPlayerIndex = 0,
+                direction = TurnDirection.CLOCKWISE,
+                random = Random(100 + playerCount)
+            )
+            // Lock 2 cards on player 1 so locked vs unlocked counts differ
+            val lockedIds = state.players[0].hand.take(2).map { it.id }
+            state = state.copy(
+                lockedCards = lockedIds.map { LockedCardState(it, state.players[0].id, "lock_test") }
+            )
+            val totalUnlocked = state.players.sumOf { p -> p.hand.count { !state.isCardLocked(it.id) } }
+            val expectedBase = totalUnlocked / playerCount
+            val expectedRem = totalUnlocked % playerCount
+
+            val initiated = ArcanaGameEngine.initiateSkillProcedure(state, state.players[0].id, SkillId.MEZCLA_IMPERFECTA, Random(7))
+            if (expectedRem == 0) {
+                assertNull("Sin sobrantes se resuelve directo", initiated.pendingProcedure)
+                assertTrue(DeckFactory.verifyInventory(initiated).isValid)
+                assertTrue(lockedIds.all { id -> initiated.players[0].hand.any { it.id == id } })
+            } else {
+                assertEquals(GamePhase.PROCEDURE_PAUSED, initiated.phase)
+                assertNull("No puede haber ganador mientras Mezcla Imperfecta está pendiente", initiated.winnerId)
+                // Verify incompatible turn actions & victory stay blocked during pending procedure
+                val checked = ArcanaGameEngine.passOrEndTurn(initiated)
+                assertNull(checked.winnerId)
+                assertEquals(GamePhase.PROCEDURE_PAUSED, checked.phase)
+
+                val needFewer = playerCount - expectedRem
+                val fewerIds = state.players.takeLast(needFewer).map { it.id }
+                val resolved = ArcanaGameEngine.resolveMezclaImperfecta(initiated, state.players[0].id, fewerIds, Random(55))
+                assertNull(resolved.pendingProcedure)
+                assertTrue(DeckFactory.verifyInventory(resolved).isValid)
+                // Locked cards stay strictly with original owner
+                assertTrue(lockedIds.all { id -> resolved.players[0].hand.any { it.id == id } })
+                // Unlocked counts match exact engine rule
+                resolved.players.forEach { p ->
+                    val unlockedNow = p.hand.count { !resolved.isCardLocked(it.id) }
+                    val expected = if (p.id in fewerIds) expectedBase else expectedBase + 1
+                    assertEquals("Cantidad desbloqueada incorrecta para ${p.id} ($playerCount jug.)", expected, unlockedNow)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun mezclaImperfectaFallbackExtrasAreNotBiasedToSeatZero() {
+        var state = ArcanaGameEngine.startNewGame(samplePlayers(4), default16Skills, 0, TurnDirection.CLOCKWISE, random = Random(9))
+        // Make total unlocked = 9 (4 players -> base 2, remainder 1 -> only 1 player gets 3)
+        val p0Cards = state.players[0].hand.take(3)
+        val p1Cards = state.players[1].hand.take(2)
+        val p2Cards = state.players[2].hand.take(2)
+        val p3Cards = state.players[3].hand.take(2)
+        val used = (p0Cards + p1Cards + p2Cards + p3Cards).map { it.id }.toSet()
+        val extraToDeck = state.players.flatMap { it.hand }.filterNot { it.id in used }
+        state = state.copy(
+            players = listOf(
+                state.players[0].copy(hand = p0Cards),
+                state.players[1].copy(hand = p1Cards),
+                state.players[2].copy(hand = p2Cards),
+                state.players[3].copy(hand = p3Cards)
+            ),
+            drawPile = state.drawPile + extraToDeck
+        )
+        val extraWinners = mutableSetOf<String>()
+        for (seed in 1..40) {
+            val res = ArcanaGameEngine.resolveMezclaImperfecta(state, state.players[0].id, emptyList(), Random(seed))
+            assertTrue(DeckFactory.verifyInventory(res).isValid)
+            res.players.firstOrNull { it.hand.size == 3 }?.let { extraWinners += it.id }
+        }
+        assertTrue("El reparto extra sin selección no debe favorecer solo al primer asiento: $extraWinners", extraWinners.size >= 3)
+    }
+
+    @Test
+    fun daltonismoGlobalNeverAltersLogicalColorsAndExpiresCleanly() {
+        var state = ArcanaGameEngine.startNewGame(samplePlayers(3), default16Skills, 0, TurnDirection.CLOCKWISE, random = Random(17))
+        val snapshotColorsBefore = state.players.associate { p -> p.id to p.hand.map { it.id to it.color } }
+
+        state = ArcanaGameEngine.initiateSkillProcedure(state, "p1", SkillId.DALTONISMO_GLOBAL, Random(17))
+        val eff = state.activeEffects.firstOrNull { it.type == ActiveEffectType.DALTONISMO_GLOBAL }
+        assertNotNull(eff)
+
+        // All card logical colors remain 100% intact
+        state.players.forEach { p ->
+            assertEquals(snapshotColorsBefore[p.id], p.hand.map { it.id to it.color })
+        }
+
+        // Advance turns until effect expires
+        var turns = 0
+        while (state.activeEffects.any { it.type == ActiveEffectType.DALTONISMO_GLOBAL } && turns < 30) {
+            state = ArcanaGameEngine.advanceToNextTurn(state)
+            turns++
+        }
+        assertTrue("Daltonismo Global debe expirar automáticamente", state.activeEffects.none { it.type == ActiveEffectType.DALTONISMO_GLOBAL })
+        assertTrue(DeckFactory.verifyInventory(state).isValid)
+    }
+
+    @Test
+    fun turnTransferAndMezclaAnimBlockActionsUntilCleared() {
+        val transfer = TurnTransferState(
+            id = 1L,
+            fromPlayerId = "p1",
+            toPlayerId = "p2",
+            direction = TurnDirection.COUNTER_CLOCKWISE,
+            activeColor = CardColor.AZUL,
+            durationMs = 760L
+        )
+        val blockedByTurn = com.example.arcana.ArcanaUiState(activeTurnTransfer = transfer)
+        assertEquals(AnimationPlaybackState.BLOCKING, blockedByTurn.animationPlaybackState)
+
+        val mezcla = MezclaImperfectaAnimState(
+            id = 2L,
+            phase = MezclaImperfectaPhase.SHUFFLE,
+            activatorId = "p1",
+            activatorName = "Jugador 1",
+            preUnlockedCounts = mapOf("p1" to 4, "p2" to 5),
+            postUnlockedCounts = mapOf("p1" to 5, "p2" to 4),
+            lockedCounts = mapOf("p1" to 0, "p2" to 0),
+            totalUnlockedCards = 9
+        )
+        val blockedByMezcla = com.example.arcana.ArcanaUiState(activeMezclaAnim = mezcla)
+        assertEquals(AnimationPlaybackState.BLOCKING, blockedByMezcla.animationPlaybackState)
+
+        val ready = com.example.arcana.ArcanaUiState()
+        assertEquals(AnimationPlaybackState.FINISHED, ready.animationPlaybackState)
+    }
 }
+
 

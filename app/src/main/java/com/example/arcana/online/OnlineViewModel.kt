@@ -26,6 +26,8 @@ data class OnlineUiState(
     val myPrivateHand: List<ArcanaCard> = emptyList(),
     val myActiveRooms: List<OnlineRoomSnapshot> = emptyList(),
     val activeSkillPresentation: SkillPresentationState? = null,
+    val activeTurnTransfer: TurnTransferState? = null,
+    val activeMezclaAnim: MezclaImperfectaAnimState? = null,
     val isBusy: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
@@ -50,6 +52,8 @@ class OnlineViewModel(
     private var actionsJob: Job? = null
     private var botJob: Job? = null
     private var presentationClearJob: Job? = null
+    private var turnTransferClearJob: Job? = null
+    private var mezclaAnimClearJob: Job? = null
     private var hostEngineState: EnCasaGameState? = null
     private var presentationEventSeq = 0L
     private var lastSeenPresentationId = 0L
@@ -156,6 +160,37 @@ class OnlineViewModel(
         }
     }
 
+    fun setLocalPresenceConnected(connected: Boolean) {
+        val room = _uiState.value.room ?: return
+        viewModelScope.launch {
+            repo.setPresenceConnected(room, connected)
+        }
+    }
+
+    fun updateSeatCharacter(
+        seatId: String,
+        characterId: String,
+        updatedName: String,
+        onResult: (String?) -> Unit = {}
+    ) {
+        val room = _uiState.value.room ?: run {
+            onResult("No hay sala activa.")
+            return
+        }
+        viewModelScope.launch {
+            repo.updateSeatCharacterTransactional(room.roomCode, seatId, characterId, updatedName)
+                .onSuccess {
+                    audio.play(ArcanaSfx.SELECT)
+                    onResult(null)
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "No se pudo cambiar el personaje."
+                    _uiState.update { it.copy(errorMessage = msg) }
+                    onResult(msg)
+                }
+        }
+    }
+
     fun removeBot(botId: String) {
         val room = _uiState.value.room ?: return
         viewModelScope.launch {
@@ -230,9 +265,88 @@ class OnlineViewModel(
                         detachRoom()
                         return@collect
                     }
-                    val wasHost = _uiState.value.room?.hostUid == selfUid
+                    val prevSnap = _uiState.value.room
+                    val wasHost = prevSnap?.hostUid == selfUid
                     val isHostNow = snap.hostUid == selfUid
                     _uiState.update { it.copy(room = snap, isConnected = true) }
+
+                    // Trigger authoritative online turn-transfer gate on seat change (with safe timeout clear)
+                    val prevSeatId = prevSnap?.currentSeat?.id
+                    val nextSeatId = snap.currentSeat?.id
+                    if (prevSnap != null &&
+                        prevSnap.roomCode == snap.roomCode &&
+                        prevSnap.status == OnlineRoomStatus.PLAYING &&
+                        snap.status == OnlineRoomStatus.PLAYING &&
+                        prevSeatId != null && nextSeatId != null && prevSeatId != nextSeatId
+                    ) {
+                        val tr = TurnTransferState(
+                            id = ++presentationEventSeq,
+                            fromPlayerId = prevSeatId,
+                            toPlayerId = nextSeatId,
+                            direction = snap.direction,
+                            activeColor = snap.activeColor,
+                            durationMs = 760L
+                        )
+                        blockingPresentationUntilMs = maxOf(blockingPresentationUntilMs, System.currentTimeMillis() + tr.durationMs)
+                        _uiState.update { it.copy(activeTurnTransfer = tr) }
+                        turnTransferClearJob?.cancel()
+                        turnTransferClearJob = viewModelScope.launch {
+                            try {
+                                delay(tr.durationMs.coerceAtLeast(280L))
+                            } finally {
+                                _uiState.update { cur ->
+                                    if (cur.activeTurnTransfer?.id == tr.id) cur.copy(activeTurnTransfer = null) else cur
+                                }
+                            }
+                        }
+                    }
+
+                    // Trigger synchronized Mezcla Imperfecta table animation on ALL online clients
+                    val mezclaCompleted = prevSnap != null &&
+                        prevSnap.roomCode == snap.roomCode &&
+                        prevSnap.pendingProcedurePublic?.type == PendingProcedureType.MEZCLA_IMPERFECTA &&
+                        snap.pendingProcedurePublic == null
+                    if (mezclaCompleted) {
+                        val preLocked = prevSnap!!.players.associate { s -> s.id to prevSnap.lockedCards.count { it.ownerPlayerId == s.id } }
+                        val preUnlocked = prevSnap.players.associate { s -> s.id to (s.handCount - (preLocked[s.id] ?: 0)).coerceAtLeast(0) }
+                        val postUnlocked = snap.players.associate { s -> s.id to (s.handCount - (preLocked[s.id] ?: 0)).coerceAtLeast(0) }
+                        val mezcla = MezclaImperfectaAnimState(
+                            id = ++presentationEventSeq,
+                            phase = MezclaImperfectaPhase.GATHER,
+                            activatorId = prevSnap.pendingProcedurePublic?.activatorPlayerId.orEmpty(),
+                            activatorName = prevSnap.players.find { it.id == prevSnap.pendingProcedurePublic?.activatorPlayerId }?.name ?: "Jugador",
+                            preUnlockedCounts = preUnlocked,
+                            postUnlockedCounts = postUnlocked,
+                            lockedCounts = preLocked,
+                            totalUnlockedCards = preUnlocked.values.sum()
+                        )
+                        blockingPresentationUntilMs = maxOf(blockingPresentationUntilMs, System.currentTimeMillis() + mezcla.totalDurationMs)
+                        _uiState.update { it.copy(activeMezclaAnim = mezcla) }
+                        mezclaAnimClearJob?.cancel()
+                        mezclaAnimClearJob = viewModelScope.launch {
+                            try {
+                                audio.skillAudio.playMezclaGather("on_mz_g_${mezcla.id}")
+                                delay(mezcla.gatherDurationMs)
+                                _uiState.update { cur -> if (cur.activeMezclaAnim?.id == mezcla.id) cur.copy(activeMezclaAnim = mezcla.copy(phase = MezclaImperfectaPhase.SHUFFLE)) else cur }
+                                audio.skillAudio.playMezclaShuffle("on_mz_s_${mezcla.id}")
+                                delay(mezcla.shuffleDurationMs)
+                                _uiState.update { cur -> if (cur.activeMezclaAnim?.id == mezcla.id) cur.copy(activeMezclaAnim = mezcla.copy(phase = MezclaImperfectaPhase.REDISTRIBUTE)) else cur }
+                                audio.skillAudio.playMezclaRedistribute("on_mz_r_${mezcla.id}")
+                                delay(mezcla.redistributeDurationMs)
+                            } finally {
+                                _uiState.update { cur ->
+                                    if (cur.activeMezclaAnim?.id == mezcla.id) cur.copy(activeMezclaAnim = null) else cur
+                                }
+                            }
+                        }
+                    }
+
+                    // Play Daltonismo Global expiry cue on online clients
+                    val prevHadDalt = prevSnap?.activeEffects?.any { it.type == ActiveEffectType.DALTONISMO_GLOBAL } == true
+                    val nowHasDalt = snap.activeEffects.any { it.type == ActiveEffectType.DALTONISMO_GLOBAL }
+                    if (prevHadDalt && !nowHasDalt) {
+                        audio.skillAudio.playDaltonismoEnd("on_dalt_end_${snap.turnNumber}")
+                    }
 
                     // Consume authoritative shared presentation event once per monotonic id on EVERY client
                     val ev = snap.lastPresentationEvent
@@ -539,7 +653,13 @@ class OnlineViewModel(
         direction: TurnDirection? = null,
         flag: Boolean? = null
     ) {
-        val room = _uiState.value.room ?: return
+        val st = _uiState.value
+        val room = st.room ?: return
+        if (type != OnlineActionType.REGISTER_UNO_RESPONSE &&
+            (st.activeTurnTransfer != null || st.activeMezclaAnim != null)
+        ) {
+            return
+        }
         viewModelScope.launch {
             audio.play(ArcanaSfx.SELECT)
             repo.submitAction(room, type, cardIds, targetId, secondTargetId, color, direction, flag)
@@ -555,6 +675,8 @@ class OnlineViewModel(
         actionsJob?.cancel(); actionsJob = null
         botJob?.cancel(); botJob = null
         presentationClearJob?.cancel(); presentationClearJob = null
+        turnTransferClearJob?.cancel(); turnTransferClearJob = null
+        mezclaAnimClearJob?.cancel(); mezclaAnimClearJob = null
         hostEngineState = null
         lastSeenPresentationId = 0L
         blockingPresentationUntilMs = 0L
@@ -564,7 +686,9 @@ class OnlineViewModel(
                 room = null,
                 activeRoomCode = null,
                 myPrivateHand = emptyList(),
-                activeSkillPresentation = null
+                activeSkillPresentation = null,
+                activeTurnTransfer = null,
+                activeMezclaAnim = null
             )
         }
     }

@@ -461,13 +461,11 @@ fun ReversaTableOverlay(
 }
 
 /**
- * 3) ROTACIÓN DE MAZOS — Transferencia continua en cadena siguiendo el sentido real elegido.
- *    1. Identifica a todos los participantes con un halo dorado.
- *    2. Onda de energía recorre los asientos en dirección real.
- *    3. Las manos se elevan de la mesa.
- *    4. Paquetes de cartas viajan simultáneamente en trayectorias curvas al vecino siguiente.
- *    5. Se reorganizan y cierran con destello de confirmación.
- *    5 sonidos sincronizados: activación, elevación, desplazamiento, llegada y confirmación.
+ * Coreografía física avanzada para «ROTACIÓN DE MAZOS» (anunciada como MEZCLA PERFECTA):
+ * 1. Eleva ligeramente los mazos de todos los jugadores al unísono.
+ * 2. Separa las cartas de cada montón en abanico visible para transmitir peso y magia.
+ * 3. Gira y desplaza todos los montones sincronizados hacia la dirección real del turno.
+ * 4. Desciende suavemente cada mazo sobre su nuevo dueño con onda de asentamiento.
  */
 @Composable
 fun DeckRotationChainOverlay(
@@ -485,24 +483,24 @@ fun DeckRotationChainOverlay(
     LaunchedEffect(eventId) {
         val key = "rot_$eventId"
         skillAudio?.playRotationActivate("${key}_a")
-        delay(290L)
+        delay(270L)
         skillAudio?.playRotationLift("${key}_l")
-        delay(280L)
-        skillAudio?.playRotationWhoosh(0)
-        delay(230L)
-        skillAudio?.playRotationWhoosh(1)
-        delay(250L)
-        skillAudio?.playRotationWhoosh(2)
-        delay(320L)
-        skillAudio?.playRotationArrive("${key}_ar")
         delay(260L)
+        skillAudio?.playRotationWhoosh(0)
+        delay(240L)
+        skillAudio?.playRotationWhoosh(1)
+        delay(240L)
+        skillAudio?.playRotationWhoosh(2)
+        delay(290L)
+        skillAudio?.playRotationArrive("${key}_ar")
+        delay(240L)
         skillAudio?.playRotationConfirm("${key}_cf")
     }
 
-    val packetW = with(density) { 28.dp.toPx() }
-    val packetH = with(density) { 40.dp.toPx() }
-    val liftPx = with(density) { 24.dp.toPx() }
-    val ribbonPath = remember { Path() }
+    val cardW = with(density) { 29.dp.toPx() }
+    val cardH = with(density) { 42.dp.toPx() }
+    val liftPx = with(density) { 30.dp.toPx() }
+    val orbitPath = remember { Path() }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val count = minOf(players.size, seatCoords.size)
@@ -510,124 +508,178 @@ fun DeckRotationChainOverlay(
         val p = progressProvider().coerceIn(0f, 1f)
         val stepDir = direction.step()
 
-        // Phases: 0..0.18 energy wave, 0.18..0.30 lift, 0.30..0.78 curved chain travel, 0.78..1.0 confirm
-        val waveT = (p / 0.22f).coerceIn(0f, 1f)
-        val liftT = ((p - 0.16f) / 0.16f).coerceIn(0f, 1f)
-        val travelT = ((p - 0.28f) / 0.50f).coerceIn(0f, 1f)
-        val confirmT = ((p - 0.76f) / 0.24f).coerceIn(0f, 1f)
-        val overallFade = (1f - ((p - 0.86f) / 0.14f).coerceIn(0f, 1f))
+        // Phases:
+        // 0.00..0.14 announce & aura lock
+        // 0.14..0.30 lift decks + visibly separate cards inside each stack
+        // 0.30..0.80 coordinated orbital rotation around table perimeter
+        // 0.80..1.00 gentle descent & settle onto receiving seats
+        val announceT = (p / 0.16f).coerceIn(0f, 1f)
+        val liftT = ((p - 0.12f) / 0.18f).coerceIn(0f, 1f)
+        val liftEase = liftT * liftT * (3f - 2f * liftT)
+        val separateT = ((p - 0.18f) / 0.16f).coerceIn(0f, 1f)
+        val travelT = ((p - 0.28f) / 0.52f).coerceIn(0f, 1f)
+        val travelEase = travelT * travelT * (3f - 2f * travelT)
+        val settleT = ((p - 0.80f) / 0.20f).coerceIn(0f, 1f)
+        val settleEase = settleT * settleT * (3f - 2f * settleT)
+        val overallFade = (1f - ((p - 0.88f) / 0.12f).coerceIn(0f, 1f))
 
-        // Subtle table dimming so the swirling golden card packets shine dramatically
-        drawRect(color = Color(0x5208040C).copy(alpha = 0.52f * overallFade))
+        // Subtle table spotlight dim keeping characters and cards readable
+        drawRect(color = Color(0x4007040B).copy(alpha = 0.40f * overallFade))
 
-        // 1. Highlight every participating seat & energy wave sweeping around in real direction
+        // Soft glowing orbital ring echoing the table's real rotation direction
+        var avgRx = 0f
+        var avgRy = 0f
+        for (i in 0 until count) {
+            avgRx += kotlin.math.abs(seatCoords[i].x - tableCenter.x)
+            avgRy += kotlin.math.abs(seatCoords[i].y - tableCenter.y)
+        }
+        val ringRx = (avgRx / count).coerceAtLeast(90f)
+        val ringRy = (avgRy / count).coerceAtLeast(80f)
+        drawOval(
+            color = AntiqueGoldBright.copy(alpha = (0.14f + 0.16f * announceT) * overallFade),
+            topLeft = Offset(tableCenter.x - ringRx, tableCenter.y - ringRy),
+            size = Size(ringRx * 2f, ringRy * 2f),
+            style = Stroke(width = 3.2f)
+        )
+
+        // Subtle glowing seat halos (lift source + settle confirmation ring)
         for (i in 0 until count) {
             val pos = seatCoords[i]
-            val ringAlpha = (0.35f + 0.50f * waveT) * overallFade
             drawCircle(
-                color = AntiqueGoldBright.copy(alpha = ringAlpha * 0.45f),
-                radius = 44f + (1f - confirmT) * 14f,
+                color = AntiqueGoldBright.copy(alpha = (0.28f + 0.26f * announceT) * overallFade),
+                radius = 40f + liftEase * 10f,
                 center = pos,
-                style = Stroke(width = 4f)
+                style = Stroke(width = 3.0f)
             )
-            if (confirmT > 0.05f) {
+            if (settleT > 0.04f) {
                 drawCircle(
-                    color = AntiqueGoldBright.copy(alpha = (1f - confirmT) * 0.85f),
-                    radius = 30f + confirmT * 62f,
+                    color = AntiqueGoldBright.copy(alpha = (1f - settleEase) * 0.82f),
+                    radius = 28f + settleEase * 56f,
                     center = pos,
-                    style = Stroke(width = (1f - confirmT) * 7f + 1.5f)
+                    style = Stroke(width = (1f - settleEase) * 6.5f + 1.5f)
                 )
             }
         }
 
-        // Curved golden chain paths connecting every seat -> next neighbor
+        // Physical lifted, separated, rotating card stacks travelling seat -> next neighbor
         for (i in 0 until count) {
             val nextIdx = (i + stepDir + count) % count
             val from = seatCoords[i]
             val to = seatCoords[nextIdx]
-            val ctrl = Offset(
-                x = (from.x + to.x) * 0.5f + (tableCenter.x - (from.x + to.x) * 0.5f) * 0.48f,
-                y = (from.y + to.y) * 0.5f + (tableCenter.y - (from.y + to.y) * 0.5f) * 0.48f
-            )
-            ribbonPath.reset()
-            ribbonPath.moveTo(from.x, from.y)
-            ribbonPath.quadraticTo(ctrl.x, ctrl.y, to.x, to.y)
+
+            // Curved outer-table arc (works smoothly for both 2 players and 8 players!)
+            val midX = (from.x + to.x) * 0.5f
+            val midY = (from.y + to.y) * 0.5f
+            val ctrl = if (count == 2) {
+                // Opposite seats orbit gracefully on opposite sides instead of colliding straight through center
+                val dx = to.x - from.x
+                val dy = to.y - from.y
+                val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+                val nx = -dy / len
+                val ny = dx / len
+                Offset(midX + nx * ringRx * 0.88f * stepDir, midY + ny * ringRy * 0.88f * stepDir)
+            } else {
+                // Arc hugs the oval slightly outward so lifted decks feel expansive around the central piles
+                val outX = midX - tableCenter.x
+                val outY = midY - tableCenter.y
+                Offset(midX + outX * 0.34f, midY + outY * 0.34f)
+            }
+
+            // Subtle luminous ribbon trail guiding the eye
+            orbitPath.reset()
+            orbitPath.moveTo(from.x, from.y)
+            orbitPath.quadraticTo(ctrl.x, ctrl.y, to.x, to.y)
             drawPath(
-                path = ribbonPath,
-                color = AntiqueGoldBright.copy(alpha = 0.28f * overallFade),
-                style = Stroke(width = 6f, cap = StrokeCap.Round)
+                path = orbitPath,
+                color = AntiqueGoldBright.copy(alpha = 0.24f * overallFade),
+                style = Stroke(width = 4.2f, cap = StrokeCap.Round)
             )
 
-            // Flying card packet along the curved trajectory
-            val eased = travelT * travelT * (3f - 2f * travelT)
-            val u = if (p < 0.28f) 0f else eased
+            val u = if (p < 0.28f) 0f else travelEase
             val inv = 1f - u
             val baseX = inv * inv * from.x + 2f * inv * u * ctrl.x + u * u * to.x
             val baseY = inv * inv * from.y + 2f * inv * u * ctrl.y + u * u * to.y
-            val hoverLift = when {
-                p < 0.28f -> liftT * liftPx
-                p < 0.78f -> liftPx + sin(travelT * PI).toFloat() * liftPx * 0.9f
-                else -> (1f - confirmT) * liftPx
-            }
-            val pktPos = Offset(baseX, baseY - hoverLift)
 
-            // Energy wake behind moving packet
-            if (travelT in 0.04f..0.98f && !reducedMotion) {
-                for (w in 1..4) {
-                    val wu = (u - w * 0.06f).coerceIn(0f, 1f)
+            val hoverLift = when {
+                p < 0.28f -> liftEase * liftPx
+                p < 0.80f -> liftPx + sin(travelT * PI).toFloat() * liftPx * 0.55f
+                else -> (1f - settleEase) * liftPx
+            }
+            val pos = Offset(baseX, baseY - hoverLift)
+
+            // Grounded shadow beneath floating deck stack
+            val shadowScale = (1f - (hoverLift / (liftPx * 2.2f))).coerceIn(0.65f, 1f)
+            drawOval(
+                color = Color(0xFF030206).copy(alpha = 0.42f * overallFade * shadowScale),
+                topLeft = Offset(baseX - cardW * 0.65f * shadowScale, baseY - cardH * 0.14f + 8f),
+                size = Size(cardW * 1.30f * shadowScale, cardH * 0.38f * shadowScale)
+            )
+
+            // Golden trail sparks during rotation
+            if (travelT in 0.05f..0.95f && !reducedMotion) {
+                for (w in 1..3) {
+                    val wu = (u - w * 0.065f).coerceIn(0f, 1f)
                     val wi = 1f - wu
                     val wx = wi * wi * from.x + 2f * wi * wu * ctrl.x + wu * wu * to.x
-                    val wy = wi * wi * from.y + 2f * wi * wu * ctrl.y + wu * wu * to.y - hoverLift * 0.75f
+                    val wy = wi * wi * from.y + 2f * wi * wu * ctrl.y + wu * wu * to.y - hoverLift * 0.82f
                     drawCircle(
-                        color = AntiqueGoldBright.copy(alpha = (1f - w * 0.22f) * 0.55f * overallFade),
-                        radius = (5 - w) * 2.2f,
+                        color = AntiqueGoldBright.copy(alpha = (1f - w * 0.26f) * 0.46f * overallFade),
+                        radius = (4.5f - w) * 2.2f,
                         center = Offset(wx, wy)
                     )
                 }
             }
 
-            // Layered 3D packet of 3 fanned card backs
-            val fanAngle = sin(p * PI).toFloat() * 14f * stepDir
+            // Card count determines visual stack depth (2..5 visible separated cards!)
+            val rawHandSize = players[i].hand.size.coerceAtLeast(players[i].toolCardCount)
+            val layers = (rawHandSize / 2).coerceIn(3, 5)
+            val separation = separateT * (1f - settleEase * 0.88f)
+            val spinAngle = if (reducedMotion) 0f else (travelEase * 360f * stepDir) * 0.18f + sin(p * PI).toFloat() * 14f * stepDir
+            val deckScale = 0.90f + sin(p * PI).toFloat() * 0.18f
+
             withTransform({
-                translate(left = pktPos.x, top = pktPos.y)
-                rotate(degrees = fanAngle, pivot = Offset.Zero)
-                val sc = 0.88f + sin(travelT * PI).toFloat() * 0.22f
-                scale(scaleX = sc, scaleY = sc)
+                translate(left = pos.x, top = pos.y)
+                rotate(degrees = spinAngle, pivot = Offset.Zero)
+                scale(scaleX = deckScale, scaleY = deckScale)
             }) {
-                for (c in 2 downTo 0) {
-                    val ox = (c - 1) * 5.5f
-                    val oy = -c * 3.0f
-                    drawRoundRect(
-                        color = Color(0xAA040208).copy(alpha = overallFade),
-                        topLeft = Offset(-packetW / 2f + ox + 2f, -packetH / 2f + oy + 5f),
-                        size = Size(packetW, packetH),
-                        cornerRadius = CornerRadius(5f, 5f)
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(listOf(Color(0xFF3E2261), Color(0xFF1E102F))),
-                        topLeft = Offset(-packetW / 2f + ox, -packetH / 2f + oy),
-                        size = Size(packetW, packetH),
-                        cornerRadius = CornerRadius(5f, 5f)
-                    )
-                    drawRoundRect(
-                        color = AntiqueGoldBright.copy(alpha = 0.90f * overallFade),
-                        topLeft = Offset(-packetW / 2f + ox, -packetH / 2f + oy),
-                        size = Size(packetW, packetH),
-                        cornerRadius = CornerRadius(5f, 5f),
-                        style = Stroke(width = 2.0f)
-                    )
+                for (c in (layers - 1) downTo 0) {
+                    val centeredIdx = c - (layers - 1) * 0.5f
+                    val ox = centeredIdx * (2.6f + separation * 7.2f)
+                    val oy = -c * (1.8f + separation * 4.2f)
+                    val cardFanRot = centeredIdx * separation * 7.5f * stepDir
+                    withTransform({
+                        translate(left = ox, top = oy)
+                        rotate(degrees = cardFanRot, pivot = Offset.Zero)
+                    }) {
+                        drawRoundRect(
+                            color = Color(0x99040208).copy(alpha = overallFade),
+                            topLeft = Offset(-cardW / 2f + 1.5f, -cardH / 2f + 3.5f),
+                            size = Size(cardW, cardH),
+                            cornerRadius = CornerRadius(5f, 5f)
+                        )
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(listOf(Color(0xFF4B2872), Color(0xFF1D0E2F))),
+                            topLeft = Offset(-cardW / 2f, -cardH / 2f),
+                            size = Size(cardW, cardH),
+                            cornerRadius = CornerRadius(5f, 5f)
+                        )
+                        drawRoundRect(
+                            color = AntiqueGoldBright.copy(alpha = (0.78f + 0.22f * separation) * overallFade),
+                            topLeft = Offset(-cardW / 2f, -cardH / 2f),
+                            size = Size(cardW, cardH),
+                            cornerRadius = CornerRadius(5f, 5f),
+                            style = Stroke(width = 1.9f)
+                        )
+                        // Subtle inner arcane gold diamond emblem on back
+                        drawCircle(
+                            color = AntiqueGoldBright.copy(alpha = 0.55f * overallFade),
+                            radius = cardW * 0.16f,
+                            center = Offset.Zero,
+                            style = Stroke(width = 1.4f)
+                        )
+                    }
                 }
             }
-        }
-
-        // Center vortex confirmation shimmer
-        if (confirmT > 0.01f) {
-            drawCircle(
-                color = AntiqueGoldBright.copy(alpha = (1f - confirmT) * 0.35f),
-                radius = 40f + confirmT * 140f,
-                center = tableCenter,
-                style = Stroke(width = (1f - confirmT) * 8f + 1f)
-            )
         }
     }
 }

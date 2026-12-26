@@ -74,17 +74,14 @@ import kotlin.math.floor
 import kotlin.math.sin
 
 private enum class DividePhase {
-    PRESENTATION,
     SELECTING,
     ASH_TO_DECK
 }
 
 /**
- * Rediseño completo de «Divide y Vencerás» en 3 fases:
- * 1. Presentación: 4 cartas ordenadas en el centro; 2 se desintegran en cenizas y partículas.
- * 2. Selección: HUD claro «Decide cuáles descartas» con distinción visual de cartas elegidas.
- * 3. Finalización: las cartas elegidas se desintegran y sus cenizas descienden limpiamente
- *    hacia la zona inferior del mazo antes de confirmar la regla exacta del motor.
+ * «Divide y Vencerás» en 2 pasos:
+ * 1. Selección directa de cartas a devolver al fondo del mazo.
+ * 2. Desintegración en cenizas hacia la parte inferior del mazo al confirmar.
  */
 @Composable
 fun DivideYVencerasProcedureContent(
@@ -99,9 +96,7 @@ fun DivideYVencerasProcedureContent(
     val animationsOn = viewModel.uiState.value.gameSettings.animationsEnabled
     val reducedMotion = viewModel.uiState.value.gameSettings.reducedMotion
 
-    var phase by remember(activator.id) {
-        mutableStateOf(if (animationsOn) DividePhase.PRESENTATION else DividePhase.SELECTING)
-    }
+    var phase by remember(activator.id) { mutableStateOf(DividePhase.SELECTING) }
     var selected by remember(activator.id) { mutableStateOf(setOf<String>()) }
 
     // Trigger finale ash sweep once user confirms valid selection
@@ -113,41 +108,41 @@ fun DivideYVencerasProcedureContent(
 
     AnimatedContent(
         targetState = phase,
-        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
+        transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(160)) },
         label = "divide_phase"
     ) { currentPhase ->
         when (currentPhase) {
-            DividePhase.PRESENTATION -> {
-                DividePresentationStage(
-                    reducedMotion = reducedMotion,
-                    onBurnStart = { viewModel.audio.play(ArcanaSfx.DISCARD) },
-                    onFinished = { phase = DividePhase.SELECTING }
-                )
-            }
-
             DividePhase.SELECTING -> {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Decide cuáles descartas",
-                        color = AntiqueGoldBright,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = if (required == 0) {
-                            "No tienes suficientes cartas desbloqueadas para devolver."
-                        } else {
-                            "Elige $required carta(s) desbloqueada(s) para enviar al fondo del mazo (${selected.size}/$required)."
-                        },
-                        color = MutedAsh,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (required == 0) "Sin cartas válidas" else "Descarta $required",
+                            color = AntiqueGoldBright,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Surface(
+                            color = if (selected.size == required) Color(0xFF1F4730) else Color(0xFF2B2014),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (selected.size == required) Color(0xFF53E38B) else AntiqueGold)
+                        ) {
+                            Text(
+                                text = "${selected.size}/$required",
+                                color = if (selected.size == required) Color(0xFF7CF7AC) else AntiqueGoldBright,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
 
                     if (unlocked.isNotEmpty()) {
                         LazyRow(
@@ -251,147 +246,8 @@ fun DivideYVencerasProcedureContent(
 }
 
 /**
- * Fase 1: Muestra 4 cartas alineadas en el centro y desintegra 2 de ellas en cenizas limpiamente.
- */
-@Composable
-private fun DividePresentationStage(
-    reducedMotion: Boolean,
-    onBurnStart: () -> Unit,
-    onFinished: () -> Unit
-) {
-    val progress = remember { Animatable(0f) }
-
-    LaunchedEffect(Unit) {
-        progress.snapTo(0f)
-        var firedBurn = false
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(
-                durationMillis = if (reducedMotion) 950 else 1550,
-                easing = LinearEasing
-            )
-        ) {
-            if (!firedBurn && value >= 0.34f) {
-                firedBurn = true
-                onBurnStart()
-            }
-        }
-        onFinished()
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text(
-            text = "DIVIDE Y VENCERÁS",
-            color = AntiqueGoldBright,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 1.sp
-        )
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(142.dp)
-        ) {
-            val p = progress.value
-            val appearT = (p / 0.24f).coerceIn(0f, 1f)
-            val burnT = ((p - 0.32f) / 0.48f).coerceIn(0f, 1f)
-            val fadeEnd = (1f - ((p - 0.86f) / 0.14f).coerceIn(0f, 1f))
-
-            val cardW = 54.dp.toPx()
-            val cardH = 82.dp.toPx()
-            val gap = 14.dp.toPx()
-            val totalW = cardW * 4f + gap * 3f
-            val startX = (size.width - totalW) * 0.5f
-            val centerY = size.height * 0.50f
-
-            for (i in 0 until 4) {
-                val burns = (i == 2 || i == 3)
-                val x = startX + i * (cardW + gap)
-                val lift = (1f - appearT) * 18.dp.toPx()
-                val topY = centerY - cardH * 0.5f + lift
-                val cardAlpha = if (burns) {
-                    (appearT * (1f - burnT * 1.15f) * fadeEnd).coerceIn(0f, 1f)
-                } else {
-                    (appearT * fadeEnd).coerceIn(0f, 1f)
-                }
-
-                if (cardAlpha > 0.01f) {
-                    val fillCol = if (burns) {
-                        lerp(Color(0xFF3E265B), Color(0xFF2B1C19), burnT)
-                    } else {
-                        Color(0xFF244038)
-                    }
-                    val borderCol = if (burns) {
-                        lerp(AntiqueGoldBright, Color(0xFFFF6D3F), burnT)
-                    } else {
-                        Color(0xFF52E090)
-                    }
-                    drawRoundRect(
-                        color = Color(0x99050208).copy(alpha = cardAlpha),
-                        topLeft = Offset(x + 2f, topY + 5f),
-                        size = Size(cardW, cardH),
-                        cornerRadius = CornerRadius(10f, 10f)
-                    )
-                    drawRoundRect(
-                        color = fillCol.copy(alpha = cardAlpha),
-                        topLeft = Offset(x, topY),
-                        size = Size(cardW, cardH),
-                        cornerRadius = CornerRadius(10f, 10f)
-                    )
-                    drawRoundRect(
-                        color = borderCol.copy(alpha = cardAlpha),
-                        topLeft = Offset(x, topY),
-                        size = Size(cardW, cardH),
-                        cornerRadius = CornerRadius(10f, 10f),
-                        style = Stroke(width = 2.6f)
-                    )
-                    // Inner minimal emblem line
-                    drawCircle(
-                        color = borderCol.copy(alpha = cardAlpha * 0.55f),
-                        radius = cardW * 0.22f,
-                        center = Offset(x + cardW * 0.5f, topY + cardH * 0.5f),
-                        style = Stroke(width = 2f)
-                    )
-                }
-
-                // Ash & ember particles rising cleanly off the 2 disintegrating cards
-                if (burns && burnT in 0.02f..0.98f) {
-                    val count = if (reducedMotion) 8 else 16
-                    for (k in 0 until count) {
-                        val seed = (i * 17 + k * 31) % 100 / 100f
-                        val px = x + cardW * (0.15f + 0.70f * seed) + sin((burnT * 5f + k).toDouble()).toFloat() * 10f
-                        val py = topY + cardH * (1f - burnT * (0.55f + seed * 0.65f)) - burnT * 24f
-                        val pAlpha = (1f - burnT).coerceIn(0f, 1f) * 0.90f
-                        val col = when {
-                            k % 3 == 0 -> Color(0xFFFF8C42)
-                            k % 3 == 1 -> Color(0xFF9E948C)
-                            else -> Color(0xFFFFE09E)
-                        }
-                        drawCircle(
-                            color = col.copy(alpha = pAlpha),
-                            radius = (1f - burnT * 0.45f) * (if (k % 2 == 0) 4.5f else 2.8f),
-                            center = Offset(px, py)
-                        )
-                    }
-                }
-            }
-        }
-        Text(
-            text = "La mitad de tus cartas se devuelve al fondo del mazo.",
-            color = ParchmentText,
-            fontSize = 11.5.sp,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-/**
- * Fase 3: Desintegra las cartas seleccionadas en cenizas y las desplaza limpiamente
- * hacia la zona inferior del mazo, sin dejar partículas residuales.
+ * Desintegra las cartas seleccionadas en cenizas y las desplaza limpiamente
+ * hacia la zona inferior del mazo.
  */
 @Composable
 private fun DivideAshDisintegrateStage(
@@ -419,9 +275,9 @@ private fun DivideAshDisintegrateStage(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "Enviando cenizas debajo del mazo…",
+            text = "Al fondo del mazo…",
             color = AntiqueGoldBright,
-            fontSize = 12.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )

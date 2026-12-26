@@ -74,6 +74,9 @@ data class ArcanaUiState(
     val activeSkillPresentation: SkillPresentationState? = null,
     val activeOjoExchange: OjoDeSenuExchangeAnimState? = null,
     val activeInstantNotification: InstantSkillNotification? = null,
+    val activeInstantNotifications: List<InstantSkillNotification> = emptyList(),
+    val activeTurnTransfer: TurnTransferState? = null,
+    val activeMezclaAnim: MezclaImperfectaAnimState? = null,
     val busquedaSelectedTargetId: String? = null,
     val isDrawSequenceActive: Boolean = false,
     val activeNotification: String? = null,
@@ -88,11 +91,13 @@ data class ArcanaUiState(
     )
 ) {
     /**
-     * Estado global explícito de animaciones para evitar que los bots interfieran
-     * durante secuencias bloqueantes.
+     * Estado global explícito de animaciones para evitar que humanos o bots interfieran
+     * durante secuencias bloqueantes o transferencias de turno.
      */
     val animationPlaybackState: AnimationPlaybackState
         get() = when {
+            activeMezclaAnim != null -> AnimationPlaybackState.BLOCKING
+            activeTurnTransfer != null -> AnimationPlaybackState.BLOCKING
             isDrawSequenceActive -> AnimationPlaybackState.BLOCKING
             activeColorSearch != null -> AnimationPlaybackState.BLOCKING
             activeOjoExchange != null -> AnimationPlaybackState.BLOCKING
@@ -104,7 +109,7 @@ data class ArcanaUiState(
                 VisualEventType.ROULETTE_SHOT
             ) -> AnimationPlaybackState.BLOCKING
             enCasaState?.phase == GamePhase.PROCEDURE_PAUSED -> AnimationPlaybackState.DECISION_REQUIRED
-            activeInstantNotification != null || activeVisualEvent != null || activeCardFlights.isNotEmpty() ->
+            activeInstantNotifications.isNotEmpty() || activeInstantNotification != null || activeVisualEvent != null || activeCardFlights.isNotEmpty() ->
                 AnimationPlaybackState.DECORATIVE
             else -> AnimationPlaybackState.FINISHED
         }
@@ -133,6 +138,8 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
     private val pendingPresentations = ArrayDeque<SkillPresentationState>()
     private var instantNotifJob: Job? = null
     private val pendingInstantNotifs = ArrayDeque<InstantSkillNotification>()
+    private var turnTransferJob: Job? = null
+    private var mezclaAnimJob: Job? = null
     private val presentedEffectIds = mutableSetOf<String>()
     private val presentedProcedureIds = mutableSetOf<String>()
     private var lastDrawTapMs = 0L
@@ -523,34 +530,9 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
         while (enCasaUndoStack.size > 12) enCasaUndoStack.removeFirst()
         pendingColorSearchCommit = next
 
-        _uiState.update { st ->
-            st.copy(
-                isDrawSequenceActive = true,
-                drawPileCountOverride = curr.drawPile.size,
-                activeColorSearch = ColorSearchAnimState(
-                    id = searchId,
-                    targetId = targetId,
-                    targetName = target.name,
-                    targetRelSeatIndex = relSeatIndex,
-                    requestedColor = color,
-                    inspectedCards = inspectedCards,
-                    currentFlightIndex = -1,
-                    currentFlightDurationMs = baseFlyMs,
-                    revealedCount = 0,
-                    matchedCardId = matchedCardId,
-                    donorId = donorId,
-                    donorName = donorName,
-                    stolenCard = stolenCard,
-                    phase = ColorSearchPhase.SEARCHING
-                )
-            )
-        }
-
         val activatorIdx = curr.players.indexOfFirst { it.id == proc.activatorPlayerId }.coerceAtLeast(0)
         val activator = curr.players[activatorIdx]
-
-        // Emit authoritative shared presentation with the REAL chosen color & target player!
-        enqueueSkillPresentation(
+        val lupaPresentation = if (_uiState.value.gameSettings.animationsEnabled) {
             SkillPresentationBuilder.toUiState(
                 event = SkillPresentationBuilder.forColorSearch(
                     eventId = ++visualEventSeq,
@@ -562,11 +544,56 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                 ),
                 players = curr.players,
                 anchorIdx = anchorIdx
+            ).let { pres ->
+                if (reduced) pres.copy(durationMs = 1500L) else pres
+            }
+        } else null
+
+        // Step 1: Lock interaction immediately and show the magnifying-glass intro FIRST
+        // (activeColorSearch stays null until the magnifying glass finishes!)
+        _uiState.update { st ->
+            st.copy(
+                isDrawSequenceActive = true,
+                drawPileCountOverride = curr.drawPile.size,
+                activeColorSearch = null,
+                activeSkillPresentation = lupaPresentation ?: st.activeSkillPresentation
             )
-        )
+        }
 
         colorSearchJob = viewModelScope.launch {
             try {
+                if (lupaPresentation != null) {
+                    audio.skillAudio.playSearchDrawCard(0, matched = false)
+                    delay(lupaPresentation.durationMs.coerceIn(1200L, 4000L))
+                    _uiState.update { st ->
+                        if (st.activeSkillPresentation?.id == lupaPresentation.id) {
+                            st.copy(activeSkillPresentation = null)
+                        } else st
+                    }
+                }
+
+                // Step 2: NOW reveal the search tray and scan the deck card by card
+                _uiState.update { st ->
+                    st.copy(
+                        activeColorSearch = ColorSearchAnimState(
+                            id = searchId,
+                            targetId = targetId,
+                            targetName = target.name,
+                            targetRelSeatIndex = relSeatIndex,
+                            requestedColor = color,
+                            inspectedCards = inspectedCards,
+                            currentFlightIndex = -1,
+                            currentFlightDurationMs = baseFlyMs,
+                            revealedCount = 0,
+                            matchedCardId = matchedCardId,
+                            donorId = donorId,
+                            donorName = donorName,
+                            stolenCard = stolenCard,
+                            phase = ColorSearchPhase.SEARCHING
+                        )
+                    )
+                }
+
                 for (idx in inspectedCards.indices) {
                     val flyMs = if (idx >= 8 && matchedCardId == null) 176L else baseFlyMs
                     val pauseMs = if (idx >= 8 && matchedCardId == null) 44L else basePauseMs
@@ -658,6 +685,13 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                 scheduleBotIfNeeded()
             } finally {
                 colorSearchJob = null
+                if (lupaPresentation != null) {
+                    _uiState.update { st ->
+                        if (st.activeSkillPresentation?.id == lupaPresentation.id) {
+                            st.copy(activeSkillPresentation = null)
+                        } else st
+                    }
+                }
                 val remaining = pendingColorSearchCommit
                 if (remaining != null) {
                     pendingColorSearchCommit = null
@@ -706,23 +740,140 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun enqueueInstantSkillNotification(notif: InstantSkillNotification) {
-        pendingInstantNotifs.addLast(notif)
-        if (instantNotifJob?.isActive == true) return
-        instantNotifJob = viewModelScope.launch {
+        audio.skillAudio.playInstantSkillResolution(notif.skillId, eventKey = "instant_notif_${notif.id}")
+        // Keep up to 4 concurrent instant skill notifications in the top magic panel without overlapping
+        _uiState.update { st ->
+            val updated = (st.activeInstantNotifications + notif).takeLast(4)
+            st.copy(
+                activeInstantNotification = updated.lastOrNull(),
+                activeInstantNotifications = updated
+            )
+        }
+        viewModelScope.launch {
             try {
-                while (pendingInstantNotifs.isNotEmpty()) {
-                    val item = pendingInstantNotifs.removeFirst()
-                    audio.skillAudio.playInstantSkillResolution(item.skillId, eventKey = "instant_notif_${item.id}")
-                    _uiState.update { it.copy(activeInstantNotification = item) }
-                    delay(item.durationMs.coerceIn(1500L, 4000L))
-                    _uiState.update { st ->
-                        if (st.activeInstantNotification?.id == item.id) st.copy(activeInstantNotification = null) else st
-                    }
-                    if (pendingInstantNotifs.isNotEmpty()) delay(140L)
-                }
+                delay(notif.durationMs.coerceIn(1800L, 4200L))
             } finally {
-                instantNotifJob = null
-                _uiState.update { it.copy(activeInstantNotification = null) }
+                _uiState.update { st ->
+                    val remaining = st.activeInstantNotifications.filterNot { it.id == notif.id }
+                    st.copy(
+                        activeInstantNotifications = remaining,
+                        activeInstantNotification = remaining.lastOrNull()
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Inicia la transición autoritativa de alma entre turnos y bloquea acciones de humanos y bots
+     * hasta confirmar la transferencia (con limpieza garantizada en finally para evitar bloqueos).
+     */
+    private fun startTurnTransferGate(prev: EnCasaGameState, next: EnCasaGameState) {
+        val fromId = prev.currentPlayer?.id ?: return
+        val toId = next.currentPlayer?.id ?: return
+        if (fromId == toId) return
+        if (prev.phase == GamePhase.DEALING || next.phase == GamePhase.FINISHED) return
+        if (!_uiState.value.gameSettings.animationsEnabled) return
+
+        val reduced = _uiState.value.gameSettings.reducedMotion
+        val durationMs = if (reduced) 420L else 780L
+        val transfer = TurnTransferState(
+            id = ++visualEventSeq,
+            fromPlayerId = fromId,
+            toPlayerId = toId,
+            direction = next.direction,
+            activeColor = next.activeColor,
+            durationMs = durationMs
+        )
+        turnTransferJob?.cancel()
+        _uiState.update { it.copy(activeTurnTransfer = transfer) }
+        turnTransferJob = viewModelScope.launch {
+            try {
+                delay(durationMs.coerceAtLeast(280L))
+            } finally {
+                if (_uiState.value.activeTurnTransfer?.id == transfer.id) {
+                    _uiState.update { it.copy(activeTurnTransfer = null) }
+                }
+                if (turnTransferJob == kotlin.coroutines.coroutineContext[Job]) {
+                    turnTransferJob = null
+                }
+            }
+        }
+    }
+
+    /**
+     * Coreografía coordinada y bloqueante de Mezcla Imperfecta:
+     * Todos los jugadores entregan simultáneamente sus cartas desbloqueadas boca abajo al centro
+     * (mostrando temporalmente 0 cartas mezclables), se barajan y se redistribuyen al azar.
+     */
+    private fun startMezclaImperfectaAnim(prev: EnCasaGameState, next: EnCasaGameState) {
+        if (!_uiState.value.gameSettings.animationsEnabled) return
+        val reduced = _uiState.value.gameSettings.reducedMotion
+        val preLocked = prev.players.associate { p -> p.id to p.hand.count { prev.isCardLocked(it.id) } }
+        val preUnlocked = prev.players.associate { p -> p.id to (p.hand.size - (preLocked[p.id] ?: 0)).coerceAtLeast(0) }
+        val postUnlocked = next.players.associate { p -> p.id to (p.hand.size - (preLocked[p.id] ?: 0)).coerceAtLeast(0) }
+        val totalUnlocked = preUnlocked.values.sum()
+        val activatorId = prev.pendingProcedure?.activatorPlayerId ?: prev.currentPlayer?.id.orEmpty()
+        val activatorName = prev.players.find { it.id == activatorId }?.name ?: "Jugador"
+        val gatherMs = if (reduced) 360L else 620L
+        val shuffleMs = if (reduced) 620L else 1180L
+        val redistMs = if (reduced) 420L else 760L
+        val anim = MezclaImperfectaAnimState(
+            id = ++visualEventSeq,
+            phase = MezclaImperfectaPhase.GATHER,
+            activatorId = activatorId,
+            activatorName = activatorName,
+            preUnlockedCounts = preUnlocked,
+            postUnlockedCounts = postUnlocked,
+            lockedCounts = preLocked,
+            totalUnlockedCards = totalUnlocked,
+            gatherDurationMs = gatherMs,
+            shuffleDurationMs = shuffleMs,
+            redistributeDurationMs = redistMs
+        )
+        // Temporarily show 0 unlocked cards for every player while cards are in the center!
+        val zeroUnlockedOverride = preLocked
+        val hiddenAllUnlocked = next.players.flatMap { p -> p.hand.filterNot { next.isCardLocked(it.id) }.map { it.id } }.toSet()
+
+        mezclaAnimJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeMezclaAnim = anim,
+                drawSeatCountsOverride = zeroUnlockedOverride,
+                hiddenHandCardIds = it.hiddenHandCardIds + hiddenAllUnlocked
+            )
+        }
+        mezclaAnimJob = viewModelScope.launch {
+            try {
+                audio.skillAudio.playMezclaGather("mezcla_g_${anim.id}")
+                delay(gatherMs)
+                _uiState.update { st ->
+                    if (st.activeMezclaAnim?.id == anim.id) {
+                        st.copy(activeMezclaAnim = anim.copy(phase = MezclaImperfectaPhase.SHUFFLE))
+                    } else st
+                }
+                audio.skillAudio.playMezclaShuffle("mezcla_s_${anim.id}")
+                delay(shuffleMs)
+                _uiState.update { st ->
+                    if (st.activeMezclaAnim?.id == anim.id) {
+                        st.copy(activeMezclaAnim = anim.copy(phase = MezclaImperfectaPhase.REDISTRIBUTE))
+                    } else st
+                }
+                audio.skillAudio.playMezclaRedistribute("mezcla_r_${anim.id}")
+                delay(redistMs)
+            } finally {
+                _uiState.update { st ->
+                    if (st.activeMezclaAnim?.id == anim.id) {
+                        st.copy(
+                            activeMezclaAnim = null,
+                            drawSeatCountsOverride = null,
+                            hiddenHandCardIds = st.hiddenHandCardIds - hiddenAllUnlocked
+                        )
+                    } else st
+                }
+                if (mezclaAnimJob == kotlin.coroutines.coroutineContext[Job]) {
+                    mezclaAnimJob = null
+                }
             }
         }
     }
@@ -756,9 +907,10 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         // 1. Pre-HUD cinematic presentation ONLY for skills that do not depend on a future choice.
-        //    - BUSQUEDA_COLORIDA fires AFTER the real (color, targetId) is confirmed (never random!).
-        //    - COLOR_PROHIBIDO fires AFTER resolveColorProhibido commits the real forbidden color!
-        //    - DIVIDE_Y_VENCERAS fires via SkillPresentationBuilder when resolved so ALL players see it!
+        //    - BUSQUEDA_COLORIDA fires AFTER (color, targetId) is chosen, BEFORE deck search.
+        //    - COLOR_PROHIBIDO fires AFTER resolveColorProhibido commits the real forbidden color.
+        //    - DIVIDE_Y_VENCERAS & MALA_SELECCION go straight to their selector HUD (no extra first HUD).
+        //    - OJO_DE_SENU plays its single eagle animation ONLY after cards are selected and confirmed.
         val startedProc = next.pendingProcedure
         if (startedProc != null &&
             startedProc.id != prev.pendingProcedure?.id &&
@@ -767,6 +919,7 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
             startedProc.type != PendingProcedureType.VINCULO_DE_SANGRE &&
             startedProc.type != PendingProcedureType.EL_ULTIMO &&
             startedProc.type != PendingProcedureType.DIVIDE_Y_VENCERAS &&
+            startedProc.type != PendingProcedureType.MALA_SELECCION &&
             startedProc.type != PendingProcedureType.OJO_DE_SENU &&
             startedProc.type != PendingProcedureType.BUSQUEDA_COLORIDA &&
             startedProc.type != PendingProcedureType.COLOR_PROHIBIDO &&
@@ -788,8 +941,8 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                         activatorRelSeatIndex = activatorIdx % n,
                         colorParam = null,
                         variantColor = null,
-                        headlineText = "${activator.name} activa ${startedProc.skillName}",
-                        durationMs = 1900L,
+                        headlineText = "${activator.name} · ${startedProc.skillName}",
+                        durationMs = 1700L,
                         playbackState = AnimationPlaybackState.BLOCKING
                     )
                 )
@@ -808,17 +961,17 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
 
             val headline = when {
                 eff.type == ActiveEffectType.VINCULO_DE_SANGRE && target != null ->
-                    "Ahora ${activator.name} está vinculado por sangre con ${target.name}"
+                    "${activator.name} ↔ ${target.name}"
                 eff.type == ActiveEffectType.COLOR_PROHIBIDO && eff.colorParam != null ->
-                    "${activator.name} prohibió el color ${eff.colorParam.label}"
+                    "${activator.name} · Sin ${eff.colorParam.label}"
                 eff.type == ActiveEffectType.DALTONISMO_GLOBAL ->
-                    "${activator.name} activó Daltonismo Global"
+                    "Daltonismo · ${activator.name}"
                 eff.type == ActiveEffectType.EPIDEMIA ->
-                    "${activator.name} desató Epidemia"
+                    "Epidemia · ${activator.name}"
                 target != null ->
-                    "${activator.name} aplicó ${eff.type.label} a ${target.name}"
+                    "${eff.type.label} · ${target.name}"
                 else ->
-                    "${activator.name} activó ${eff.type.label}"
+                    "${eff.type.label} · ${activator.name}"
             }
 
             if (_uiState.value.gameSettings.animationsEnabled &&
@@ -881,13 +1034,17 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                         durationMs = 3000L
                     )
                 )
-                // If it somehow wasn't presented pre-HUD (e.g., instant without dialog), present it now
-                if (finishedProc.id !in presentedProcedureIds && _uiState.value.gameSettings.animationsEnabled) {
+                // Skip OJO_DE_SENU (uses single OjoDeSenuExchangeOverlay after card pick) and MALA_SELECCION
+                if (finishedProc.id !in presentedProcedureIds &&
+                    finishedProc.type != PendingProcedureType.OJO_DE_SENU &&
+                    finishedProc.type != PendingProcedureType.MALA_SELECCION &&
+                    _uiState.value.gameSettings.animationsEnabled
+                ) {
                     presentedProcedureIds += finishedProc.id
                     val headline = if (target != null && target.id != activator.id) {
-                        "${activator.name} lanzó ${finishedProc.skillName} sobre ${target.name}"
+                        "${activator.name} → ${target.name}"
                     } else {
-                        "${activator.name} activó ${finishedProc.skillName}"
+                        "${activator.name} · ${finishedProc.skillName}"
                     }
                     enqueueSkillPresentation(
                         SkillPresentationState(
@@ -902,7 +1059,7 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                             targetRelSeatIndex = targetIdx?.let { it % n },
                             colorParam = finishedProc.selectedColor,
                             headlineText = headline,
-                            durationMs = 3000L
+                            durationMs = 2200L
                         )
                     )
                 }
@@ -924,6 +1081,10 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
         instantNotifJob?.cancel()
         instantNotifJob = null
         pendingInstantNotifs.clear()
+        turnTransferJob?.cancel()
+        turnTransferJob = null
+        mezclaAnimJob?.cancel()
+        mezclaAnimJob = null
         playActionInFlight = false
         rouletteActionInFlight = false
         _uiState.update { st ->
@@ -939,6 +1100,9 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                 activeSkillPresentation = null,
                 activeOjoExchange = null,
                 activeInstantNotification = null,
+                activeInstantNotifications = emptyList(),
+                activeTurnTransfer = null,
+                activeMezclaAnim = null,
                 busquedaSelectedTargetId = null,
                 isDrawSequenceActive = false
             )
@@ -981,15 +1145,95 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             if (state.setupPlayers.size >= 8) return@update state
             val nextNum = state.setupPlayers.size + 1
-            val randomName = ArcanaNames.randomUnique(state.setupPlayers.map { it.name })
+            val occupied = state.setupPlayers.mapIndexed { idx, p ->
+                ArcanaCharacters.resolve(p.characterId, idx).id
+            }
+            val freeCharId = ArcanaCharacters.firstAvailableId(occupied)
+            val freeChar = ArcanaCharacters.byId(freeCharId)
+            val randomName = freeChar?.defaultName ?: ArcanaNames.randomUnique(state.setupPlayers.map { it.name })
             val newPlayer = Player(
                 id = "p_${System.currentTimeMillis()}_$nextNum",
                 name = randomName,
                 type = PlayerType.BOT,
-                difficulty = BotDifficulty.MEDIO
+                difficulty = BotDifficulty.MEDIO,
+                characterId = freeCharId
             )
-            state.copy(setupPlayers = state.setupPlayers + newPlayer)
+            state.copy(setupPlayers = ArcanaCharacters.ensureUniqueRoster(state.setupPlayers + newPlayer))
         }
+    }
+
+    fun selectSetupCharacter(playerId: String, characterId: String, updatedName: String): String? {
+        val current = _uiState.value.setupPlayers
+        val result = ArcanaCharacters.selectCharacter(
+            players = current,
+            targetPlayerId = playerId,
+            requestedCharacterId = characterId,
+            applyDefaultName = false
+        )
+        return when (result) {
+            is CharacterSelectionResult.OccupiedByHuman ->
+                "Personaje ocupado por ${result.holderName}. Elige otro."
+            is CharacterSelectionResult.Applied -> {
+                val cleanName = updatedName.trim().ifBlank { result.assignedCharacter.defaultName }.take(24)
+                val finalPlayers = result.updatedPlayers.map { p ->
+                    if (p.id == playerId) p.copy(name = cleanName) else p
+                }
+                _uiState.update { it.copy(setupPlayers = finalPlayers) }
+                audio.play(ArcanaSfx.SELECT)
+                null
+            }
+        }
+    }
+
+    fun randomizeSetupCharacter(playerId: String): Pair<ArcanaCharacter, String> {
+        val result = ArcanaCharacters.randomizeForPlayer(
+            players = _uiState.value.setupPlayers,
+            targetPlayerId = playerId,
+            assignDefaultName = true
+        )
+        _uiState.update { it.copy(setupPlayers = result.updatedPlayers) }
+        audio.play(ArcanaSfx.SELECT)
+        return result.assignedCharacter to result.assignedCharacter.defaultName
+    }
+
+    fun selectLiveCharacter(playerId: String, characterId: String, updatedName: String): String? {
+        val game = _uiState.value.enCasaState ?: return null
+        val result = ArcanaCharacters.selectCharacter(
+            players = game.players,
+            targetPlayerId = playerId,
+            requestedCharacterId = characterId,
+            applyDefaultName = false
+        )
+        return when (result) {
+            is CharacterSelectionResult.OccupiedByHuman ->
+                "Personaje ocupado por ${result.holderName}. Elige otro."
+            is CharacterSelectionResult.Applied -> {
+                val cleanName = updatedName.trim().ifBlank { result.assignedCharacter.defaultName }.take(24)
+                val finalPlayers = result.updatedPlayers.map { p ->
+                    if (p.id == playerId) p.copy(name = cleanName) else p
+                }
+                val updatedGame = game.copy(players = finalPlayers)
+                _uiState.update { it.copy(enCasaState = updatedGame) }
+                persistEnCasa(updatedGame)
+                audio.play(ArcanaSfx.SELECT)
+                null
+            }
+        }
+    }
+
+    fun randomizeLiveCharacter(playerId: String): Pair<ArcanaCharacter, String> {
+        val game = _uiState.value.enCasaState
+            ?: return ArcanaCharacters.ALL.first() to ArcanaCharacters.ALL.first().defaultName
+        val result = ArcanaCharacters.randomizeForPlayer(
+            players = game.players,
+            targetPlayerId = playerId,
+            assignDefaultName = true
+        )
+        val updatedGame = game.copy(players = result.updatedPlayers)
+        _uiState.update { it.copy(enCasaState = updatedGame) }
+        persistEnCasa(updatedGame)
+        audio.play(ArcanaSfx.SELECT)
+        return result.assignedCharacter to result.assignedCharacter.defaultName
     }
 
     fun removeSetupPlayer(id: String) {
@@ -1048,7 +1292,6 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                     statusToast = "Alineación lista (${nextPlayers.size} jug.: $humanCount pers. + $botCount bots Experto). Habilita al menos 16 habilidades."
                 )
             }
-            audio.play(ArcanaSfx.SHUFFLE)
             return
         }
 
@@ -1056,7 +1299,6 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
             val prevSigs = repository.getCycleSignatures()
             val (pickedSkills, resetCycle) = SkillSelectorEngine.drawRandom16(state.skills, prevSigs)
             repository.recordCycleSignature(SkillSelectorEngine.signatureOf(pickedSkills), resetCycle)
-            audio.play(ArcanaSfx.SHUFFLE)
             _uiState.update {
                 it.copy(
                     setupPlayers = nextPlayers,
@@ -1150,7 +1392,6 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val manual = SkillSelectorEngine.startManualSelection(state.skills)
-        audio.play(ArcanaSfx.SHUFFLE)
         _uiState.update {
             it.copy(
                 manualSelection = manual,
@@ -1492,6 +1733,30 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
         }
+        // Trigger synchronized Mezcla Imperfecta simultaneous face-down gather/shuffle/redistribute
+        val mezclaJustResolved = (
+            prev.pendingProcedure?.type == PendingProcedureType.MEZCLA_IMPERFECTA &&
+                next.pendingProcedure == null
+            ) || (
+            next.history.size > prev.history.size &&
+                next.history.lastOrNull()?.message?.startsWith("Mezcla Imperfecta:") == true
+            )
+        if (mezclaJustResolved && prev.phase != GamePhase.DEALING) {
+            startMezclaImperfectaAnim(prev, next)
+        }
+
+        // Play dedicated Daltonismo Global end audio when color perception is restored
+        val hadDaltonismo = prev.activeEffects.any { it.type == ActiveEffectType.DALTONISMO_GLOBAL }
+        val hasDaltonismo = next.activeEffects.any { it.type == ActiveEffectType.DALTONISMO_GLOBAL }
+        if (hadDaltonismo && !hasDaltonismo) {
+            audio.skillAudio.playDaltonismoEnd("dalt_end_${next.turnNumber}")
+        }
+
+        // Trigger real state-gated soul turn transfer when active player changes (not during dealing/finished)
+        if (prev.currentPlayer?.id != next.currentPlayer?.id && !mezclaJustResolved) {
+            startTurnTransferGate(prev, next)
+        }
+
         next.recentlyExpired.forEach { expired ->
             val expiredText = if (expired.targetName != null) "${expired.label} (${expired.targetName})" else expired.label
             enqueueNotification("Expiró: $expiredText")
@@ -1541,8 +1806,9 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playSelectedCards(cardIds: List<String>) {
-        if (playActionInFlight || _uiState.value.isDrawSequenceActive) return
-        val curr = _uiState.value.enCasaState ?: return
+        val st = _uiState.value
+        if (playActionInFlight || st.isDrawSequenceActive || st.activeTurnTransfer != null || st.activeMezclaAnim != null) return
+        val curr = st.enCasaState ?: return
         val gs = _uiState.value.gameSettings
         val player = curr.currentPlayer ?: return
         val selected = player.hand.filter { it.id in cardIds }
@@ -1608,13 +1874,14 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun drawNormalCards(count: Int = 1) {
-        if (_uiState.value.isDrawSequenceActive) return
+        val st = _uiState.value
+        if (st.isDrawSequenceActive || st.activeTurnTransfer != null || st.activeMezclaAnim != null) return
         val now = System.currentTimeMillis()
         if (now - lastDrawTapMs < 260L) return
         lastDrawTapMs = now
-        val curr = _uiState.value.enCasaState ?: return
+        val curr = st.enCasaState ?: return
         val player = curr.currentPlayer ?: return
-        val gs = _uiState.value.gameSettings
+        val gs = st.gameSettings
         if (curr.phase != GamePhase.PLAYING || curr.drawsThisTurn >= DeckFactory.MAX_NORMAL_DRAW) {
             updateEnCasa({ ArcanaGameEngine.normalDraw(it, count) }, ArcanaSfx.SELECT)
             return
@@ -1624,17 +1891,20 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun passTurn() {
-        if (_uiState.value.isDrawSequenceActive) return
+        val st = _uiState.value
+        if (st.isDrawSequenceActive || st.activeTurnTransfer != null || st.activeMezclaAnim != null) return
         updateEnCasa({ ArcanaGameEngine.passOrEndTurn(it) }, ArcanaSfx.SELECT)
     }
 
     fun resolveBeggarTransfer(donorId: String, cardId: String) {
-        if (_uiState.value.isDrawSequenceActive) return
+        val st = _uiState.value
+        if (st.isDrawSequenceActive || st.activeTurnTransfer != null || st.activeMezclaAnim != null) return
         updateEnCasa({ ArcanaGameEngine.beggarReceiveCard(it, donorId, cardId) }, ArcanaSfx.SWAP)
     }
 
     fun beggarDrawFromDeck(amount: Int = 1) {
-        if (_uiState.value.isDrawSequenceActive) return
+        val st = _uiState.value
+        if (st.isDrawSequenceActive || st.activeTurnTransfer != null || st.activeMezclaAnim != null) return
         updateEnCasa({ ArcanaGameEngine.beggarDrawFromDeck(it, amount) }, ArcanaSfx.DRAW)
     }
 
@@ -1669,31 +1939,8 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
         val curr = _uiState.value.enCasaState ?: return
         val proc = curr.pendingProcedure ?: return
         if (proc.type != PendingProcedureType.OJO_DE_SENU || targetId == proc.activatorPlayerId) return
-        val next = ArcanaGameEngine.selectOjoDeSenuTarget(curr, targetId)
-        val blockedByDome = next.pendingProcedure == null
-        updateEnCasa({ next }, ArcanaSfx.SELECT)
-        if (!blockedByDome && _uiState.value.gameSettings.animationsEnabled) {
-            val n = next.players.size.coerceAtLeast(1)
-            val actIdx = next.players.indexOfFirst { it.id == proc.activatorPlayerId }.coerceAtLeast(0)
-            val tgtIdx = next.players.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } ?: return
-            val act = next.players[actIdx]
-            val tgt = next.players[tgtIdx]
-            enqueueSkillPresentation(
-                SkillPresentationState(
-                    id = ++visualEventSeq,
-                    skillId = SkillId.OJO_DE_SENU,
-                    skillName = "Ojo de Senu",
-                    activatorId = act.id,
-                    activatorName = act.name,
-                    activatorRelSeatIndex = actIdx % n,
-                    targetId = tgt.id,
-                    targetName = tgt.name,
-                    targetRelSeatIndex = tgtIdx % n,
-                    headlineText = "Senu acecha la mano de ${tgt.name}…",
-                    durationMs = 2800L
-                )
-            )
-        }
+        // Move straight to card selection; the single eagle grab/exchange plays ONLY after confirming cards.
+        updateEnCasa({ ArcanaGameEngine.selectOjoDeSenuTarget(it, targetId) }, ArcanaSfx.SELECT)
     }
 
     fun resolveOjoExchange(stealIds: List<String>, giveIds: List<String>) {
@@ -1730,7 +1977,10 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
     fun submitMalaSeleccionColor(color: CardColor) = updateEnCasa({ ArcanaGameEngine.submitMalaSeleccionActivatorColor(it, color) }, ArcanaSfx.CONFIRM)
     fun submitMalaSeleccionCard(playerId: String, cardId: String) = updateEnCasa({ ArcanaGameEngine.submitMalaSeleccionCard(it, playerId, cardId) }, ArcanaSfx.PLAY_CARD)
     fun resolveColorProhibido(color: CardColor) = updateEnCasa({ ArcanaGameEngine.resolveColorProhibido(it, color) }, ArcanaSfx.COLOR_CHANGE)
-    fun resolveMezcla(fewerIds: List<String>) = updateEnCasa({ ArcanaGameEngine.resolveMezclaImperfecta(it, it.pendingProcedure?.activatorPlayerId ?: "", fewerIds) }, ArcanaSfx.SHUFFLE)
+    fun resolveMezcla(fewerIds: List<String>) {
+        if (_uiState.value.activeMezclaAnim != null) return
+        updateEnCasa({ ArcanaGameEngine.resolveMezclaImperfecta(it, it.pendingProcedure?.activatorPlayerId ?: "", fewerIds) }, ArcanaSfx.SHUFFLE)
+    }
     fun resolveMendigo(targetId: String) = updateEnCasa({ ArcanaGameEngine.resolveMaldicionDelMendigo(it, targetId) }, ArcanaSfx.PENALTY)
     fun configureRoulette(participantIds: List<String>, starterId: String) =
         updateEnCasa({ ArcanaGameEngine.configureRoulette(it, participantIds, starterId) }, ArcanaSfx.ROULETTE_CLICK)

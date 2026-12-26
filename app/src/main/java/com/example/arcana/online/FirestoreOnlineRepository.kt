@@ -217,7 +217,8 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                         connected = true,
                         handCount = 0,
                         avatarColorIndex = avatarColorIndex.coerceIn(0, 7),
-                        lastSeenMs = System.currentTimeMillis()
+                        lastSeenMs = System.currentTimeMillis(),
+                        characterId = ArcanaCharacters.resolve(null, avatarColorIndex).id
                     )
                     val payload = mapOf(
                         "roomCode" to candidate,
@@ -305,6 +306,9 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                 return Result.failure(IllegalStateException("La sala $code está llena (${room.maxPlayers}/${room.maxPlayers})."))
             }
 
+            val occupiedIds = room.players.mapIndexed { idx, s ->
+                ArcanaCharacters.resolve(s.characterId.ifBlank { null }, idx).id
+            }
             val newSeat = OnlineSeat(
                 id = uid,
                 uid = uid,
@@ -314,7 +318,8 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                 connected = true,
                 handCount = 0,
                 avatarColorIndex = avatarColorIndex.coerceIn(0, 7),
-                lastSeenMs = System.currentTimeMillis()
+                lastSeenMs = System.currentTimeMillis(),
+                characterId = ArcanaCharacters.firstAvailableId(occupiedIds)
             )
             docRef.update(
                 mapOf(
@@ -342,7 +347,12 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
             if (room.hostUid != uid) return Result.failure(IllegalStateException("Solo el anfitrión puede agregar bots."))
             if (room.status != OnlineRoomStatus.WAITING) return Result.failure(IllegalStateException("La partida ya inició."))
             if (room.players.size >= room.maxPlayers) return Result.failure(IllegalStateException("La sala ya está llena."))
-            val botName = ArcanaNames.randomUnique(room.players.map { it.name })
+            val occupiedIds = room.players.mapIndexed { idx, s ->
+                ArcanaCharacters.resolve(s.characterId.ifBlank { null }, idx).id
+            }
+            val botCharId = ArcanaCharacters.firstAvailableId(occupiedIds)
+            val botChar = ArcanaCharacters.byId(botCharId)
+            val botName = botChar?.defaultName ?: ArcanaNames.randomUnique(room.players.map { it.name })
             val botSeat = OnlineSeat(
                 id = "bot_${System.currentTimeMillis()}_${Random.nextInt(100, 999)}",
                 uid = "",
@@ -352,7 +362,8 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                 connected = true,
                 handCount = 0,
                 avatarColorIndex = room.players.size % 8,
-                lastSeenMs = System.currentTimeMillis()
+                lastSeenMs = System.currentTimeMillis(),
+                characterId = botCharId
             )
             db.collection("onlineRooms").document(room.roomCode).update(
                 mapOf(
@@ -440,13 +451,13 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun sendHeartbeat(room: OnlineRoomSnapshot): Result<Unit> {
+    suspend fun setPresenceConnected(room: OnlineRoomSnapshot, connected: Boolean): Result<Unit> {
         val path = "onlineRooms/${room.roomCode}"
         return try {
             val uid = requireUserId()
             if (uid !in room.memberUids) return Result.success(Unit)
             val updatedPlayers = room.players.map { seat ->
-                if (seat.uid == uid) seat.copy(connected = true, lastSeenMs = System.currentTimeMillis())
+                if (seat.uid == uid) seat.copy(connected = connected, lastSeenMs = System.currentTimeMillis())
                 else seat
             }
             db.collection("onlineRooms").document(room.roomCode).update(
@@ -463,6 +474,80 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    /**
+     * Actualiza de forma transaccional el personaje y nombre de un asiento online.
+     * - Si otro HUMANO ya ocupa ese personaje → bloquea y devuelve error claro.
+     * - Si un BOT lo ocupa → asigna el personaje solicitado y reasigna al bot otro libre.
+     */
+    suspend fun updateSeatCharacterTransactional(
+        roomCode: String,
+        targetSeatId: String,
+        requestedCharacterId: String,
+        updatedName: String
+    ): Result<Unit> {
+        val path = "onlineRooms/$roomCode"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("onlineRooms").document(roomCode)
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                val data = snap.data ?: throw IllegalStateException("La sala ya no existe.")
+                val room = OnlineRoomSnapshot.fromMap(data)
+                val targetSeat = room.players.find { it.id == targetSeatId }
+                    ?: throw IllegalStateException("Participante no encontrado.")
+                val canEdit = targetSeat.uid == uid || (targetSeat.isBot && room.hostUid == uid)
+                if (!canEdit) throw IllegalStateException("No tienes permiso para editar este personaje.")
+
+                val asPlayers = room.players.mapIndexed { idx, s ->
+                    Player(
+                        id = s.id,
+                        name = s.name,
+                        type = if (s.isBot) PlayerType.BOT else PlayerType.HUMAN,
+                        difficulty = s.difficulty,
+                        characterId = s.characterId.ifBlank { ArcanaCharacters.resolve(null, idx).id }
+                    )
+                }
+                val res = ArcanaCharacters.selectCharacter(
+                    players = asPlayers,
+                    targetPlayerId = targetSeatId,
+                    requestedCharacterId = requestedCharacterId,
+                    applyDefaultName = false
+                )
+                when (res) {
+                    is CharacterSelectionResult.OccupiedByHuman ->
+                        throw IllegalStateException("Personaje ocupado por ${res.holderName}. Elige otro.")
+                    is CharacterSelectionResult.Applied -> {
+                        val cleanName = updatedName.trim().ifBlank { res.assignedCharacter.defaultName }.take(24)
+                        val updatedSeats = room.players.mapIndexed { idx, seat ->
+                            val mapped = res.updatedPlayers[idx]
+                            seat.copy(
+                                characterId = mapped.characterId ?: seat.characterId,
+                                name = if (seat.id == targetSeatId) cleanName else seat.name,
+                                lastSeenMs = System.currentTimeMillis()
+                            )
+                        }
+                        tx.update(
+                            ref,
+                            mapOf(
+                                "players" to updatedSeats.map { it.toMap() },
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OpType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendHeartbeat(room: OnlineRoomSnapshot): Result<Unit> =
+        setPresenceConnected(room, connected = true)
 
     // ---------------- AUTHORITATIVE STATE COMMIT (HOST) ----------------
 
@@ -512,7 +597,8 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                     connected = prev?.connected ?: true,
                     handCount = p.hand.size,
                     avatarColorIndex = prev?.avatarColorIndex ?: (idx % 8),
-                    lastSeenMs = prev?.lastSeenMs ?: System.currentTimeMillis()
+                    lastSeenMs = prev?.lastSeenMs ?: System.currentTimeMillis(),
+                    characterId = p.characterId ?: prev?.characterId ?: ArcanaCharacters.resolve(null, idx).id
                 )
             }
 

@@ -51,6 +51,7 @@ fun SetupMatchScreen(
     viewModel: ArcanaViewModel
 ) {
     val (dealt, remaining) = DeckFactory.verifyDistribution(uiState.setupPlayers.size)
+    var editingCharacterPlayerId by remember { mutableStateOf<String?>(null) }
 
     ArcanaBackground {
         Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
@@ -129,6 +130,18 @@ fun SetupMatchScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val resolvedChar = remember(player.characterId, idx) {
+                                    ArcanaCharacters.resolve(player.characterId, idx)
+                                }
+                                CharacterPortraitBox(
+                                    character = resolvedChar,
+                                    selected = true,
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { editingCharacterPlayerId = player.id }
+                                        .testTag("setup_avatar_picker_$idx")
+                                )
                                 OutlinedTextField(
                                     value = player.name,
                                     onValueChange = { viewModel.updateSetupPlayer(player.id, it, player.type, player.difficulty) },
@@ -298,6 +311,37 @@ fun SetupMatchScreen(
                     }
                 }
             }
+        }
+    }
+
+    editingCharacterPlayerId?.let { targetId ->
+        val idx = uiState.setupPlayers.indexOfFirst { it.id == targetId }
+        val targetPlayer = uiState.setupPlayers.getOrNull(idx)
+        if (targetPlayer != null) {
+            val occupied = remember(uiState.setupPlayers) {
+                uiState.setupPlayers.mapIndexed { pIdx, p ->
+                    val chId = ArcanaCharacters.resolve(p.characterId, pIdx).id
+                    chId to OccupiedCharacterInfo(
+                        holderId = p.id,
+                        holderName = p.name,
+                        isBot = p.type == PlayerType.BOT
+                    )
+                }.toMap()
+            }
+            CharacterPickerDialog(
+                targetPlayerId = targetPlayer.id,
+                currentParticipantName = targetPlayer.name,
+                currentCharacterId = targetPlayer.characterId,
+                fallbackSeatIndex = idx.coerceAtLeast(0),
+                occupiedByCharacterId = occupied,
+                onSelectCharacter = { ch, updatedName ->
+                    viewModel.selectSetupCharacter(targetPlayer.id, ch.id, updatedName)
+                },
+                onRandomize = {
+                    viewModel.randomizeSetupCharacter(targetPlayer.id)
+                },
+                onDismiss = { editingCharacterPlayerId = null }
+            )
         }
     }
 }

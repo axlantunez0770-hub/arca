@@ -1,5 +1,6 @@
 package com.example.arcana.ui.components
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -229,57 +230,256 @@ fun InstantSkillNotificationBanner(
 ) {
     val theme = skillVisualTheme(notif.skillId)
     val accent = notif.colorParam?.let { cardColorAccent(it) } ?: theme.primary
-    val skillMeta = remember(notif.skillId) { SkillLibrary.byId(notif.skillId) }
 
     Surface(
-        modifier = modifier
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xF0170F20),
-        border = androidx.compose.foundation.BorderStroke(1.5.dp, accent)
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xF0170F22),
+        border = androidx.compose.foundation.BorderStroke(1.3.dp, accent.copy(alpha = 0.92f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             ArcanaSkillEmblem(
                 skillId = notif.skillId,
-                size = 32.dp
+                size = 26.dp
             )
-            TavernMiniAvatar(relSeatIndex = notif.activatorRelSeatIndex, size = 24.dp)
-            Text(
-                text = notif.activatorName.take(10),
-                color = ParchmentText,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
-            if (notif.targetRelSeatIndex != null && notif.targetName != null && notif.targetId != notif.activatorId) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    text = "→",
+                    text = notif.skillName.ifBlank { SkillLibrary.byId(notif.skillId)?.name ?: notif.skillId.name },
                     color = accent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                TavernMiniAvatar(relSeatIndex = notif.targetRelSeatIndex, size = 24.dp)
-                Text(
-                    text = notif.targetName.take(10),
-                    color = AntiqueGoldBright,
-                    fontSize = 10.5.sp,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.3.sp,
                     maxLines = 1
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TavernMiniAvatar(relSeatIndex = notif.activatorRelSeatIndex, size = 18.dp)
+                    Text(
+                        text = notif.activatorName.take(10),
+                        color = ParchmentText,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    if (notif.targetRelSeatIndex != null && notif.targetName != null && notif.targetId != notif.activatorId) {
+                        Text(
+                            text = "→",
+                            color = accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        TavernMiniAvatar(relSeatIndex = notif.targetRelSeatIndex, size = 18.dp)
+                        Text(
+                            text = notif.targetName.take(10),
+                            color = AntiqueGoldBright,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
+                    if (notif.colorParam != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(cardColorPair(notif.colorParam).first)
+                                .border(1.dp, Color.White, CircleShape)
+                        )
+                    }
+                }
             }
-            if (notif.colorParam != null) {
+        }
+    }
+}
+
+/**
+ * Panel superior exclusivo de magia ARCANA:
+ * - No muestra mensajes genéricos (cartas jugadas, turnos perdidos rutinarios, reciclajes).
+ * - Separa y coordina limpiamente:
+ *   (a) Notificaciones instantáneas de habilidades (múltiples simultáneas, auto-desaparición).
+ *   (b) Efectos persistentes activos con ícono, jugadores involucrados y contador vivo de turnos.
+ * - Utiliza FlowRow adaptable para evitar superposiciones en móvil, tablet y escritorio.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TopMagicEffectsPanel(
+    instantNotifications: List<InstantSkillNotification>,
+    activeEffects: List<ActiveEffect>,
+    players: List<Player>,
+    anchorPlayerId: String? = null,
+    onEffectClick: ((ActiveEffect) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    if (instantNotifications.isEmpty() && activeEffects.isEmpty()) return
+    val anchorIdx = remember(players, anchorPlayerId) {
+        anchorPlayerId?.let { id -> players.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: 0
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (instantNotifications.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                instantNotifications.forEach { notif ->
+                    InstantSkillNotificationBanner(
+                        notif = notif,
+                        modifier = Modifier.testTag("instant_skill_${notif.skillId.name.lowercase()}")
+                    )
+                }
+            }
+        }
+        if (activeEffects.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                activeEffects.forEach { eff ->
+                    ActiveEffectMagicChip(
+                        eff = eff,
+                        players = players,
+                        anchorIdx = anchorIdx,
+                        onEffectClick = onEffectClick
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveEffectMagicChip(
+    eff: ActiveEffect,
+    players: List<Player>,
+    anchorIdx: Int,
+    onEffectClick: ((ActiveEffect) -> Unit)?
+) {
+    val (skillId, tint) = when (eff.type) {
+        ActiveEffectType.VINCULO_DE_SANGRE -> SkillId.VINCULO_DE_SANGRE to ArcaneCrimson
+        ActiveEffectType.BAJO_CERO -> SkillId.BAJO_CERO to ArcaneFrost
+        ActiveEffectType.COLOR_PROHIBIDO -> SkillId.COLOR_PROHIBIDO to cardColorAccent(eff.colorParam)
+        ActiveEffectType.DALTONISMO_GLOBAL -> SkillId.DALTONISMO_GLOBAL to AntiqueGoldBright
+        ActiveEffectType.MALDICION_DEL_MENDIGO -> SkillId.MALDICION_DEL_MENDIGO to ArcaneAmber
+        ActiveEffectType.DOMO_IMPENETRABLE -> SkillId.DOMO_IMPENETRABLE to ArcaneShield
+        ActiveEffectType.MALA_FORTUNA -> SkillId.MALA_FORTUNA to Color(0xFF9C5EC4)
+        ActiveEffectType.CADENAS_PERPETUAS -> SkillId.CADENAS_PERPETUAS to Color(0xFFB5A996)
+        ActiveEffectType.EPIDEMIA -> SkillId.EPIDEMIA to Color(0xFFC47A2B)
+    }
+    val urgent = eff.remainingTurns <= 2
+    val modeBadge = if (eff.durationMode == DurationMode.SEQUENTIAL) "SEC." else "UNIT."
+    val sourceIdx = players.indexOfFirst { it.id == eff.sourcePlayerId }
+    val targetIdx = players.indexOfFirst { it.id == eff.targetPlayerId }
+    val sourcePlayer = players.getOrNull(sourceIdx)
+    val targetPlayer = players.getOrNull(targetIdx)
+    val n = players.size.coerceAtLeast(1)
+    val sourceRel = if (sourceIdx >= 0) (sourceIdx - anchorIdx + n) % n else 0
+    val targetRel = if (targetIdx >= 0) (targetIdx - anchorIdx + n) % n else 0
+
+    val chipBaseModifier = Modifier
+        .minimumInteractiveComponentSize()
+        .clip(RoundedCornerShape(13.dp))
+        .background(
+            Brush.horizontalGradient(
+                listOf(
+                    tint.copy(alpha = if (urgent) 0.34f else 0.24f),
+                    ObsidianElevated.copy(alpha = 0.94f)
+                )
+            )
+        )
+        .border(
+            width = if (urgent) 1.7.dp else 1.2.dp,
+            color = tint.copy(alpha = if (urgent) 1f else 0.85f),
+            shape = RoundedCornerShape(13.dp)
+        )
+        .testTag("active_effect_${eff.type.name.lowercase()}")
+    val chipModifier = if (onEffectClick != null) {
+        chipBaseModifier.clickable { onEffectClick(eff) }.padding(horizontal = 7.dp, vertical = 4.dp)
+    } else {
+        chipBaseModifier.padding(horizontal = 7.dp, vertical = 4.dp)
+    }
+
+    Row(
+        modifier = chipModifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        ArcanaSkillEmblem(skillId = skillId, size = 24.dp)
+        when {
+            eff.type == ActiveEffectType.VINCULO_DE_SANGRE && sourcePlayer != null && targetPlayer != null -> {
+                TavernMiniAvatar(relSeatIndex = sourceRel, size = 19.dp)
+                Text(sourcePlayer.name.take(7), color = ParchmentText, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text("→", color = ArcaneCrimson, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                TavernMiniAvatar(relSeatIndex = targetRel, size = 19.dp)
+                Text(targetPlayer.name.take(7), color = Color(0xFFFFD0D8), fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            }
+            eff.type == ActiveEffectType.COLOR_PROHIBIDO && eff.colorParam != null -> {
                 Box(
                     modifier = Modifier
-                        .size(14.dp)
+                        .size(13.dp)
                         .clip(CircleShape)
-                        .background(cardColorPair(notif.colorParam).first)
+                        .background(cardColorPair(eff.colorParam).first)
                         .border(1.dp, Color.White, CircleShape)
                 )
+                Text(eff.colorParam.label, color = ParchmentText, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
+            eff.type == ActiveEffectType.DALTONISMO_GLOBAL -> {
+                Canvas(modifier = Modifier.size(14.dp).clip(CircleShape).border(1.dp, AntiqueGoldBright, CircleShape)) {
+                    drawImage(
+                        image = ArcanaDaltonismoPattern.bitmap,
+                        dstOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                        dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
+                    )
+                }
+                Text("Daltonismo", color = AntiqueGoldBright, fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            }
+            targetPlayer != null -> {
+                TavernMiniAvatar(relSeatIndex = targetRel, size = 19.dp)
+                Text(targetPlayer.name.take(9), color = ParchmentText, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            sourcePlayer != null -> {
+                TavernMiniAvatar(relSeatIndex = sourceRel, size = 19.dp)
+                Text(sourcePlayer.name.take(9), color = ParchmentText, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            else -> {
+                Icon(Icons.Rounded.Public, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(tint)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "${eff.remainingTurns}T",
+                color = ObsidianNight,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 9.sp
+            )
+            Text(
+                text = modeBadge,
+                color = ObsidianNight.copy(alpha = 0.85f),
+                fontSize = 5.5.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 6.sp
+            )
         }
     }
 }

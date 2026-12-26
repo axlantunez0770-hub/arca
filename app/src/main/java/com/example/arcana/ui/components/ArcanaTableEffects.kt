@@ -45,8 +45,11 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Orbe de alma viajera luminoso que se desliza por encima de los asientos y cartas
- * cada vez que el turno pasa de un jugador a otro.
+ * Esfera espectral de transferencia de turno:
+ * - Esfera luminosa translúcida, sobrenatural y elegante con profundidad vítrea y halo suave.
+ * - SIN cola blanca ni estela en cinta.
+ * - Movimiento fluido y discreto siguiendo la dirección de juego (horaria/antihoraria),
+ *   culminando con una clara iluminación del jugador destino.
  */
 @Composable
 fun SoulTurnTransferOverlay(
@@ -54,16 +57,25 @@ fun SoulTurnTransferOverlay(
     startPos: Offset,
     endPos: Offset,
     tableCenter: Offset,
-    activeColor: CardColor
+    activeColor: CardColor,
+    direction: TurnDirection = TurnDirection.CLOCKWISE
 ) {
     val activeAccent = cardColorAccent(activeColor)
-    val ctrl = remember(startPos, endPos, tableCenter) {
+    val ctrl = remember(startPos, endPos, tableCenter, direction) {
+        val midX = (startPos.x + endPos.x) * 0.5f
+        val midY = (startPos.y + endPos.y) * 0.5f
+        val dx = endPos.x - startPos.x
+        val dy = endPos.y - startPos.y
+        val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+        val nx = -dy / len
+        val ny = dx / len
+        val dirSign = if (direction == TurnDirection.CLOCKWISE) 1f else -1f
+        val archLift = (len * 0.20f).coerceIn(28f, 96f)
         Offset(
-            x = (startPos.x + endPos.x) * 0.30f + tableCenter.x * 0.40f,
-            y = (startPos.y + endPos.y) * 0.30f + tableCenter.y * 0.40f
+            x = midX * 0.68f + tableCenter.x * 0.32f + nx * archLift * dirSign * 0.5f,
+            y = midY * 0.68f + tableCenter.y * 0.32f + ny * archLift * dirSign * 0.5f - 24f
         )
     }
-    val ribbon = remember { Path() }
 
     fun bezier(u: Float): Offset {
         val inv = 1f - u
@@ -76,68 +88,175 @@ fun SoulTurnTransferOverlay(
     Canvas(modifier = Modifier.fillMaxSize()) {
         val progress = progressProvider()
         if (progress !in 0.001f..0.999f) return@Canvas
-        val head = bezier(progress)
-        // 1. Departure spirit pulse at old player seat
-        if (progress < 0.50f) {
-            val dep = (progress / 0.50f).coerceIn(0f, 1f)
+        // Smooth ease-in-out glide so movement feels ethereal and calm
+        val eased = progress * progress * (3f - 2f * progress)
+        val orbPos = bezier(eased)
+        val enterFade = (progress / 0.14f).coerceIn(0f, 1f)
+        val exitFade = ((1f - progress) / 0.18f).coerceIn(0f, 1f)
+        val orbAlpha = enterFade * exitFade
+        val breathe = 1f + sin(progress * PI * 2f).toFloat() * 0.10f
+        val spectralCyan = Color(0xFF8DE9FF)
+        val spectralMist = Color(0xFFA97BFF)
+
+        // 1. Soft departure halo at outgoing player seat (no noise)
+        if (progress < 0.42f) {
+            val dep = (progress / 0.42f).coerceIn(0f, 1f)
             drawCircle(
-                color = Color.White.copy(alpha = (1f - dep) * 0.55f),
-                radius = 18f + dep * 46f,
+                brush = Brush.radialGradient(
+                    colors = listOf(spectralMist.copy(alpha = (1f - dep) * 0.34f), Color.Transparent),
+                    center = startPos,
+                    radius = 28f + dep * 46f
+                ),
+                radius = 28f + dep * 46f,
+                center = startPos
+            )
+            drawCircle(
+                color = spectralCyan.copy(alpha = (1f - dep) * 0.42f),
+                radius = 20f + dep * 42f,
                 center = startPos,
-                style = Stroke(width = 4f * (1f - dep) + 1f)
+                style = Stroke(width = 2.6f * (1f - dep) + 0.8f)
             )
         }
-        // 2. Continuous luminous spirit comet ribbon along the Bezier curve (reused Path!)
-        val tailStart = (progress - 0.40f).coerceAtLeast(0f)
-        ribbon.reset()
-        val segs = 18
-        for (s in 0..segs) {
-            val u = tailStart + (progress - tailStart) * (s.toFloat() / segs)
-            val pt = bezier(u)
-            if (s == 0) ribbon.moveTo(pt.x, pt.y) else ribbon.lineTo(pt.x, pt.y)
+
+        // 2. Ethereal translucent Spectral Orb (ZERO tail / ZERO ribbon!)
+        val outerR = 64f * breathe
+        val midR = 40f * breathe
+        val coreR = 23f * breathe
+
+        // Deep outer ambient aura blending violet & active color softly
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    spectralCyan.copy(alpha = 0.28f * orbAlpha),
+                    spectralMist.copy(alpha = 0.20f * orbAlpha),
+                    activeAccent.copy(alpha = 0.12f * orbAlpha),
+                    Color.Transparent
+                ),
+                center = orbPos,
+                radius = outerR
+            ),
+            radius = outerR,
+            center = orbPos
+        )
+
+        // Subtle ethereal floating halo ring tilting gently around the orb
+        rotate(degrees = progress * 140f, pivot = orbPos) {
+            drawOval(
+                color = spectralCyan.copy(alpha = 0.44f * orbAlpha),
+                topLeft = Offset(orbPos.x - coreR * 1.48f, orbPos.y - coreR * 0.62f),
+                size = Size(coreR * 2.96f, coreR * 1.24f),
+                style = Stroke(width = 2.0f)
+            )
         }
-        drawPath(ribbon, Color(0xFFB3E5FC).copy(alpha = 0.45f), style = Stroke(18f, cap = StrokeCap.Round))
-        drawPath(ribbon, ArcaneViolet.copy(alpha = 0.58f), style = Stroke(10f, cap = StrokeCap.Round))
-        drawPath(ribbon, Color.White.copy(alpha = 0.90f), style = Stroke(4.5f, cap = StrokeCap.Round))
-
-        // 3. Floating spirit wisps trailing behind the head
-        val wispCount = 10
-        for (step in wispCount downTo 1) {
-            val u = (progress - step * 0.036f).coerceIn(0f, 1f)
-            val base = bezier(u)
-            val drift = sin(progress * 18f + step * 1.1f).toFloat() * 7f
-            val pos = Offset(base.x + drift, base.y - drift * 0.6f)
-            val frac = 1f - step.toFloat() / wispCount
-            val col = when {
-                step % 3 == 0 -> Color(0xFFE1F5FE)
-                step % 2 == 0 -> AntiqueGoldBright
-                else -> activeAccent
-            }
-            drawCircle(col.copy(alpha = 0.72f * frac), radius = 3.5f + frac * 11f, center = pos)
+        rotate(degrees = -progress * 110f + 55f, pivot = orbPos) {
+            drawOval(
+                color = spectralMist.copy(alpha = 0.36f * orbAlpha),
+                topLeft = Offset(orbPos.x - coreR * 1.32f, orbPos.y - coreR * 0.54f),
+                size = Size(coreR * 2.64f, coreR * 1.08f),
+                style = Stroke(width = 1.6f)
+            )
         }
 
-        // 4. Layered soft radiant soul orb at head (avoids per-frame radialGradient allocation)
-        drawCircle(ArcaneViolet.copy(alpha = 0.28f), radius = 48f, center = head)
-        drawCircle(AntiqueGoldBright.copy(alpha = 0.44f), radius = 32f, center = head)
-        drawCircle(Color(0xFFE0F7FA).copy(alpha = 0.85f), radius = 19f, center = head)
-        drawCircle(Color(0xFFFFF9C4).copy(alpha = 0.95f), radius = 16f, center = head, style = Stroke(3.2f))
-        drawCircle(Color.White, radius = 10f, center = head)
+        // Translucent glassy spectral sphere shell
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFEAFBFF).copy(alpha = 0.55f * orbAlpha),
+                    spectralCyan.copy(alpha = 0.38f * orbAlpha),
+                    spectralMist.copy(alpha = 0.32f * orbAlpha),
+                    Color(0xFF1F2758).copy(alpha = 0.18f * orbAlpha)
+                ),
+                center = Offset(orbPos.x - coreR * 0.25f, orbPos.y - coreR * 0.28f),
+                radius = midR * 0.92f
+            ),
+            radius = coreR,
+            center = orbPos
+        )
 
-        // 5. Double arrival shockwave rings handing off into destination white aura
-        if (progress > 0.55f) {
-            val wave = ((progress - 0.55f) / 0.45f).coerceIn(0f, 1f)
-            drawCircle(Color.White.copy(alpha = 0.22f * (1f - wave * 0.5f)), radius = 64f, center = endPos)
-            drawCircle(
-                Color.White.copy(alpha = (1f - wave) * 0.92f),
-                radius = 24f + wave * 64f,
-                center = endPos,
-                style = Stroke(width = 5.5f * (1f - wave) + 1.5f)
+        // Delicate crystalline rim edge
+        drawCircle(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFEBFBFF).copy(alpha = 0.72f * orbAlpha),
+                    spectralCyan.copy(alpha = 0.40f * orbAlpha),
+                    spectralMist.copy(alpha = 0.62f * orbAlpha)
+                ),
+                start = Offset(orbPos.x - coreR, orbPos.y - coreR),
+                end = Offset(orbPos.x + coreR, orbPos.y + coreR)
+            ),
+            radius = coreR,
+            center = orbPos,
+            style = Stroke(width = 2.2f)
+        )
+
+        // Soft inner core & crescent specular sheen for glassy depth
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFF6FEFF).copy(alpha = 0.88f * orbAlpha),
+                    spectralCyan.copy(alpha = 0.52f * orbAlpha),
+                    Color.Transparent
+                ),
+                center = orbPos,
+                radius = coreR * 0.68f
+            ),
+            radius = coreR * 0.68f,
+            center = orbPos
+        )
+        drawArc(
+            color = Color.White.copy(alpha = 0.66f * orbAlpha),
+            startAngle = 200f,
+            sweepAngle = 72f,
+            useCenter = false,
+            topLeft = Offset(orbPos.x - coreR * 0.72f, orbPos.y - coreR * 0.72f),
+            size = Size(coreR * 1.44f, coreR * 1.44f),
+            style = Stroke(width = 2.4f, cap = StrokeCap.Round)
+        )
+
+        // Tiny orbiting mist motes inside the orb's aura (3 subtle specks, zero tail)
+        for (m in 0..2) {
+            val ang = progress * 2f * PI + m * (2f * PI / 3f)
+            val mR = coreR * 1.24f
+            val mp = Offset(
+                orbPos.x + cos(ang).toFloat() * mR,
+                orbPos.y + sin(ang).toFloat() * (mR * 0.82f)
             )
             drawCircle(
-                AntiqueGoldBright.copy(alpha = (1f - wave) * 0.85f),
-                radius = 16f + wave * 42f,
+                color = (if (m == 0) AntiqueGoldBright else spectralCyan).copy(alpha = 0.58f * orbAlpha),
+                radius = 3.2f,
+                center = mp
+            )
+        }
+
+        // 3. Clear arrival spotlight bloom illuminating the new active player seat
+        if (progress > 0.58f) {
+            val wave = ((progress - 0.58f) / 0.42f).coerceIn(0f, 1f)
+            val fade = 1f - wave * 0.65f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFE6FAFF).copy(alpha = 0.46f * fade),
+                        spectralCyan.copy(alpha = 0.28f * fade),
+                        AntiqueGoldBright.copy(alpha = 0.20f * fade),
+                        Color.Transparent
+                    ),
+                    center = endPos,
+                    radius = 58f + wave * 64f
+                ),
+                radius = 58f + wave * 64f,
+                center = endPos
+            )
+            drawCircle(
+                color = spectralCyan.copy(alpha = (1f - wave) * 0.78f),
+                radius = 28f + wave * 76f,
                 center = endPos,
-                style = Stroke(width = 3.5f * (1f - wave) + 1f)
+                style = Stroke(width = 3.6f * (1f - wave) + 1.2f)
+            )
+            drawCircle(
+                color = AntiqueGoldBright.copy(alpha = (1f - wave) * 0.66f),
+                radius = 18f + wave * 54f,
+                center = endPos,
+                style = Stroke(width = 2.6f * (1f - wave) + 1f)
             )
         }
     }

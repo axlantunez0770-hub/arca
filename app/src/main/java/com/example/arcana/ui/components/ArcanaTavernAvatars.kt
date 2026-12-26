@@ -75,48 +75,38 @@ fun TavernMiniAvatar(
     relSeatIndex: Int,
     size: Dp = 44.dp,
     highlighted: Boolean = false,
+    characterId: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val seatTheme = TavernSeatThemes.forRelativeSeat(relSeatIndex)
-    val mod = ((relSeatIndex % 8) + 8) % 8
+    val ch = com.example.arcana.data.ArcanaCharacters.resolve(characterId, relSeatIndex)
     Box(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(12.dp))
             .background(
                 Brush.verticalGradient(
-                    listOf(seatTheme.deep.copy(alpha = 0.92f), Color(0xFF0E0913))
+                    listOf(ch.deep.copy(alpha = 0.92f), Color(0xFF0E0913))
                 )
             )
             .border(
                 width = if (highlighted) 2.2.dp else 1.4.dp,
-                color = if (highlighted) AntiqueGoldBright else seatTheme.glow,
+                color = if (highlighted) AntiqueGoldBright else ch.glow,
                 shape = RoundedCornerShape(12.dp)
             )
             .drawWithCache {
                 val w = this.size.width
                 val h = this.size.height
                 val cx = w * 0.5f
-                val pedY = h * 0.88f
+                val pedY = h * 0.90f
                 val pedRx = w * 0.38f
                 val pedRy = h * 0.11f
                 onDrawBehind {
                     drawOval(
-                        color = seatTheme.glow.copy(alpha = 0.45f),
+                        color = ch.glow.copy(alpha = 0.42f),
                         topLeft = Offset(cx - pedRx, pedY - pedRy),
                         size = Size(pedRx * 2f, pedRy * 2f)
                     )
-                    val charH = h * 0.78f
-                    when (mod) {
-                        0 -> drawRearHeroMage(cx, pedY, charH, seatTheme)
-                        1 -> drawWitch(cx, pedY, charH, seatTheme)
-                        2 -> drawDryad(cx, pedY, charH, seatTheme)
-                        3 -> drawCrimsonKnight(cx, pedY, charH, seatTheme)
-                        4 -> drawShadowRogue(cx, pedY, charH, seatTheme)
-                        5 -> drawForestRanger(cx, pedY, charH, seatTheme)
-                        6 -> drawFrostMage(cx, pedY, charH, seatTheme)
-                        else -> drawDwarfSmith(cx, pedY, charH, seatTheme)
-                    }
+                    drawArcanaCharacter(ch, cx, pedY, h * 0.80f, idlePhase = 0.15f)
                 }
             }
     )
@@ -124,8 +114,350 @@ fun TavernMiniAvatar(
 
 
 /**
+ * Distintivo diminuto en Canvas de doble hélice ADN / venas carmesíes para «Vínculo de Sangre»
+ * (reemplaza completamente cualquier icono de corazón).
+ */
+@Composable
+fun BloodBondDnaMiniIcon(
+    tint: Color = ArcaneCrimson,
+    size: Dp = 10.dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val cx = w * 0.5f
+        val amp = w * 0.30f
+        val p1 = Path()
+        val p2 = Path()
+        val segs = 10
+        for (i in 0..segs) {
+            val u = i.toFloat() / segs
+            val y = h * 0.08f + u * h * 0.84f
+            val wave = sin(u * Math.PI * 2.1).toFloat() * amp
+            if (i == 0) {
+                p1.moveTo(cx + wave, y)
+                p2.moveTo(cx - wave, y)
+            } else {
+                p1.lineTo(cx + wave, y)
+                p2.lineTo(cx - wave, y)
+            }
+        }
+        for (r in 1..3) {
+            val u = r / 4f
+            val y = h * 0.08f + u * h * 0.84f
+            val wave = sin(u * Math.PI * 2.1).toFloat() * amp
+            drawLine(
+                color = Color(0xFFFFB0BD).copy(alpha = 0.85f),
+                start = Offset(cx - wave, y),
+                end = Offset(cx + wave, y),
+                strokeWidth = (w * 0.10f).coerceAtLeast(1f),
+                cap = StrokeCap.Round
+            )
+        }
+        drawPath(p1, tint, style = Stroke((w * 0.15f).coerceAtLeast(1.2f), cap = StrokeCap.Round))
+        drawPath(p2, Color(0xFFFF6B88), style = Stroke((w * 0.15f).coerceAtLeast(1.2f), cap = StrokeCap.Round))
+    }
+}
+
+/**
+ * Superposición temática ligera directamente sobre el marco de cualquier placa de nombre
+ * (oponentes y jugador inferior). Permite coexistencia limpia y automática de todos los efectos.
+ */
+fun DrawScope.drawNameplateEffectsOverlay(
+    isFrozen: Boolean,
+    hasDome: Boolean,
+    hasBond: Boolean,
+    hasChains: Boolean,
+    hasEpidemia: Boolean,
+    hasJinx: Boolean,
+    hasBeggar: Boolean,
+    pulse: Float = 0.85f
+) {
+    val w = size.width
+    val h = size.height
+    val corner = CornerRadius(9.dp.toPx(), 9.dp.toPx())
+
+    // 1. Maldición del Mendigo: brillo cálido bronce-ámbar en el borde inferior
+    if (hasBeggar) {
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, Color.Transparent, Color(0x55E5A93B)),
+                startY = 0f,
+                endY = h
+            ),
+            cornerRadius = corner
+        )
+        drawLine(
+            color = ArcaneAmber.copy(alpha = 0.82f),
+            start = Offset(w * 0.16f, h - 1.2f),
+            end = Offset(w * 0.84f, h - 1.2f),
+            strokeWidth = 2.4f,
+            cap = StrokeCap.Round
+        )
+    }
+
+    // 2. Epidemia: bruma ámbar-tierra orgánica bordeando el marco
+    if (hasEpidemia) {
+        drawRoundRect(
+            color = Color(0x38C47A2B),
+            cornerRadius = corner,
+            style = Stroke(width = 4.6f)
+        )
+        val spore = Color(0xFFE5A44C).copy(alpha = 0.65f * pulse)
+        drawCircle(spore, 2.2f, Offset(w * 0.14f, h * 0.14f))
+        drawCircle(spore, 1.8f, Offset(w * 0.86f, h * 0.82f))
+        drawCircle(spore, 2.0f, Offset(w * 0.90f, h * 0.22f))
+    }
+
+    // 3. Vínculo de Sangre: filamentos orgánicos de venas carmesíes abrazando los extremos
+    if (hasBond) {
+        val veinDark = Color(0xCC6E0A1E)
+        val veinBright = Color(0xFFFF4D6D).copy(alpha = 0.82f * pulse)
+        // Left twisting tendrils
+        val lv1 = Path().apply {
+            moveTo(-2f, h * 0.15f)
+            quadraticTo(w * 0.11f, h * 0.36f, -1f, h * 0.56f)
+            quadraticTo(w * 0.12f, h * 0.78f, w * 0.04f, h * 0.96f)
+        }
+        val rv1 = Path().apply {
+            moveTo(w + 2f, h * 0.18f)
+            quadraticTo(w * 0.89f, h * 0.38f, w + 1f, h * 0.58f)
+            quadraticTo(w * 0.88f, h * 0.78f, w * 0.96f, h * 0.96f)
+        }
+        drawPath(lv1, veinDark, style = Stroke(3.6f, cap = StrokeCap.Round))
+        drawPath(lv1, veinBright, style = Stroke(1.6f, cap = StrokeCap.Round))
+        drawPath(rv1, veinDark, style = Stroke(3.6f, cap = StrokeCap.Round))
+        drawPath(rv1, veinBright, style = Stroke(1.6f, cap = StrokeCap.Round))
+        // Tiny cross-vein branch marks
+        drawLine(veinBright, Offset(w * 0.02f, h * 0.32f), Offset(w * 0.10f, h * 0.22f), 1.3f, StrokeCap.Round)
+        drawLine(veinBright, Offset(w * 0.98f, h * 0.70f), Offset(w * 0.90f, h * 0.82f), 1.3f, StrokeCap.Round)
+    }
+
+    // 4. Mala Fortuna: destellos violetas de tormenta eléctrica en las esquinas
+    if (hasJinx) {
+        val bolt = Color(0xFFD5A6FF).copy(alpha = 0.84f * pulse)
+        val pTop = Path().apply {
+            moveTo(w * 0.05f, 1.5f)
+            lineTo(w * 0.14f, h * 0.26f)
+            lineTo(w * 0.08f, h * 0.34f)
+            lineTo(w * 0.19f, h * 0.52f)
+        }
+        val pBot = Path().apply {
+            moveTo(w * 0.94f, h - 1.5f)
+            lineTo(w * 0.86f, h * 0.72f)
+            lineTo(w * 0.92f, h * 0.62f)
+            lineTo(w * 0.82f, h * 0.44f)
+        }
+        drawPath(pTop, Color(0x889C5EC4), style = Stroke(3.6f, cap = StrokeCap.Round))
+        drawPath(pTop, bolt, style = Stroke(1.4f, cap = StrokeCap.Round))
+        drawPath(pBot, Color(0x889C5EC4), style = Stroke(3.6f, cap = StrokeCap.Round))
+        drawPath(pBot, bolt, style = Stroke(1.4f, cap = StrokeCap.Round))
+    }
+
+    // 5. Cadenas Perpetuas: eslabones metálicos cruzando esquinas opuestas
+    if (hasChains) {
+        val ironDark = Color(0xFF423B36)
+        val ironRim = Color(0xFFD6C8B4).copy(alpha = 0.90f)
+        // Top-left iron link
+        drawOval(ironDark, topLeft = Offset(-3f, -3f), size = Size(14f, 8f), style = Stroke(3.6f))
+        drawOval(ironRim, topLeft = Offset(-3f, -3f), size = Size(14f, 8f), style = Stroke(1.4f))
+        drawOval(ironDark, topLeft = Offset(5f, 2f), size = Size(13f, 7.5f), style = Stroke(3.4f))
+        drawOval(ironRim, topLeft = Offset(5f, 2f), size = Size(13f, 7.5f), style = Stroke(1.3f))
+        // Bottom-right iron link
+        drawOval(ironDark, topLeft = Offset(w - 11f, h - 5f), size = Size(14f, 8f), style = Stroke(3.6f))
+        drawOval(ironRim, topLeft = Offset(w - 11f, h - 5f), size = Size(14f, 8f), style = Stroke(1.4f))
+        drawOval(ironDark, topLeft = Offset(w - 19f, h - 9.5f), size = Size(13f, 7.5f), style = Stroke(3.4f))
+        drawOval(ironRim, topLeft = Offset(w - 19f, h - 9.5f), size = Size(13f, 7.5f), style = Stroke(1.3f))
+    }
+
+    // 6. Domo Impenetrable: reborde luminoso azul cristalino envolviendo la placa
+    if (hasDome) {
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0x5245D9FF), Color(0x160C486E), Color(0x2838BDF8))
+            ),
+            cornerRadius = corner
+        )
+        drawRoundRect(
+            color = Color(0xFF7BE8FF).copy(alpha = 0.88f),
+            cornerRadius = corner,
+            style = Stroke(width = 2.0f)
+        )
+    }
+
+    // 7. Bajo Cero: placa genuinamente congelada con escarcha, grietas y cristales de hielo
+    if (isFrozen) {
+        // Translucent frosted ice glaze over the frame
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0x66D9F6FF),
+                    Color(0x3664C9F2),
+                    Color(0x55B8ECFF),
+                    Color(0x2B2C8CC7)
+                ),
+                start = Offset.Zero,
+                end = Offset(w, h)
+            ),
+            cornerRadius = corner
+        )
+        // Cold glowing border rim
+        drawRoundRect(
+            color = Color(0xFFBDF2FF).copy(alpha = 0.94f),
+            cornerRadius = corner,
+            style = Stroke(width = 2.4f)
+        )
+        // Irregular hairline ice cracks inside edges
+        val crackCol = Color(0xE8F2FCFF)
+        drawLine(crackCol, Offset(w * 0.14f, 0f), Offset(w * 0.22f, h * 0.30f), 1.2f, StrokeCap.Round)
+        drawLine(crackCol, Offset(w * 0.22f, h * 0.30f), Offset(w * 0.18f, h * 0.56f), 0.9f, StrokeCap.Round)
+        drawLine(crackCol, Offset(w * 0.84f, h), Offset(w * 0.77f, h * 0.66f), 1.2f, StrokeCap.Round)
+        drawLine(crackCol, Offset(w * 0.77f, h * 0.66f), Offset(w * 0.86f, h * 0.44f), 0.9f, StrokeCap.Round)
+        // Jagged frost / ice crystal shards protruding around the nameplate perimeter
+        val iceFill = Color(0xFFE0F8FF)
+        val iceShade = Color(0xFF7AD7FA)
+        val topLeftShard = Path().apply {
+            moveTo(w * 0.08f, 1f)
+            lineTo(w * 0.13f, -6.5f)
+            lineTo(w * 0.20f, 1f)
+            close()
+        }
+        val topRightShard = Path().apply {
+            moveTo(w * 0.74f, 1f)
+            lineTo(w * 0.82f, -7.5f)
+            lineTo(w * 0.89f, 1f)
+            close()
+        }
+        val botLeftShard = Path().apply {
+            moveTo(w * 0.16f, h - 1f)
+            lineTo(w * 0.22f, h + 6.5f)
+            lineTo(w * 0.28f, h - 1f)
+            close()
+        }
+        val botRightShard = Path().apply {
+            moveTo(w * 0.70f, h - 1f)
+            lineTo(w * 0.78f, h + 5.5f)
+            lineTo(w * 0.84f, h - 1f)
+            close()
+        }
+        val leftSpike = Path().apply {
+            moveTo(1f, h * 0.28f)
+            lineTo(-6.5f, h * 0.45f)
+            lineTo(1f, h * 0.64f)
+            close()
+        }
+        val rightSpike = Path().apply {
+            moveTo(w - 1f, h * 0.34f)
+            lineTo(w + 6.5f, h * 0.50f)
+            lineTo(w - 1f, h * 0.68f)
+            close()
+        }
+        listOf(topLeftShard, topRightShard, botLeftShard, botRightShard, leftSpike, rightSpike).forEach { shard ->
+            drawPath(shard, iceFill)
+            drawPath(shard, iceShade, style = Stroke(1.0f))
+        }
+    }
+}
+
+/**
+ * Cúpula mágica azul translúcida real que envuelve al personaje y desciende sobre su placa
+ * mientras «Domo Impenetrable» esté activo.
+ */
+private fun DrawScope.drawMagicalBlueDome(orbitDeg: Float) {
+    val w = size.width
+    val h = size.height
+    val cx = w * 0.5f
+    val domeW = w * 1.12f
+    val domeH = h * 1.08f
+    val left = cx - domeW * 0.5f
+    val top = h * 0.02f
+    val breathe = 0.88f + 0.12f * sin(Math.toRadians(orbitDeg.toDouble())).toFloat()
+
+    // Soft outer sapphire glow
+    drawOval(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0x4545D9FF), Color(0x2038BDF8), Color.Transparent),
+            center = Offset(cx, top + domeH * 0.50f),
+            radius = domeW * 0.62f
+        ),
+        topLeft = Offset(left - 8f, top - 6f),
+        size = Size(domeW + 16f, domeH + 12f)
+    )
+
+    // Translucent cupola shell
+    drawArc(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0x55B3F4FF).copy(alpha = 0.42f * breathe),
+                Color(0x4229A8FF).copy(alpha = 0.34f * breathe),
+                Color(0x58145FA8).copy(alpha = 0.38f * breathe)
+            ),
+            center = Offset(cx - domeW * 0.14f, top + domeH * 0.24f),
+            radius = domeW * 0.68f
+        ),
+        startAngle = 178f,
+        sweepAngle = 184f,
+        useCenter = true,
+        topLeft = Offset(left, top),
+        size = Size(domeW, domeH)
+    )
+
+    // Lower soft translucent curtain embracing base down to nameplate
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color(0x2238BDF8), Color(0x360C5DA6)),
+            startY = top + domeH * 0.48f,
+            endY = h + 6f
+        ),
+        topLeft = Offset(left, top + domeH * 0.48f),
+        size = Size(domeW, (h + 6f) - (top + domeH * 0.48f)),
+        cornerRadius = CornerRadius(8f, 8f)
+    )
+
+    // Subtle energy meridian arc rotating gently around the dome
+    val merFrac = sin(Math.toRadians(orbitDeg.toDouble())).toFloat()
+    val merRx = domeW * (0.18f + 0.24f * kotlin.math.abs(merFrac))
+    drawArc(
+        color = Color(0xFF9DF2FF).copy(alpha = 0.30f),
+        startAngle = 180f,
+        sweepAngle = 180f,
+        useCenter = false,
+        topLeft = Offset(cx - merRx, top + 2f),
+        size = Size(merRx * 2f, domeH - 4f),
+        style = Stroke(width = 1.4f)
+    )
+
+    // Outer luminous cyan cupola rim
+    drawArc(
+        brush = Brush.linearGradient(
+            colors = listOf(Color(0xFFD9FAFF), Color(0xFF45D9FF), Color(0xFF38BDF8)),
+            start = Offset(left, top),
+            end = Offset(left + domeW, top + domeH * 0.6f)
+        ),
+        startAngle = 178f,
+        sweepAngle = 184f,
+        useCenter = false,
+        topLeft = Offset(left, top),
+        size = Size(domeW, domeH),
+        style = Stroke(width = 2.6f, cap = StrokeCap.Round)
+    )
+
+    // Curved specular glossy glass highlight on upper-left shoulder
+    drawArc(
+        color = Color.White.copy(alpha = 0.56f),
+        startAngle = 204f,
+        sweepAngle = 52f,
+        useCenter = false,
+        topLeft = Offset(left + domeW * 0.08f, top + domeH * 0.09f),
+        size = Size(domeW * 0.84f, domeH * 0.82f),
+        style = Stroke(width = 2.8f, cap = StrokeCap.Round)
+    )
+}
+
+/**
  * Avatar estilizado 2.5D en pedestal iluminado + placa metálica con nombre,
- * indicador de cartas y efectos activos. Se orienta hacia el centro de la mesa.
+ * indicador de cartas y efectos activos temáticos directamente en la placa.
  */
 @Composable
 fun TavernPlayerSeat(
@@ -149,27 +481,34 @@ fun TavernPlayerSeat(
     hasBeggar: Boolean,
     pendingSkipCount: Int = 0,
     isSelectableTarget: Boolean = false,
+    isSelectedTarget: Boolean = false,
+    isDimmedForSelection: Boolean = false,
     onSeatClick: (() -> Unit)? = null,
+    onAvatarTap: (() -> Unit)? = null,
+    characterId: String? = null,
+    idlePhaseProvider: (() -> Float)? = null,
     compact: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val seatTheme = TavernSeatThemes.forRelativeSeat(relSeatIndex)
+    val ch = com.example.arcana.data.ArcanaCharacters.resolve(characterId, relSeatIndex)
+    val seatTheme = TavernSeatTheme(ch.id, ch.defaultName, ch.glow, ch.deep, ch.rim)
     val statusBorder = when {
+        isSelectedTarget -> Color(0xFF4BF29E)
         isSelectableTarget -> AntiqueGoldBright
         isOffline -> MutedAsh
-        isActive -> Color.White
-        hasDome -> ArcaneShield
-        isFrozen -> ArcaneFrost
+        isActive -> Color(0xFFFFF8DC)
+        isFrozen -> Color(0xFFBDF2FF)
+        hasDome -> Color(0xFF7BE8FF)
+        hasBond -> ArcaneCrimson
         hasChains -> Color(0xFFB5A996)
         hasEpidemia -> Color(0xFFC47A2B)
-        hasBond -> ArcaneCrimson
         hasJinx -> Color(0xFF9C5EC4)
         hasBeggar -> ArcaneAmber
         else -> seatTheme.glow.copy(alpha = 0.90f)
     }
 
     val avatarSize: Dp = if (compact) 46.dp else 62.dp
-    val plaqueWidth: Dp = if (compact) 74.dp else 94.dp
+    val plaqueWidth: Dp = if (compact) 78.dp else 98.dp
     val clickModifier = if (isSelectableTarget && onSeatClick != null) {
         modifier.clickable(onClick = onSeatClick)
     } else {
@@ -177,112 +516,188 @@ fun TavernPlayerSeat(
     }
 
     Column(
-        modifier = clickModifier,
+        modifier = clickModifier.graphicsLayer {
+            alpha = if (isDimmedForSelection && !isSelectedTarget && !isSelectableTarget) 0.48f else 1f
+        },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Miniature 3D Character on Glowing Elliptical Pedestal (static parts cached, aura/dome drawn without recomposition)
+        // Miniature 3D Character on Glowing Elliptical Pedestal + Active Spotlight + Magical Blue Dome
         Box(
             modifier = Modifier
                 .width(avatarSize * 1.18f)
-                .height(avatarSize * 0.92f)
-                .graphicsLayer { scaleX = faceDirection }
+                .height(avatarSize * 0.94f)
                 .drawBehind {
-                    if (isActive || isSelectableTarget) {
+                    // Strong active-turn spotlight so the active player pops immediately on the 3D table
+                    if (isActive || isSelectableTarget || isSelectedTarget) {
                         val pulse = activeAuraPulseProvider()
                         val w = size.width
                         val h = size.height
-                        val innerColor = if (isSelectableTarget) AntiqueGoldBright else Color.White
+                        val centerPt = Offset(w * 0.5f, h * 0.50f)
+                        val primaryCol = when {
+                            isSelectedTarget -> Color(0xFF4BF29E)
+                            isSelectableTarget -> AntiqueGoldBright
+                            else -> Color(0xFFFFF3C4)
+                        }
+                        val haloCol = when {
+                            isSelectedTarget -> Color(0xFF28C778)
+                            isSelectableTarget -> AntiqueGold
+                            else -> Color(0xFF8DE9FF)
+                        }
                         drawCircle(
-                            color = innerColor.copy(alpha = (if (isSelectableTarget) 0.34f else 0.22f) * pulse),
-                            center = Offset(w * 0.5f, h * 0.52f),
-                            radius = w * 0.52f
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    primaryCol.copy(alpha = (if (isSelectedTarget) 0.48f else if (isActive) 0.42f else 0.34f) * pulse),
+                                    haloCol.copy(alpha = (if (isActive) 0.32f else 0.24f) * pulse),
+                                    Color.Transparent
+                                ),
+                                center = centerPt,
+                                radius = w * 0.88f
+                            ),
+                            center = centerPt,
+                            radius = w * 0.88f
                         )
-                        drawCircle(
-                            color = (if (isSelectableTarget) AntiqueGoldBright else seatTheme.glow).copy(alpha = 0.28f * pulse),
-                            center = Offset(w * 0.5f, h * 0.52f),
-                            radius = w * 0.64f
-                        )
-                    }
-                }
-                .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-                    val cx = w * 0.5f
-                    val pedY = h * 0.80f
-                    val pedRx = w * 0.44f
-                    val pedRy = h * 0.16f
-                    val skirtBrush = Brush.verticalGradient(listOf(seatTheme.deep, Color(0xFF0A060E)))
-                    val topDiscBrush = Brush.radialGradient(
-                        listOf(seatTheme.rim.copy(alpha = 0.9f), seatTheme.glow, seatTheme.deep),
-                        center = Offset(cx, pedY),
-                        radius = pedRx
-                    )
-                    onDrawBehind {
-                        drawOval(Color(0xCC030205), Offset(cx - pedRx * 1.06f, pedY - pedRy * 0.4f + 4f), Size(pedRx * 2.12f, pedRy * 2.0f))
-                        drawOval(skirtBrush, Offset(cx - pedRx, pedY - pedRy * 0.5f + 2f), Size(pedRx * 2f, pedRy * 1.75f))
-                        drawOval(topDiscBrush, Offset(cx - pedRx, pedY - pedRy * 0.85f), Size(pedRx * 2f, pedRy * 1.7f))
-                        drawOval(if (isActive) Color.White else seatTheme.rim, Offset(cx - pedRx, pedY - pedRy * 0.85f), Size(pedRx * 2f, pedRy * 1.7f), style = Stroke(if (isActive) 2.8f else 1.8f))
-
-                        if (isBottomViewer) {
-                            drawRearHeroMage(cx, pedY, h * 0.72f, seatTheme)
-                        } else {
-                            when (relSeatIndex.floorMod(8)) {
-                                0 -> drawRearHeroMage(cx, pedY, h * 0.72f, seatTheme)
-                                1 -> drawWitch(cx, pedY, h * 0.76f, seatTheme)
-                                2 -> drawDryad(cx, pedY, h * 0.74f, seatTheme)
-                                3 -> drawCrimsonKnight(cx, pedY, h * 0.76f, seatTheme)
-                                4 -> drawShadowRogue(cx, pedY, h * 0.74f, seatTheme)
-                                5 -> drawForestRanger(cx, pedY, h * 0.74f, seatTheme)
-                                6 -> drawFrostMage(cx, pedY, h * 0.74f, seatTheme)
-                                else -> drawDwarfSmith(cx, pedY, h * 0.70f, seatTheme)
-                            }
+                        if (isActive && !isSelectableTarget && !isSelectedTarget) {
+                            drawOval(
+                                color = Color(0xFFFFF3C4).copy(alpha = 0.78f * pulse),
+                                topLeft = Offset(w * 0.02f, h * 0.62f),
+                                size = Size(w * 0.96f, h * 0.36f),
+                                style = Stroke(width = 3.2f)
+                            )
                         }
                     }
                 }
-                .drawBehind {
-                    if (hasDome) {
+        ) {
+            // Flipped character + pedestal
+            val avatarClickMod = if (!isSelectableTarget && onAvatarTap != null) {
+                Modifier.clickable(onClick = onAvatarTap)
+            } else Modifier
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(avatarClickMod)
+                    .graphicsLayer { scaleX = faceDirection }
+                    .drawWithCache {
+                        val w = size.width
                         val h = size.height
-                        val cx = size.width * 0.5f
-                        val r = h * 0.44f
-                        val rad = Math.toRadians(shieldOrbitProvider().toDouble())
-                        drawCircle(ArcaneShield.copy(alpha = 0.42f), radius = r, center = Offset(cx, h * 0.50f), style = Stroke(2.4f))
-                        drawCircle(AntiqueGoldBright, radius = 4f, center = Offset(cx + r * cos(rad).toFloat(), h * 0.50f + r * sin(rad).toFloat()))
-                    }
-                }
-        )
+                        val cx = w * 0.5f
+                        val pedY = h * 0.80f
+                        val pedRx = w * 0.44f
+                        val pedRy = h * 0.16f
+                        val skirtBrush = Brush.verticalGradient(listOf(seatTheme.deep, Color(0xFF0A060E)))
+                        val topDiscBrush = Brush.radialGradient(
+                            listOf(
+                                if (isActive) Color(0xFFFFFBE6) else seatTheme.rim.copy(alpha = 0.9f),
+                                if (isActive) Color(0xFFFFE58A) else seatTheme.glow,
+                                seatTheme.deep
+                            ),
+                            center = Offset(cx, pedY),
+                            radius = pedRx
+                        )
+                        onDrawBehind {
+                            drawOval(Color(0xCC030205), Offset(cx - pedRx * 1.06f, pedY - pedRy * 0.4f + 4f), Size(pedRx * 2.12f, pedRy * 2.0f))
+                            drawOval(skirtBrush, Offset(cx - pedRx, pedY - pedRy * 0.5f + 2f), Size(pedRx * 2f, pedRy * 1.75f))
+                            drawOval(topDiscBrush, Offset(cx - pedRx, pedY - pedRy * 0.85f), Size(pedRx * 2f, pedRy * 1.7f))
+                            drawOval(
+                                if (isActive) Color(0xFFFFFDE6) else seatTheme.rim,
+                                Offset(cx - pedRx, pedY - pedRy * 0.85f),
+                                Size(pedRx * 2f, pedRy * 1.7f),
+                                style = Stroke(if (isActive) 3.4f else 1.8f)
+                            )
 
-        // Sculpted Metallic Name Plaque with static shadow (avoids GPU shadow-map thrashing!)
+                            if (isBottomViewer && characterId.isNullOrBlank()) {
+                                drawRearHeroMage(cx, pedY, h * 0.72f, seatTheme)
+                            } else {
+                                drawArcanaCharacter(
+                                    character = ch,
+                                    cx = cx,
+                                    baseY = pedY,
+                                    charH = h * 0.76f,
+                                    idlePhase = idlePhaseProvider?.invoke() ?: 0f,
+                                    faceDirection = 1f
+                                )
+                            }
+                        }
+                    }
+            )
+
+            // Unflipped real translucent blue protective cupola arching over the character
+            if (hasDome) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawMagicalBlueDome(orbitDeg = shieldOrbitProvider())
+                }
+            }
+
+            // Selected checkmark badge when multi-selecting on 3D table
+            if (isSelectedTarget) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 4.dp, y = (-2).dp)
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF1F9D5A))
+                        .border(1.4.dp, Color(0xFFCFFFE5), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "$name seleccionado",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+
+        // Sculpted Metallic Name Plaque with bright active highlight + integrated thematic effect frame
         Box(
             modifier = Modifier
                 .offset(y = (-4).dp)
                 .width(plaqueWidth)
                 .shadow(
-                    elevation = if (isActive) 8.dp else 4.dp,
+                    elevation = if (isActive || isSelectedTarget) 10.dp else 4.dp,
                     shape = RoundedCornerShape(9.dp),
-                    ambientColor = if (isActive) Color.White else Color.Black,
-                    spotColor = if (isActive) Color.White else seatTheme.glow
+                    ambientColor = when {
+                        isSelectedTarget -> Color(0xFF4BF29E)
+                        isActive -> Color(0xFFFFF3C4)
+                        isFrozen -> Color(0xFF8DE9FF)
+                        hasDome -> Color(0xFF45D9FF)
+                        else -> Color.Black
+                    },
+                    spotColor = when {
+                        isSelectedTarget -> Color(0xFF4BF29E)
+                        isActive -> Color(0xFFFFF3C4)
+                        isFrozen -> Color(0xFF8DE9FF)
+                        hasDome -> Color(0xFF45D9FF)
+                        else -> seatTheme.glow
+                    }
                 )
                 .clip(RoundedCornerShape(9.dp))
                 .background(
                     Brush.verticalGradient(
-                        if (isActive) listOf(Color(0xF53B2F22), Color(0xF51A130D))
-                        else listOf(Color(0xED1F1824), Color(0xED0E0A12))
+                        when {
+                            isSelectedTarget -> listOf(Color(0xF51A4A36), Color(0xF50B241A))
+                            isActive -> listOf(Color(0xFA5B4728), Color(0xFA261B0D))
+                            isFrozen -> listOf(Color(0xF21B425E), Color(0xF20D2336))
+                            else -> listOf(Color(0xED1F1824), Color(0xED0E0A12))
+                        }
                     )
                 )
                 .border(
-                    width = if (isActive) 2.dp else 1.4.dp,
+                    width = if (isActive || isSelectedTarget || isSelectableTarget) 2.2.dp else 1.4.dp,
                     color = statusBorder,
                     shape = RoundedCornerShape(9.dp)
                 )
-                .padding(horizontal = 4.dp, vertical = 2.5.dp)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = name,
-                    color = if (isActive) Color.White else ParchmentText,
+                    color = if (isActive || isSelectedTarget) Color.White else ParchmentText,
                     fontSize = if (compact) 8.5.sp else 9.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
@@ -312,25 +727,25 @@ fun TavernPlayerSeat(
                             playerType == PlayerType.BOT -> difficulty.label.take(3).uppercase()
                             else -> seatTheme.label.take(5).uppercase()
                         },
-                        color = if (isOffline) ArcaneCrimson else seatTheme.rim.copy(alpha = 0.88f),
+                        color = if (isOffline) ArcaneCrimson else seatTheme.rim.copy(alpha = 0.90f),
                         fontSize = if (compact) 6.5.sp else 7.2.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
                 }
-                if (hasDome || isFrozen || hasBond || hasJinx || hasBeggar || hasChains || hasEpidemia || pendingSkipCount > 0) {
+                if (isFrozen || hasBond || hasJinx || hasBeggar || hasChains || hasEpidemia || pendingSkipCount > 0) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(top = 1.dp)
                     ) {
-                        if (hasDome) Icon(Icons.Rounded.Shield, null, tint = ArcaneShield, modifier = Modifier.size(9.dp))
-                        if (isFrozen) Icon(Icons.Rounded.AcUnit, null, tint = ArcaneFrost, modifier = Modifier.size(9.dp))
-                        if (hasChains) Icon(Icons.Rounded.Lock, null, tint = Color(0xFFB5A996), modifier = Modifier.size(9.dp))
-                        if (hasEpidemia) Icon(Icons.Rounded.Coronavirus, null, tint = Color(0xFFC47A2B), modifier = Modifier.size(9.dp))
-                        if (hasBond) Icon(Icons.Rounded.Favorite, null, tint = ArcaneCrimson, modifier = Modifier.size(9.dp))
-                        if (hasJinx) Icon(Icons.Rounded.Thunderstorm, null, tint = Color(0xFF9C5EC4), modifier = Modifier.size(9.dp))
-                        if (hasBeggar) Icon(Icons.Rounded.VolunteerActivism, null, tint = ArcaneAmber, modifier = Modifier.size(9.dp))
+                        // Domo Impenetrable is represented by the real blue cupola dome (NO plain shield icon!)
+                        if (isFrozen) Icon(Icons.Rounded.AcUnit, contentDescription = "Congelado", tint = Color(0xFFD8F7FF), modifier = Modifier.size(9.dp))
+                        if (hasChains) Icon(Icons.Rounded.Lock, contentDescription = "Encadenado", tint = Color(0xFFD6C8B4), modifier = Modifier.size(9.dp))
+                        if (hasEpidemia) Icon(Icons.Rounded.Coronavirus, contentDescription = "Epidemia", tint = Color(0xFFE5A44C), modifier = Modifier.size(9.dp))
+                        if (hasBond) BloodBondDnaMiniIcon(tint = ArcaneCrimson, size = 10.dp)
+                        if (hasJinx) Icon(Icons.Rounded.Thunderstorm, contentDescription = "Mala Fortuna", tint = Color(0xFFD5A6FF), modifier = Modifier.size(9.dp))
+                        if (hasBeggar) Icon(Icons.Rounded.VolunteerActivism, contentDescription = "Maldición del Mendigo", tint = ArcaneAmber, modifier = Modifier.size(9.dp))
                         if (pendingSkipCount > 0) {
                             Row(
                                 modifier = Modifier
@@ -353,32 +768,64 @@ fun TavernPlayerSeat(
                     }
                 }
             }
+            // Thematic effect frame drawn crisply around & over the nameplate edges
+            if (isFrozen || hasDome || hasBond || hasChains || hasEpidemia || hasJinx || hasBeggar) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    drawNameplateEffectsOverlay(
+                        isFrozen = isFrozen,
+                        hasDome = hasDome,
+                        hasBond = hasBond,
+                        hasChains = hasChains,
+                        hasEpidemia = hasEpidemia,
+                        hasJinx = hasJinx,
+                        hasBeggar = hasBeggar,
+                        pulse = activeAuraPulseProvider()
+                    )
+                }
+            }
         }
     }
 }
 
 /**
- * Pequeño busto de espaldas del Hechicero (jugador 0) en el borde inferior de la mesa.
+ * Busto de espaldas del Hechicero (jugador 0) en el borde inferior de la mesa,
+ * con soporte para cúpula azul translúcida real e iluminación intensa de turno activo.
  */
 @Composable
 fun HeroRearMageBadge(
     isActive: Boolean,
+    hasDome: Boolean = false,
+    characterId: String? = null,
+    idlePhaseProvider: (() -> Float)? = null,
+    onAvatarTap: (() -> Unit)? = null,
     activeAuraPulseProvider: () -> Float,
+    shieldOrbitProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
-    val seatTheme = TavernSeatThemes.forRelativeSeat(0)
+    val ch = com.example.arcana.data.ArcanaCharacters.resolve(characterId, 0)
+    val seatTheme = TavernSeatTheme(ch.id, ch.defaultName, ch.glow, ch.deep, ch.rim)
+    val clickMod = if (onAvatarTap != null) Modifier.clickable(onClick = onAvatarTap) else Modifier
     Box(
         modifier = modifier
-            .size(width = 58.dp, height = 42.dp)
+            .size(width = 62.dp, height = 48.dp)
+            .then(clickMod)
             .drawBehind {
                 if (isActive) {
                     val pulse = activeAuraPulseProvider()
                     val cx = size.width * 0.5f
                     val h = size.height
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.22f * pulse),
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFFFF3C4).copy(alpha = 0.45f * pulse),
+                                Color(0xFF8DE9FF).copy(alpha = 0.28f * pulse),
+                                Color.Transparent
+                            ),
+                            center = Offset(cx, h * 0.56f),
+                            radius = size.width * 0.62f
+                        ),
                         center = Offset(cx, h * 0.56f),
-                        radius = size.width * 0.48f
+                        radius = size.width * 0.62f
                     )
                 }
             }
@@ -386,10 +833,26 @@ fun HeroRearMageBadge(
                 val cx = size.width * 0.5f
                 val h = size.height
                 onDrawBehind {
-                    drawRearHeroMage(cx, h * 0.96f, h * 0.92f, seatTheme)
+                    if (characterId.isNullOrBlank()) {
+                        drawRearHeroMage(cx, h * 0.96f, h * 0.90f, seatTheme)
+                    } else {
+                        drawArcanaCharacter(
+                            character = ch,
+                            cx = cx,
+                            baseY = h * 0.96f,
+                            charH = h * 0.90f,
+                            idlePhase = idlePhaseProvider?.invoke() ?: 0f
+                        )
+                    }
                 }
             }
-    )
+    ) {
+        if (hasDome) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawMagicalBlueDome(orbitDeg = shieldOrbitProvider())
+            }
+        }
+    }
 }
 
 private fun Int.floorMod(m: Int): Int = ((this % m) + m) % m

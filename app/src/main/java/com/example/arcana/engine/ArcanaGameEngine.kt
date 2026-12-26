@@ -1113,11 +1113,13 @@ object ArcanaGameEngine {
                 )
             }
             SkillId.MEZCLA_IMPERFECTA -> {
-                val totalCards = state.players.sumOf { it.hand.size }
-                val remainder = totalCards % state.players.size
+                val totalUnlocked = state.players.sumOf { p -> p.hand.count { !state.isCardLocked(it.id) } }
+                val totalLocked = state.lockedCards.size
+                val remainder = totalUnlocked % state.players.size
                 if (remainder == 0) {
                     return resolveMezclaImperfecta(state, activatorId, null, random)
                 }
+                val lockedNote = if (totalLocked > 0) " ($totalLocked encadenada(s) permanecen con su dueño)" else ""
                 PendingProcedure(
                     id = nextId("proc"),
                     type = procType,
@@ -1125,7 +1127,7 @@ object ArcanaGameEngine {
                     skillName = skill.name,
                     activatorPlayerId = activatorId,
                     currentResponderId = activatorId,
-                    statusMessage = "Total: $totalCards cartas entre ${state.players.size} jugadores. Sobran $remainder: elige quién recibe menos cartas."
+                    statusMessage = "Total mezclable: $totalUnlocked cartas entre ${state.players.size} jugadores$lockedNote. Sobran $remainder: elige quién recibe menos cartas."
                 )
             }
             SkillId.GOLPE_EN_CADENA -> PendingProcedure(
@@ -1735,10 +1737,12 @@ object ArcanaGameEngine {
             player to targetCount
         }
 
-        // Balance exact sum to pool.size to preserve 112-card invariant
+        // Balance exact sum to pool.size to preserve 112-card invariant.
+        // Iterate in shuffled order when assigning fallback extras so neither activator nor seat 0 is favored.
         val allocated = mutableMapOf<String, Int>()
         var extraLeft = remainder
-        for ((p, _) in updatedPlayers) {
+        val allocationOrder = state.players.shuffled(random)
+        for (p in allocationOrder) {
             val shouldGetBase = fewerSet.contains(p.id)
             if (!shouldGetBase && extraLeft > 0) {
                 allocated[p.id] = base + 1
@@ -1747,8 +1751,8 @@ object ArcanaGameEngine {
                 allocated[p.id] = base
             }
         }
-        // Assign any leftover extra if needed
-        for (p in state.players) {
+        // Assign any leftover extra randomly among players still at base
+        for (p in allocationOrder) {
             if (extraLeft <= 0) break
             if ((allocated[p.id] ?: base) == base) {
                 allocated[p.id] = base + 1

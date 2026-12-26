@@ -283,17 +283,51 @@ private fun DrawScope.drawSkillGlyph(
 ) {
     val st = (s * 0.14f).coerceAtLeast(1.6f)
     when (skillId) {
-        // 1. Vínculo de Sangre (fallback vectorial: dos anillos carmesíes entrelazados de metal oscuro)
+        // 1. Vínculo de Sangre: doble hélice de ADN y venas carmesíes entrelazadas (sin corazones)
         SkillId.VINCULO_DE_SANGRE -> {
-            val rr = s * 0.44f
-            val leftC = Offset(c.x - s * 0.28f, c.y)
-            val rightC = Offset(c.x + s * 0.28f, c.y)
-            drawCircle(Color(0xFF14050A), rr, leftC, style = Stroke(st * 1.45f))
-            drawCircle(accent, rr, leftC, style = Stroke(st * 0.85f))
-            drawCircle(Color(0xFF14050A), rr, rightC, style = Stroke(st * 1.45f))
-            drawCircle(hi.copy(alpha = 0.92f), rr, rightC, style = Stroke(st * 0.85f))
-            drawArc(accent, -55f, 110f, false, Offset(leftC.x - rr, leftC.y - rr), Size(rr * 2f, rr * 2f), style = Stroke(st * 0.85f))
-            drawCircle(hi, s * 0.14f, c)
+            val strandA = Path()
+            val strandB = Path()
+            val halfH = s * 0.72f
+            val amp = s * 0.36f
+            val segs = 18
+            for (i in 0..segs) {
+                val u = i.toFloat() / segs
+                val y = c.y - halfH + u * (halfH * 2f)
+                val wave = sin(u * PI * 2.15f).toFloat() * amp
+                val ax = c.x + wave
+                val bx = c.x - wave
+                if (i == 0) {
+                    strandA.moveTo(ax, y)
+                    strandB.moveTo(bx, y)
+                } else {
+                    strandA.lineTo(ax, y)
+                    strandB.lineTo(bx, y)
+                }
+            }
+            // Cross base-pair rungs connecting both crimson strands
+            for (rIdx in 1..6) {
+                val u = rIdx / 7f
+                val y = c.y - halfH + u * (halfH * 2f)
+                val wave = sin(u * PI * 2.15f).toFloat() * amp
+                drawLine(
+                    color = Color(0xFFFFB0BD).copy(alpha = 0.78f),
+                    start = Offset(c.x - wave, y),
+                    end = Offset(c.x + wave, y),
+                    strokeWidth = st * 0.52f,
+                    cap = StrokeCap.Round
+                )
+            }
+            // Dark organic shadows for depth
+            drawPath(strandA, Color(0xFF1A040A), style = Stroke(st * 1.45f, cap = StrokeCap.Round))
+            drawPath(strandB, Color(0xFF1A040A), style = Stroke(st * 1.45f, cap = StrokeCap.Round))
+            // Glowing crimson + bright rose-crimson double helix strands
+            drawPath(strandA, accent, style = Stroke(st * 0.88f, cap = StrokeCap.Round))
+            drawPath(strandB, Color(0xFFFF6B88), style = Stroke(st * 0.88f, cap = StrokeCap.Round))
+            // Branching crimson vein tips + tiny binding nodes
+            drawLine(accent.copy(alpha = 0.85f), Offset(c.x, c.y - halfH * 0.75f), Offset(c.x - s * 0.56f, c.y - halfH * 0.96f), st * 0.36f, cap = StrokeCap.Round)
+            drawLine(accent.copy(alpha = 0.85f), Offset(c.x, c.y + halfH * 0.75f), Offset(c.x + s * 0.56f, c.y + halfH * 0.96f), st * 0.36f, cap = StrokeCap.Round)
+            drawCircle(hi, s * 0.11f, Offset(c.x, c.y - halfH * 0.52f))
+            drawCircle(hi, s * 0.11f, Offset(c.x, c.y + halfH * 0.52f))
         }
 
         // 2. Búsqueda Colorida: lupa dorada con lente facetado de 4 colores y reflejo cristalino

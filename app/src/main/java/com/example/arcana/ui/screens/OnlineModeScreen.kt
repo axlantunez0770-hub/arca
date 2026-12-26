@@ -409,6 +409,7 @@ private fun OnlineWaitingRoomScreen(
     val isHost = room.hostUid == selfUid
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    var editingOnlineSeatId by remember { mutableStateOf<String?>(null) }
 
     ArcanaBackground {
         Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
@@ -488,9 +489,13 @@ private fun OnlineWaitingRoomScreen(
                     }
                 }
 
-                items(room.players, key = { it.id }) { seat ->
-                    val avatarColor = SeatAvatarColors[seat.avatarColorIndex.coerceIn(0, SeatAvatarColors.lastIndex)]
+                items(room.players.indices.toList(), key = { room.players[it].id }) { seatIdx ->
+                    val seat = room.players[seatIdx]
                     val seatIsHost = seat.uid.isNotBlank() && seat.uid == room.hostUid
+                    val canEditSeat = seat.uid == selfUid || (seat.isBot && isHost)
+                    val resolvedChar = remember(seat.characterId, seatIdx) {
+                        ArcanaCharacters.resolve(seat.characterId.ifBlank { null }, seatIdx)
+                    }
                     Surface(
                         color = ObsidianSurface,
                         shape = RoundedCornerShape(14.dp),
@@ -498,19 +503,28 @@ private fun OnlineWaitingRoomScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Box(
-                                modifier = Modifier.size(40.dp).clip(CircleShape).background(avatarColor),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(seat.name.take(1).uppercase(), color = ObsidianNight, fontWeight = FontWeight.Bold)
-                            }
+                            com.example.arcana.ui.components.CharacterPortraitBox(
+                                character = resolvedChar,
+                                selected = seat.uid == selfUid,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .then(
+                                        if (canEditSeat) Modifier.clickable { editingOnlineSeatId = seat.id } else Modifier
+                                    )
+                                    .testTag("online_seat_avatar_$seatIdx")
+                            )
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(seat.name, color = ParchmentText, fontWeight = FontWeight.SemiBold)
                                     if (seatIsHost) Text("ANFITRIÓN", color = AntiqueGoldBright, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                     if (seat.isBot) Text("BOT ${seat.difficulty.label.uppercase()}", color = ArcaneViolet, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
-                                Text(if (seat.connected) "● Conectado" else "○ Desconectado", color = if (seat.connected) ArcaneShield else MutedAsh, fontSize = 11.sp)
+                                Text(
+                                    text = "${resolvedChar.defaultName} · " + if (seat.connected) "● Conectado" else "○ Desconectado",
+                                    color = if (seat.connected) ArcaneShield else MutedAsh,
+                                    fontSize = 11.sp
+                                )
                             }
                             if (isHost && seat.isBot) {
                                 IconButton(onClick = { onlineVm.removeBot(seat.id) }) {
@@ -565,6 +579,63 @@ private fun OnlineWaitingRoomScreen(
             }
         }
     }
+
+    editingOnlineSeatId?.let { targetSeatId ->
+        val idx = room.players.indexOfFirst { it.id == targetSeatId }
+        val targetSeat = room.players.getOrNull(idx)
+        if (targetSeat != null) {
+            val occupied = remember(room.players) {
+                room.players.mapIndexed { sIdx, s ->
+                    val chId = ArcanaCharacters.resolve(s.characterId.ifBlank { null }, sIdx).id
+                    chId to com.example.arcana.ui.components.OccupiedCharacterInfo(
+                        holderId = s.id,
+                        holderName = s.name,
+                        isBot = s.isBot
+                    )
+                }.toMap()
+            }
+            com.example.arcana.ui.components.CharacterPickerDialog(
+                targetPlayerId = targetSeat.id,
+                currentParticipantName = targetSeat.name,
+                currentCharacterId = targetSeat.characterId.ifBlank { null },
+                fallbackSeatIndex = idx.coerceAtLeast(0),
+                occupiedByCharacterId = occupied,
+                onSelectCharacter = { ch, updatedName ->
+                    val asPlayers = room.players.mapIndexed { sIdx, s ->
+                        Player(
+                            id = s.id,
+                            name = s.name,
+                            type = if (s.isBot) PlayerType.BOT else PlayerType.HUMAN,
+                            difficulty = s.difficulty,
+                            characterId = s.characterId.ifBlank { ArcanaCharacters.resolve(null, sIdx).id }
+                        )
+                    }
+                    when (val check = ArcanaCharacters.selectCharacter(asPlayers, targetSeat.id, ch.id)) {
+                        is CharacterSelectionResult.OccupiedByHuman ->
+                            "Personaje ocupado por ${check.holderName}. Elige otro."
+                        is CharacterSelectionResult.Applied -> {
+                            onlineVm.updateSeatCharacter(targetSeat.id, ch.id, updatedName)
+                            null
+                        }
+                    }
+                },
+                onRandomize = {
+                    val asPlayers = room.players.mapIndexed { sIdx, s ->
+                        Player(
+                            id = s.id,
+                            name = s.name,
+                            type = if (s.isBot) PlayerType.BOT else PlayerType.HUMAN,
+                            difficulty = s.difficulty,
+                            characterId = s.characterId.ifBlank { ArcanaCharacters.resolve(null, sIdx).id }
+                        )
+                    }
+                    val res = ArcanaCharacters.randomizeForPlayer(asPlayers, targetSeat.id, assignDefaultName = true)
+                    res.assignedCharacter to res.assignedCharacter.defaultName
+                },
+                onDismiss = { editingOnlineSeatId = null }
+            )
+        }
+    }
 }
 
 @Composable
@@ -578,22 +649,88 @@ private fun OnlineGameTableScreen(
     onlineVm: OnlineViewModel,
     onLeave: () -> Unit
 ) {
+    val onlineState by onlineVm.uiState.collectAsStateWithLifecycle()
     val projected = remember(room, selfUid, myHand) { room.toProjectedGameState(selfUid, myHand) }
     val selfSeat = room.players.find { it.uid == selfUid }
     val viewerPlayer = remember(projected, selfSeat) {
         selfSeat?.let { seat -> projected.players.find { it.id == seat.id } }
     }
-    val seatCounts = remember(room.players) {
-        room.players.associate { it.id to it.handCount }
+    val seatCounts = remember(room.players, onlineState.activeMezclaAnim) {
+        val mezcla = onlineState.activeMezclaAnim
+        if (mezcla != null && mezcla.phase != MezclaImperfectaPhase.REDISTRIBUTE) {
+            // Temporarily show only locked card counts (0 unlocked) while cards are gathered/shuffled
+            mezcla.lockedCounts
+        } else {
+            room.players.associate { it.id to it.handCount }
+        }
     }
     val offlineIds = remember(room.players) {
         room.players.filter { !it.connected }.map { it.id }.toSet()
     }
     val isMyTurn = room.status == OnlineRoomStatus.PLAYING &&
         room.pendingProcedurePublic == null &&
-        room.currentSeat?.uid == selfUid
+        room.currentSeat?.uid == selfUid &&
+        onlineState.activeTurnTransfer == null &&
+        onlineState.activeMezclaAnim == null
 
     var inspectedSkill by remember { mutableStateOf<Pair<SkillSlot, Int?>?>(null) }
+    var isLocalPaused by remember { mutableStateOf(false) }
+    var interactionEpoch by remember { mutableIntStateOf(0) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, room.roomCode) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    if (room.status == OnlineRoomStatus.PLAYING) {
+                        isLocalPaused = true
+                        onlineVm.setLocalPresenceConnected(false)
+                    }
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    if (room.status == OnlineRoomStatus.PLAYING) {
+                        onlineVm.setLocalPresenceConnected(true)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = room.status == OnlineRoomStatus.PLAYING) {
+        if (isLocalPaused) {
+            isLocalPaused = false
+            onlineVm.setLocalPresenceConnected(true)
+        } else {
+            isLocalPaused = true
+            onlineVm.setLocalPresenceConnected(false)
+        }
+    }
+
+    val context = LocalContext.current
+    val turnVibrationEnabled = remember(context) {
+        GameSettingsRepository(context).load().turnReminderVibrationEnabled
+    }
+    LaunchedEffect(room.turnNumber, room.currentPlayerIndex, isMyTurn, isLocalPaused, turnVibrationEnabled, interactionEpoch) {
+        if (!isMyTurn || isLocalPaused || !turnVibrationEnabled) return@LaunchedEffect
+        delay(4000L)
+        if (!isLocalPaused && isMyTurn) {
+            val vib = context.getSystemService(android.os.Vibrator::class.java)
+            runCatching {
+                if (vib?.hasVibrator() == true) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        vib.vibrate(android.os.VibrationEffect.createOneShot(45L, 95))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vib.vibrate(45L)
+                    }
+                }
+            }
+        }
+    }
 
     if (room.status == OnlineRoomStatus.FINISHED) {
         val winnerName = room.players.find { it.id == room.winnerId }?.name ?: "Jugador"
@@ -634,11 +771,19 @@ private fun OnlineGameTableScreen(
         isViewerTurn = isMyTurn,
         seatCountsOverride = seatCounts,
         seatOfflineIds = offlineIds,
-        bannerOverride = errorMessage ?: room.lastEffectBanner,
-        bannerAccent = if (errorMessage != null) ArcaneCrimson else AntiqueGoldBright,
+        bannerOverride = errorMessage,
+        bannerAccent = ArcaneCrimson,
         activeSkillPresentation = activeSkillPresentation,
+        activeTurnTransfer = onlineState.activeTurnTransfer,
+        activeMezclaAnim = onlineState.activeMezclaAnim,
+        isInteractionLocked = onlineState.activeTurnTransfer != null || onlineState.activeMezclaAnim != null,
+        isPaused = isLocalPaused,
+        onUserInteract = { interactionEpoch++ },
         skillAudio = skillAudio,
-        onBack = onLeave,
+        onBack = {
+            isLocalPaused = true
+            onlineVm.setLocalPresenceConnected(false)
+        },
         onPlayCards = { cardIds ->
             onlineVm.sendAction(OnlineActionType.PLAY_CARDS, cardIds = cardIds)
         },
@@ -676,6 +821,20 @@ private fun OnlineGameTableScreen(
             onDismiss = { inspectedSkill = null }
         )
     }
+
+    com.example.arcana.ui.components.ArcanaPauseOverlay(
+        visible = isLocalPaused,
+        isOnline = true,
+        onContinue = {
+            interactionEpoch++
+            isLocalPaused = false
+            onlineVm.setLocalPresenceConnected(true)
+        },
+        onExitMatch = {
+            isLocalPaused = false
+            onLeave()
+        }
+    )
 }
 
 @Composable

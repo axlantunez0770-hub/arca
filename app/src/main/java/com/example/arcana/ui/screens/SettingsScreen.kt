@@ -358,6 +358,35 @@ private fun TimingAndAudioTab(
                         modifier = Modifier.testTag("settings_reduced_motion_switch")
                     )
                 }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = ObsidianCardBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (settings.turnReminderVibrationEnabled) "Recordatorio táctil (4 s) activo" else "Recordatorio táctil desactivado",
+                            color = ParchmentText,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            "Una vibración suave tras 4 s sin tocar en tu turno.",
+                            color = MutedAsh,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = settings.turnReminderVibrationEnabled,
+                        onCheckedChange = { enabled -> onUpdate { it.copy(turnReminderVibrationEnabled = enabled) } },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianNight,
+                            checkedTrackColor = AntiqueGoldBright
+                        ),
+                        modifier = Modifier.testTag("settings_turn_vibration_switch")
+                    )
+                }
             }
         }
 

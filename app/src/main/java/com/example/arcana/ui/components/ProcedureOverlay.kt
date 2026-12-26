@@ -152,15 +152,9 @@ fun EnCasaProcedureDialog(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Entrega el dispositivo a ${responder.name}",
+                        text = "Pasa a ${responder.name}",
                         style = MaterialTheme.typography.headlineSmall,
                         color = AntiqueGoldBright,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "La elección y las cartas privadas permanecen ocultas hasta confirmar.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MutedAsh,
                         textAlign = TextAlign.Center
                     )
                     Button(
@@ -168,7 +162,7 @@ fun EnCasaProcedureDialog(
                         colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                         modifier = Modifier.fillMaxWidth().height(52.dp).testTag("proc_privacy_reveal_button")
                     ) {
-                        Text("SOY ${responder.name.uppercase()} · MOSTRAR", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("SOY ${responder.name.uppercase()}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
@@ -270,7 +264,7 @@ fun EnCasaProcedureDialog(
                     }
                 }
 
-                // Private voting / simultaneous progress counter (never leaks individual choices!)
+                // Progress bar only for secret multi-player votes (compact, zero prose)
                 if (!proc.revealReady && proc.pendingPlayerIds.size > 1 && proc.type in setOf(
                         PendingProcedureType.MALA_SELECCION,
                         PendingProcedureType.QUIEN_DA_MAS,
@@ -279,48 +273,22 @@ fun EnCasaProcedureDialog(
                 ) {
                     val doneCount = proc.secretChoices.size
                     val totalCount = proc.pendingPlayerIds.size
-                    Surface(
-                        color = ObsidianSurface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, ArcaneShield.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Participantes listos (votos ocultos)", color = MutedAsh, fontSize = 11.sp)
-                                Text("$doneCount / $totalCount", color = ArcaneShield, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                            LinearProgressIndicator(
-                                progress = { (doneCount.toFloat() / totalCount.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                                color = ArcaneShield,
-                                trackColor = ObsidianCardBorder
-                            )
-                        }
-                    }
-                }
-
-                // Chronological action log (who activated, target, who acts next, result)
-                if (proc.actionLog.isNotEmpty()) {
-                    Surface(
-                        color = Color(0xAA130E1C),
-                        shape = RoundedCornerShape(10.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianCardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            proc.actionLog.takeLast(4).forEach { entry ->
-                                Text("• $entry", color = ParchmentText.copy(alpha = 0.88f), fontSize = 10.5.sp)
-                            }
-                        }
+                        LinearProgressIndicator(
+                            progress = { (doneCount.toFloat() / totalCount.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                            modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            color = ArcaneShield,
+                            trackColor = ObsidianCardBorder
+                        )
+                        Text("$doneCount/$totalCount", color = ArcaneShield, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
                 HorizontalDivider(color = ObsidianCardBorder)
-
-                if (proc.statusMessage.isNotBlank() && !proc.revealReady) {
-                    Text(proc.statusMessage, color = ParchmentText, style = MaterialTheme.typography.bodyMedium)
-                }
 
                 // Reveal state — concise, icon-driven badges for Mala Selección, Quién Da Más & El Último
                 if (proc.revealReady) {
@@ -465,7 +433,7 @@ fun EnCasaProcedureDialog(
                                             fontSize = 11.sp
                                         )
                                     }
-                                    Icon(Icons.Rounded.Link, contentDescription = "Vincular a ${p.name}", tint = ArcaneCrimson, modifier = Modifier.size(22.dp))
+                                    BloodBondDnaMiniIcon(tint = ArcaneCrimson, size = 22.dp)
                                 }
                             }
                         }
@@ -485,32 +453,25 @@ fun EnCasaProcedureDialog(
 
                     PendingProcedureType.DOMO_IMPENETRABLE -> {
                         val selfPlayer = activator ?: responder ?: return@Column
-                        Surface(
-                            color = ArcaneShield.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.4.dp, ArcaneShield),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.Shield, contentDescription = null, tint = ArcaneShield, modifier = Modifier.size(28.dp))
-                                Text(
-                                    "Domo Impenetrable protege exclusivamente a ${selfPlayer.name} durante 6 turnos secuenciales.",
-                                    color = ParchmentText,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = ArcaneShield, modifier = Modifier.size(28.dp))
+                            Text(
+                                "${selfPlayer.name} · 6 turnos",
+                                color = ParchmentText,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                         Button(
                             onClick = { viewModel.resolveDomo(selfPlayer.id) },
                             colors = ButtonDefaults.buttonColors(containerColor = ArcaneShield, contentColor = ObsidianNight),
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("domo_activate_self")
                         ) {
-                            Text("ACTIVAR DOMO EN MÍ", fontWeight = FontWeight.ExtraBold)
+                            Text("ACTIVAR", fontWeight = FontWeight.ExtraBold)
                         }
                     }
 
@@ -663,10 +624,10 @@ fun EnCasaProcedureDialog(
                                     )
                                 }
                                 Text(
-                                    "Elige a un jugador de la mesa para que busque un color",
+                                    "Elige jugador",
                                     color = AntiqueGoldBright,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.5.sp
+                                    fontSize = 13.sp
                                 )
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -803,11 +764,7 @@ fun EnCasaProcedureDialog(
                                         fontSize = 13.5.sp
                                     )
                                     Text(
-                                        text = if (chosenColor != null) {
-                                            "Buscará una carta ${chosenColor!!.label.uppercase()} en el mazo"
-                                        } else {
-                                            "Toca un cuadrante del círculo de colores"
-                                        },
+                                        text = chosenColor?.label?.uppercase() ?: "Elige un color",
                                         color = chosenColor?.let { cardColorAccent(it) } ?: MutedAsh,
                                         fontSize = 11.5.sp,
                                         fontWeight = if (chosenColor != null) FontWeight.Bold else FontWeight.Normal
@@ -896,30 +853,22 @@ fun EnCasaProcedureDialog(
                             }
                             val targetRelIdx = (targetIdx - anchorIdx + nPlayers) % nPlayers
 
-                            // Exact required instruction banner
-                            Surface(
-                                color = Color(0xEC241608),
-                                shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.3.dp, AntiqueGoldBright),
-                                modifier = Modifier.fillMaxWidth()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                Surface(
+                                    color = Color(0xEC241608),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.2.dp, AntiqueGoldBright)
                                 ) {
                                     Text(
-                                        text = "«Puedes robar hasta 2 cartas, pero debes devolver la misma cantidad».",
+                                        text = "0↔0 · 1↔1 · 2↔2 (máx. $maxAllowed)",
                                         color = AntiqueGoldBright,
-                                        fontSize = 12.5.sp,
+                                        fontSize = 11.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "Intercambios válidos: 0 ↔ 0, 1 ↔ 1 o 2 ↔ 2 (máx. $maxAllowed)",
-                                        color = MutedAsh,
-                                        fontSize = 10.5.sp,
-                                        textAlign = TextAlign.Center
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                                     )
                                 }
                             }
@@ -1092,14 +1041,14 @@ fun EnCasaProcedureDialog(
 
                     PendingProcedureType.MALA_SELECCION -> {
                         if (proc.step == 0) {
-                            Text("Color secreto (los demás no deben verlo):", color = ArcaneCrimson, fontSize = 12.sp)
+                            Text("Color secreto", color = ArcaneCrimson, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             ColorSearchWheel(
                                 selectedColor = null,
                                 onSelectColor = { color ->
                                     viewModel.audio.skillAudio.playColorWheelConfirm(color)
                                     viewModel.submitMalaSeleccionColor(color)
                                 },
-                                wheelSize = 196.dp
+                                wheelSize = 204.dp
                             )
                         } else {
                             val r = responder ?: return@Column
@@ -1108,9 +1057,10 @@ fun EnCasaProcedureDialog(
                                 it.color != null && it.color in CardColor.PLAYABLE_COLORS && !game.isCardLocked(it.id)
                             }
                             Text(
-                                "Turno privado de ${r.name}: elige 1 carta de color (las negras +2 y bloqueadas no son válidas).",
+                                "Elige 1 carta de color",
                                 color = AntiqueGoldBright,
-                                fontSize = 12.5.sp
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
                             )
                             if (eligibleColored.isNotEmpty()) {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1124,60 +1074,44 @@ fun EnCasaProcedureDialog(
                                     }
                                 }
                             } else {
-                                Text("No tienes cartas de color desbloqueadas.", color = MutedAsh, fontSize = 12.sp)
+                                Text("Sin cartas válidas", color = MutedAsh, fontSize = 12.sp)
                             }
                             OutlinedButton(
                                 onClick = { viewModel.submitMalaSeleccionCard(r.id, "NONE") },
                                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mala_seleccion_none_button")
                             ) {
-                                Text("No tengo color válido (+4)", color = ArcaneCrimson)
+                                Text("SIN COLOR (+4)", color = ArcaneCrimson, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
                     PendingProcedureType.MEZCLA_IMPERFECTA -> {
-                        val total = game.players.sumOf { it.hand.size }
-                        val n = game.players.size
-                        val base = total / n
-                        val rem = total % n
-                        var fewer by remember { mutableStateOf(setOf<String>()) }
-                        val needFewer = n - rem
-                        Surface(color = ObsidianSurface, shape = RoundedCornerShape(12.dp)) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Total de cartas: $total", color = ParchmentText, fontWeight = FontWeight.Bold)
-                                Text("Jugadores: $n · Reparto base: $base", color = MutedAsh)
-                                Text("Sobrantes: $rem (reciben $base + 1)", color = AntiqueGoldBright)
-                            }
+                        val lockedCounts = remember(game.lockedCards, game.players) {
+                            game.players.associate { p -> p.id to game.lockedCardIdsFor(p.id).size }
                         }
-                        Text("Selecciona $needFewer jugador(es) que reciben menos ($base):", color = MutedAsh, fontSize = 12.sp)
-                        game.players.forEach { p ->
-                            val picked = p.id in fewer
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (picked) ArcaneCrimson.copy(alpha = 0.25f) else ObsidianSurface)
-                                    .border(1.dp, if (picked) ArcaneCrimson else ObsidianCardBorder, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        fewer = if (picked) fewer - p.id
-                                        else if (fewer.size < needFewer) fewer + p.id
-                                        else fewer
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(p.name, color = ParchmentText, modifier = Modifier.weight(1f))
-                                Text(if (picked) "$base cartas" else "${base + 1} cartas", color = AntiqueGoldBright, fontSize = 12.sp)
-                            }
+                        val unlockedCounts = remember(game.players, lockedCounts) {
+                            game.players.associate { p -> p.id to (p.hand.size - (lockedCounts[p.id] ?: 0)).coerceAtLeast(0) }
                         }
-                        Button(
-                            onClick = { viewModel.resolveMezcla(fewer.toList()) },
-                            enabled = fewer.size == needFewer,
-                            colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            Text("REPARTIR CARTAS", fontWeight = FontWeight.Bold)
-                        }
+                        val totalUnlocked = unlockedCounts.values.sum()
+                        val n = game.players.size.coerceAtLeast(1)
+                        val rem = totalUnlocked % n
+                        val needFewer = if (rem == 0) 0 else n - rem
+                        var fewer by remember(proc.id) { mutableStateOf(setOf<String>()) }
+
+                        MezclaImperfectaSelectorPanel(
+                            players = game.players,
+                            lockedCounts = lockedCounts,
+                            unlockedCountProvider = { p -> unlockedCounts[p.id] ?: 0 },
+                            activatorPlayerId = proc.activatorPlayerId,
+                            canInteract = true,
+                            selectedFewerIds = fewer,
+                            onTogglePlayer = { pid ->
+                                fewer = if (pid in fewer) fewer - pid
+                                else if (fewer.size < needFewer) fewer + pid
+                                else fewer
+                            },
+                            onConfirm = { viewModel.resolveMezcla(fewer.toList()) }
+                        )
                     }
 
                     PendingProcedureType.RULETA_RUSA -> {
@@ -1187,21 +1121,14 @@ fun EnCasaProcedureDialog(
                             var selectedIds by remember(proc.id) { mutableStateOf(eligiblePlayers.map { it.id }) }
                             var starterId by remember(proc.id) { mutableStateOf(eligiblePlayers.firstOrNull()?.id ?: "") }
 
-                            Surface(
-                                color = ArcaneShield.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(10.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, ArcaneShield.copy(alpha = 0.5f)),
+                            Text(
+                                "Sin ${activator?.name ?: "Activador"} · Elige quién inicia",
+                                color = ArcaneShield,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    "${activator?.name ?: "Activador"} no participa · Elige quién inicia:",
-                                    color = ArcaneShield,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
+                            )
 
                             eligiblePlayers.forEach { p ->
                                 val inGroup = p.id in selectedIds
@@ -1291,13 +1218,10 @@ fun EnCasaProcedureDialog(
                         val maxPick = minOf(quotaLimit, numeric.size)
                         val quotaBadge = proc.quienDaMasQuota?.let { " · Cuota fijada: $it" }.orEmpty()
                         Text(
-                            text = if (maxPick == 0) {
-                                "${r.name} no tiene cartas numéricas disponibles para aportar."
-                            } else {
-                                "${r.name}: elige $maxPick carta(s) numérica(s) en secreto$quotaBadge. Quedarán en custodia temporal hasta que todos respondan (no otorga victoria anticipada)."
-                            },
+                            text = if (maxPick == 0) "Sin numéricas" else "Elige $maxPick numérica(s) (${picks.size}/$maxPick)",
                             color = AntiqueGoldBright,
-                            fontSize = 12.5.sp
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
                         )
                         if (numeric.isNotEmpty()) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1323,7 +1247,7 @@ fun EnCasaProcedureDialog(
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("quien_da_mas_confirm")
                         ) {
                             Text(
-                                if (maxPick == 0) "CONTINUAR SIN NUMÉRICAS" else "CONFIRMAR APORTACIÓN (${picks.size}/$maxPick)",
+                                if (maxPick == 0) "CONTINUAR" else "APORTAR (${picks.size}/$maxPick)",
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1333,7 +1257,7 @@ fun EnCasaProcedureDialog(
                         when (proc.step) {
                             0 -> {
                                 var chosenColor by remember { mutableStateOf(CardColor.ROJO) }
-                                Text("1. El objetivo robará 1 carta real del mazo. Elige el color consultado:", color = AntiqueGoldBright, fontSize = 12.5.sp)
+                                Text("1 · Color", color = AntiqueGoldBright, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                 ColorSearchWheel(
                                     selectedColor = chosenColor,
                                     onSelectColor = { color ->
@@ -1342,46 +1266,52 @@ fun EnCasaProcedureDialog(
                                     },
                                     wheelSize = 186.dp
                                 )
-                                Text("2. Objetivo:", color = AntiqueGoldBright, fontSize = 13.sp)
+                                Text("2 · Objetivo", color = AntiqueGoldBright, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                 TargetPlayerList(others) { viewModel.submitMentiraSetup(it.id, chosenColor) }
                             }
                             1 -> {
                                 Text(
-                                    "Se robó 1 carta real del mazo para ti. Declara si es del color ${proc.selectedColor?.label ?: ""} (puedes mentir):",
+                                    "¿Salió ${proc.selectedColor?.label ?: ""}?",
                                     color = ParchmentText,
-                                    fontSize = 12.5.sp
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(
                                         onClick = { viewModel.submitMentiraClaim(true) },
                                         colors = ButtonDefaults.buttonColors(containerColor = CardGreenSurface),
                                         modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("SÍ salió", fontWeight = FontWeight.Bold) }
+                                    ) { Text("SÍ", fontWeight = FontWeight.Bold) }
                                     Button(
                                         onClick = { viewModel.submitMentiraClaim(false) },
                                         colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
                                         modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("NO salió", fontWeight = FontWeight.Bold) }
+                                    ) { Text("NO", fontWeight = FontWeight.Bold) }
                                 }
                             }
                             else -> {
                                 val claimText = if (proc.claimedHasColor == true) "SÍ" else "NO"
                                 Text(
-                                    "El objetivo afirmó que $claimText salió ${proc.selectedColor?.label ?: ""}. ¿Le crees?",
+                                    "Dijo: $claimText ${proc.selectedColor?.label ?: ""}",
                                     color = ParchmentText,
-                                    fontSize = 12.5.sp
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(
                                         onClick = { viewModel.resolveMentira(true) },
                                         colors = ButtonDefaults.buttonColors(containerColor = ArcaneShield, contentColor = ObsidianNight),
                                         modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("Dice VERDAD", fontWeight = FontWeight.Bold) }
+                                    ) { Text("VERDAD", fontWeight = FontWeight.Bold) }
                                     Button(
                                         onClick = { viewModel.resolveMentira(false) },
                                         colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
                                         modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("Está MINTIENDO", fontWeight = FontWeight.Bold) }
+                                    ) { Text("MENTIRA", fontWeight = FontWeight.Bold) }
                                 }
                             }
                         }
@@ -1440,11 +1370,13 @@ fun EnCasaProcedureDialog(
                         if (proc.step == 0) {
                             DirectionChoiceButtons(onChoose = { viewModel.startGolpeCadena(it) })
                         } else {
-                            Surface(color = ObsidianSurface, shape = RoundedCornerShape(12.dp)) {
+                            Surface(color = ObsidianSurface, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    "Castigo acumulado actual: +${proc.chainPenalty} cartas\n(Todos los que pasaron + quien acepte)",
+                                    "+${proc.chainPenalty} cartas",
                                     color = ArcaneCrimson,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    textAlign = TextAlign.Center,
                                     modifier = Modifier.padding(12.dp)
                                 )
                             }
@@ -1458,14 +1390,14 @@ fun EnCasaProcedureDialog(
                                     onClick = { viewModel.stepGolpeCadena(false) },
                                     colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                                     modifier = Modifier.weight(1f).height(50.dp)
-                                ) { Text("PASAR (+${proc.chainPenalty + 2})", fontWeight = FontWeight.Bold) }
+                                ) { Text("PASAR +${proc.chainPenalty + 2}", fontWeight = FontWeight.Bold) }
                             }
                         }
                     }
 
                     PendingProcedureType.EL_MAS_AMADO -> {
                         val r = responder ?: return@Column
-                        Text("Voto secreto e independiente de ${r.name}:", color = AntiqueGoldBright, fontWeight = FontWeight.Bold)
+                        Text("Vota (${r.name})", color = AntiqueGoldBright, fontWeight = FontWeight.Bold)
                         TargetPlayerList(game.players.filter { it.id != r.id }) { candidate ->
                             viewModel.submitElMasAmadoVote(r.id, candidate.id)
                         }
@@ -1473,9 +1405,10 @@ fun EnCasaProcedureDialog(
 
                     PendingProcedureType.CADENAS_PERPETUAS -> {
                         Text(
-                            "Elige un rival: el sistema encadenará automáticamente 3 de sus cartas al azar boca abajo (5 turnos secuenciales).",
+                            "Bloquea 3 cartas · 5 turnos",
                             color = AntiqueGoldBright,
-                            fontSize = 12.5.sp
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
                         )
                         TargetPlayerList(others) { viewModel.selectCadenasTarget(it.id) }
                     }
@@ -1488,9 +1421,10 @@ fun EnCasaProcedureDialog(
                         val required = minOf(excess, unlocked.size)
                         var picks by remember(r.id) { mutableStateOf(setOf<String>()) }
                         Text(
-                            "${r.name}: devuelve $required carta(s) al fondo del mazo para equilibrar con la mano menor ($minHand cartas).",
+                            "Devuelve $required (meta: $minHand)",
                             color = AntiqueGoldBright,
-                            fontSize = 12.5.sp
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(unlocked, key = { it.id }) { c ->
@@ -1513,22 +1447,25 @@ fun EnCasaProcedureDialog(
                             colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("equilibrio_confirm_button")
                         ) {
-                            Text("DEVOLVER AL FONDO (${picks.size}/$required)", fontWeight = FontWeight.Bold)
+                            Text("DEVOLVER (${picks.size}/$required)", fontWeight = FontWeight.Bold)
                         }
                     }
 
                     PendingProcedureType.EPIDEMIA -> {
                         Text(
-                            "Epidemia activa durante 10 turnos unitarios. Todos los Saltos y +2 jugados por otros se propagan.",
+                            "10 turnos · Saltos y +2 se propagan",
                             color = ParchmentText,
-                            fontSize = 12.5.sp
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
                         )
                         Button(
                             onClick = { viewModel.acknowledgeProcedureReveal() },
                             colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                             modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
-                            Text("CONTINUAR", fontWeight = FontWeight.Bold)
+                            Text("OK", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1540,28 +1477,68 @@ fun EnCasaProcedureDialog(
 @Composable
 private fun TargetPlayerList(players: List<Player>, onSelect: (Player) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        players.forEach { p ->
+        players.forEachIndexed { listIdx, p ->
+            val seatIdx = kotlin.math.abs(p.name.hashCode() + listIdx) % 8
+            val seatTheme = TavernSeatThemes.forRelativeSeat(seatIdx)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ObsidianSurface)
-                    .border(1.dp, ObsidianCardBorder, RoundedCornerShape(12.dp))
+                    .heightIn(min = 58.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            listOf(seatTheme.deep.copy(alpha = 0.50f), ObsidianSurface)
+                        )
+                    )
+                    .border(1.4.dp, seatTheme.glow.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
                     .clickable { onSelect(p) }
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .testTag("target_${p.id}"),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = if (p.type == PlayerType.BOT) Icons.Rounded.SmartToy else Icons.Rounded.Person,
-                    contentDescription = null,
-                    tint = AntiqueGold,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(p.name, color = ParchmentText, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text("${p.hand.size} cartas", color = MutedAsh, fontSize = 12.sp)
+                TavernMiniAvatar(relSeatIndex = seatIdx, size = 44.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = p.name,
+                        color = ParchmentText,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(seatTheme.glow)
+                        )
+                        Text(
+                            text = seatTheme.label,
+                            color = seatTheme.rim,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (p.hand.size <= 2) ArcaneCrimson else seatTheme.deep)
+                        .border(1.dp, if (p.hand.size <= 2) Color(0xFFFFB0BD) else seatTheme.rim.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${p.hand.size}",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             }
         }
     }

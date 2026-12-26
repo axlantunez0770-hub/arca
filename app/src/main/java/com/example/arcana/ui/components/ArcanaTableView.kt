@@ -81,10 +81,17 @@ fun ArcanaTableView(
     activeColorSearch: ColorSearchAnimState? = null,
     activeSkillPresentation: SkillPresentationState? = null,
     activeInstantNotification: InstantSkillNotification? = null,
+    activeInstantNotifications: List<InstantSkillNotification> = emptyList(),
+    activeTurnTransfer: TurnTransferState? = null,
+    activeMezclaAnim: MezclaImperfectaAnimState? = null,
     skillAudio: ArcanaSkillAudio? = null,
     isSelectingTableTarget: Boolean = false,
     tableTargetPromptText: String = "Elige a un jugador de la mesa para que busque un color",
     allowSelfTableTarget: Boolean = true,
+    selectableTargetIds: Set<String>? = null,
+    selectedTableTargetIds: Set<String> = emptySet(),
+    tableMultiSelectConfirmText: String? = null,
+    onTableMultiSelectConfirm: (() -> Unit)? = null,
     onTableTargetClick: ((String) -> Unit)? = null,
     activeOjoExchange: OjoDeSenuExchangeAnimState? = null,
     onEffectClick: ((ActiveEffect) -> Unit)? = null,
@@ -97,6 +104,10 @@ fun ArcanaTableView(
     thinkingBotName: String = "",
     animationsEnabled: Boolean = true,
     reducedMotion: Boolean = false,
+    isPaused: Boolean = false,
+    eventTitle: TableEventTitleState? = null,
+    onAvatarClick: ((String) -> Unit)? = null,
+    onUserInteract: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedCardIds by remember(game.turnNumber, game.currentPlayerIndex, viewerPlayer?.id) {
@@ -255,23 +266,48 @@ fun ArcanaTableView(
     val dirPulseProvider = remember(dirPulseState) { { dirPulseState.value } }
     val shieldOrbitProvider = remember(shieldOrbitState) { { shieldOrbitState.value } }
 
-    // Soul Turn-Transfer Orb state (read inside Canvas lambda only!)
+    // State-driven Soul Turn-Transfer Orb (synced with real turn-confirmation gate!)
+    var localSoulFromId by remember(game.matchId) { mutableStateOf<String?>(null) }
+    var localSoulToId by remember(game.matchId) { mutableStateOf<String?>(null) }
     var prevTurnPlayerId by remember(game.matchId) { mutableStateOf(currentPlayer?.id) }
-    var soulFromId by remember(game.matchId) { mutableStateOf<String?>(null) }
-    var soulToId by remember(game.matchId) { mutableStateOf<String?>(null) }
     val soulProgress = remember(game.matchId) { Animatable(1f) }
-    LaunchedEffect(currentPlayer?.id, game.turnNumber, animateAmbient) {
+    val effectiveSoulFromId = activeTurnTransfer?.fromPlayerId ?: localSoulFromId
+    val effectiveSoulToId = activeTurnTransfer?.toPlayerId ?: localSoulToId
+    val effectiveSoulDir = activeTurnTransfer?.direction ?: game.direction
+    val effectiveSoulColor = activeTurnTransfer?.activeColor ?: game.activeColor
+
+    LaunchedEffect(activeTurnTransfer?.id, animateAmbient) {
+        val transfer = activeTurnTransfer ?: return@LaunchedEffect
+        if (!animateAmbient) {
+            soulProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        soulProgress.snapTo(0f)
+        soulProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = transfer.durationMs.toInt().coerceIn(320, 1400), easing = FastOutSlowInEasing)
+        )
+    }
+
+    // Lightweight visual fallback for Online mode where seat changes arrive via Firestore snapshots
+    LaunchedEffect(currentPlayer?.id, game.turnNumber, animateAmbient, activeTurnTransfer?.id) {
         val nextId = currentPlayer?.id
         val prevId = prevTurnPlayerId
-        if (animateAmbient && prevId != null && nextId != null && prevId != nextId && game.phase != GamePhase.FINISHED) {
-            soulFromId = prevId
-            soulToId = nextId
+        if (activeTurnTransfer == null && animateAmbient && prevId != null && nextId != null && prevId != nextId && game.phase != GamePhase.FINISHED) {
+            localSoulFromId = prevId
+            localSoulToId = nextId
             soulProgress.snapTo(0f)
-            soulProgress.animateTo(1f, tween(durationMillis = 720, easing = FastOutSlowInEasing))
+            soulProgress.animateTo(1f, tween(durationMillis = 760, easing = FastOutSlowInEasing))
+            localSoulFromId = null
+            localSoulToId = null
         }
         prevTurnPlayerId = nextId
     }
 
+    val daltonismoActive = remember(game.activeEffects) {
+        game.activeEffects.any { it.type == ActiveEffectType.DALTONISMO_GLOBAL && it.remainingTurns > 0 }
+    }
+    CompositionLocalProvider(LocalDaltonismoGlobalActive provides daltonismoActive) {
     BoxWithConstraints(modifier = modifier.fillMaxSize().background(Color(0xFF0C0706))) {
         val density = LocalDensity.current
         val isWide = maxWidth >= 600.dp
@@ -331,9 +367,10 @@ fun ArcanaTableView(
             }
         }
 
-        // Pulsing organic magic blood vein curving gently across the mahogany table surface (behind avatars & cards!)
+        // Pulsing crimson DNA double-helix / entwined blood veins across the mahogany table surface
         if (activeEffectsSnapshot.bonds.isNotEmpty()) {
-            val veinPath = remember { androidx.compose.ui.graphics.Path() }
+            val strandAPath = remember { androidx.compose.ui.graphics.Path() }
+            val strandBPath = remember { androidx.compose.ui.graphics.Path() }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val bPulse = bondPulseState.value
                 val flowBase = bondFlowState.value
@@ -344,7 +381,6 @@ fun ArcanaTableView(
                     if (sIdx in seatCoords.indices && tIdx in seatCoords.indices) {
                         val start = seatCoords[sIdx]
                         val end = seatCoords[tIdx]
-                        // Pull curve gently along table surface toward center so it never cuts awkwardly over cards
                         val ctrl = Offset(
                             x = (start.x + end.x) * 0.30f + tableCenter.x * 0.40f,
                             y = (start.y + end.y) * 0.30f + tableCenter.y * 0.40f
@@ -355,64 +391,70 @@ fun ArcanaTableView(
                         val nx = -dy / len
                         val ny = dx / len
 
-                        veinPath.reset()
-                        val segs = 26
+                        strandAPath.reset()
+                        strandBPath.reset()
+                        val segs = 28
                         for (s in 0..segs) {
                             val u = s.toFloat() / segs
                             val inv = 1f - u
                             val bx = inv * inv * start.x + 2f * inv * u * ctrl.x + u * u * end.x
                             val by = inv * inv * start.y + 2f * inv * u * ctrl.y + u * u * end.y
-                            val sway = if (reducedMotion) 0f else sin(u * PI * 3f - phaseShift).toFloat() * 5.5f * sin(u * PI).toFloat()
-                            val px = bx + nx * sway
-                            val py = by + ny * sway
-                            if (s == 0) veinPath.moveTo(px, py) else veinPath.lineTo(px, py)
+                            val env = sin(u * PI).toFloat()
+                            val wave = sin(u * PI * 4.5f - phaseShift).toFloat() * 8.5f * env
+                            if (s == 0) {
+                                strandAPath.moveTo(bx + nx * wave, by + ny * wave)
+                                strandBPath.moveTo(bx - nx * wave, by - ny * wave)
+                            } else {
+                                strandAPath.lineTo(bx + nx * wave, by + ny * wave)
+                                strandBPath.lineTo(bx - nx * wave, by - ny * wave)
+                            }
                         }
 
-                        // 1. Soft crimson ambient glow on the table
-                        drawPath(
-                            path = veinPath,
-                            color = ArcaneCrimson.copy(alpha = 0.22f + 0.14f * bPulse),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = 14f + 4f * bPulse,
+                        // Base-pair cross rungs linking both crimson DNA strands
+                        val rungs = 10
+                        for (k in 1..rungs) {
+                            val u = k.toFloat() / (rungs + 1)
+                            val inv = 1f - u
+                            val bx = inv * inv * start.x + 2f * inv * u * ctrl.x + u * u * end.x
+                            val by = inv * inv * start.y + 2f * inv * u * ctrl.y + u * u * end.y
+                            val env = sin(u * PI).toFloat()
+                            val wave = sin(u * PI * 4.5f - phaseShift).toFloat() * 8.5f * env
+                            drawLine(
+                                color = Color(0xFFFFB0BD).copy(alpha = 0.45f + 0.25f * bPulse),
+                                start = Offset(bx - nx * wave, by - ny * wave),
+                                end = Offset(bx + nx * wave, by + ny * wave),
+                                strokeWidth = 1.8f,
                                 cap = androidx.compose.ui.graphics.StrokeCap.Round
                             )
-                        )
-                        // 2. Deep dark-red outer organic vein wall
-                        drawPath(
-                            path = veinPath,
-                            color = Color(0xCC5E0A1B),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = 6.5f,
-                                cap = androidx.compose.ui.graphics.StrokeCap.Round
-                            )
-                        )
-                        // 3. Bright pulsing inner blood core
-                        drawPath(
-                            path = veinPath,
-                            color = Color(0xFFFF4D6D).copy(alpha = 0.58f + 0.34f * bPulse),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = 2.8f + 0.9f * bPulse,
-                                cap = androidx.compose.ui.graphics.StrokeCap.Round
-                            )
-                        )
+                        }
 
-                        // 4. Discrete unidirectional blood-pulse nodes flowing activator -> affected
+                        // 1. Soft crimson ambient glow
+                        drawPath(strandAPath, ArcaneCrimson.copy(alpha = 0.20f + 0.10f * bPulse), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 11f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                        drawPath(strandBPath, ArcaneCrimson.copy(alpha = 0.18f + 0.10f * bPulse), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 11f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                        // 2. Dark organic vein walls
+                        drawPath(strandAPath, Color(0xCC5E0A1B), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 5.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                        drawPath(strandBPath, Color(0xCC5E0A1B), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 5.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                        // 3. Bright pulsing dual crimson strands
+                        drawPath(strandAPath, Color(0xFFFF4D6D).copy(alpha = 0.65f + 0.30f * bPulse), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.4f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                        drawPath(strandBPath, Color(0xFFFF8AA0).copy(alpha = 0.60f + 0.28f * bPulse), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+
+                        // 4. Discrete unidirectional pulse nodes flowing along the DNA helix
                         if (!reducedMotion) {
                             for (d in 0..2) {
                                 val u = (flowBase + d / 3f) % 1f
                                 val inv = 1f - u
                                 val bx = inv * inv * start.x + 2f * inv * u * ctrl.x + u * u * end.x
                                 val by = inv * inv * start.y + 2f * inv * u * ctrl.y + u * u * end.y
-                                val sway = sin(u * PI * 3f - phaseShift).toFloat() * 5.5f * sin(u * PI).toFloat()
-                                val px = bx + nx * sway
-                                val py = by + ny * sway
-                                drawCircle(Color(0xFFFFB0BD).copy(alpha = 0.85f), radius = 3.8f, center = Offset(px, py))
+                                val env = sin(u * PI).toFloat()
+                                val wave = sin(u * PI * 4.5f - phaseShift).toFloat() * 8.5f * env
+                                val sign = if (d % 2 == 0) 1f else -1f
+                                drawCircle(Color(0xFFFFD0DA).copy(alpha = 0.88f), radius = 3.2f, center = Offset(bx + nx * wave * sign, by + ny * wave * sign))
                             }
                         }
 
                         // 5. Subtle glowing anchor rings near both seats
-                        drawCircle(ArcaneCrimson.copy(alpha = 0.32f * bPulse), radius = 24f, center = start, style = androidx.compose.ui.graphics.drawscope.Stroke(2.2f))
-                        drawCircle(Color(0xFFFF4D6D).copy(alpha = 0.42f * bPulse), radius = 26f, center = end, style = androidx.compose.ui.graphics.drawscope.Stroke(2.6f))
+                        drawCircle(ArcaneCrimson.copy(alpha = 0.32f * bPulse), radius = 24f, center = start, style = androidx.compose.ui.graphics.drawscope.Stroke(2.0f))
+                        drawCircle(Color(0xFFFF4D6D).copy(alpha = 0.42f * bPulse), radius = 26f, center = end, style = androidx.compose.ui.graphics.drawscope.Stroke(2.4f))
                     }
                 }
             }
@@ -487,10 +529,17 @@ fun ArcanaTableView(
                 hasJinx = activeEffectsSnapshot.mfTargetId == p.id,
                 hasBeggar = ArcanaGameEngine.hasBeggarCurse(game, p.id),
                 pendingSkipCount = game.pendingForcedSkips[p.id] ?: 0,
-                isSelectableTarget = isSelectingTableTarget,
-                onSeatClick = if (isSelectingTableTarget && onTableTargetClick != null) {
-                    { onTableTargetClick(p.id) }
+                isSelectableTarget = isSelectingTableTarget && (selectableTargetIds == null || p.id in selectableTargetIds),
+                isSelectedTarget = isSelectingTableTarget && p.id in selectedTableTargetIds,
+                isDimmedForSelection = isSelectingTableTarget && selectableTargetIds != null && p.id !in selectableTargetIds,
+                onSeatClick = if (isSelectingTableTarget && onTableTargetClick != null && (selectableTargetIds == null || p.id in selectableTargetIds)) {
+                    { onUserInteract?.invoke(); onTableTargetClick(p.id) }
                 } else null,
+                onAvatarTap = if (!isSelectingTableTarget && onAvatarClick != null) {
+                    { onUserInteract?.invoke(); onAvatarClick(p.id) }
+                } else null,
+                characterId = p.characterId,
+                idlePhaseProvider = if (reducedMotion || isPaused) null else activeAuraPulseProvider,
                 compact = compact,
                 modifier = Modifier
                     .offset {
@@ -525,6 +574,18 @@ fun ArcanaTableView(
         )
         val centerRowHalfW = with(density) { (pileCardW + pileGap / 2 + 22.dp).toPx() }
         val centerRowHalfH = with(density) { (pileCardH / 2 + 18.dp).toPx() }
+
+        // 3B. DIRECTION INDICATOR ARROWS — rendered UNDERNEATH the center card piles (never covering cards!)
+        ArcanaDirectionArrowsOverlay(
+            center = tableCenter,
+            pileCardW = pileCardW,
+            pileCardH = pileCardH,
+            pileGap = pileGap,
+            direction = game.direction,
+            activeColor = activeAccent,
+            dirPulseProvider = dirPulseProvider,
+            reducedMotion = reducedMotion || isPaused
+        )
 
         Row(
             modifier = Modifier
@@ -564,7 +625,10 @@ fun ArcanaTableView(
                         width = pileCardW,
                         height = pileCardH,
                         badgeCount = shownDrawPileCount,
-                        onClick = { if (canDrawNow) onDrawCard() }
+                        onClick = {
+                            onUserInteract?.invoke()
+                            if (canDrawNow) onDrawCard()
+                        }
                     )
                 }
                 Text(
@@ -683,18 +747,6 @@ fun ArcanaTableView(
                 }
             }
         }
-
-        // 4B. FOREGROUND COMPACT DIRECTION LINES — subtle, active-colored, orbiting in turn direction
-        ArcanaDirectionArrowsOverlay(
-            center = tableCenter,
-            pileCardW = pileCardW,
-            pileCardH = pileCardH,
-            pileGap = pileGap,
-            direction = game.direction,
-            activeColor = activeAccent,
-            dirPulseProvider = dirPulseProvider,
-            reducedMotion = reducedMotion
-        )
 
         // 5. BOTTOM HERO PLAYER (Back-view mage + Fanned Selectable Cards resting directly on the wooden table!)
         Column(
@@ -835,6 +887,7 @@ fun ArcanaTableView(
                                             alpha = if (isViewerTurn && !isCompatible) 0.56f else 1f
                                         },
                                         onClick = {
+                                            onUserInteract?.invoke()
                                             if (!isViewerTurn || isInteractionLocked) return@ArcanaCardView
                                             if (isSelected) {
                                                 selectedCardIds = selectedCardIds - card.id
@@ -891,8 +944,14 @@ fun ArcanaTableView(
                             }
                         }
 
-                        // Compact Hero Rear-View Mage + Nameplate + Mala Fortuna / Lost-Turn Badge + Turn Cue
+                        // Compact Hero Rear-View Mage + Nameplate with ALL active thematic effects + strong active turn cue
+                        val viewerHasDome = viewerPlayer.id in activeEffectsSnapshot.domeIds
+                        val viewerIsFrozen = viewerPlayer.id in activeEffectsSnapshot.frozenIds
+                        val viewerHasChains = (activeEffectsSnapshot.lockedCountByPlayer[viewerPlayer.id] ?: 0) > 0
+                        val viewerHasEpidemia = viewerPlayer.id in activeEffectsSnapshot.epidemiaIds
+                        val viewerHasBond = viewerPlayer.id in activeEffectsSnapshot.bondIds
                         val viewerHasJinx = activeEffectsSnapshot.mfTargetId == viewerPlayer.id
+                        val viewerHasBeggar = ArcanaGameEngine.hasBeggarCurse(game, viewerPlayer.id)
                         val viewerPendingSkips = game.pendingForcedSkips[viewerPlayer.id] ?: 0
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -901,42 +960,78 @@ fun ArcanaTableView(
                         ) {
                             HeroRearMageBadge(
                                 isActive = isAnchorActive,
-                                activeAuraPulseProvider = activeAuraPulseProvider
+                                hasDome = viewerHasDome,
+                                characterId = viewerPlayer.characterId,
+                                idlePhaseProvider = if (reducedMotion || isPaused) null else activeAuraPulseProvider,
+                                onAvatarTap = if (onAvatarClick != null) {
+                                    { onUserInteract?.invoke(); onAvatarClick(viewerPlayer.id) }
+                                } else null,
+                                activeAuraPulseProvider = activeAuraPulseProvider,
+                                shieldOrbitProvider = shieldOrbitProvider
                             )
-                            val canPickSelf = isSelectingTableTarget && allowSelfTableTarget && onTableTargetClick != null
+                            val canPickSelf = isSelectingTableTarget && allowSelfTableTarget && onTableTargetClick != null &&
+                                (selectableTargetIds == null || anchorPlayer.id in selectableTargetIds)
+                            val isSelfSelected = isSelectingTableTarget && anchorPlayer.id in selectedTableTargetIds
                             val heroBadgeClick = if (canPickSelf) {
                                 Modifier.clickable { onTableTargetClick(anchorPlayer.id) }
                             } else Modifier
                             Box(
                                 modifier = Modifier
                                     .shadow(
-                                        elevation = if (isAnchorActive || canPickSelf) 8.dp else 4.dp,
+                                        elevation = if (isAnchorActive || canPickSelf || isSelfSelected) 10.dp else 4.dp,
                                         shape = RoundedCornerShape(10.dp),
-                                        ambientColor = if (canPickSelf) AntiqueGoldBright else if (isAnchorActive) Color.White else Color.Black,
-                                        spotColor = if (canPickSelf) AntiqueGoldBright else if (isAnchorActive) Color.White else Color.Black
+                                        ambientColor = when {
+                                            isSelfSelected -> Color(0xFF4BF29E)
+                                            canPickSelf -> AntiqueGoldBright
+                                            isAnchorActive -> Color(0xFFFFF3C4)
+                                            viewerIsFrozen -> Color(0xFF8DE9FF)
+                                            viewerHasDome -> Color(0xFF45D9FF)
+                                            else -> Color.Black
+                                        },
+                                        spotColor = when {
+                                            isSelfSelected -> Color(0xFF4BF29E)
+                                            canPickSelf -> AntiqueGoldBright
+                                            isAnchorActive -> Color(0xFFFFF3C4)
+                                            viewerIsFrozen -> Color(0xFF8DE9FF)
+                                            viewerHasDome -> Color(0xFF45D9FF)
+                                            else -> Color.Black
+                                        }
                                     )
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xEB1A1320))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            when {
+                                                isSelfSelected -> listOf(Color(0xF51A4A36), Color(0xF50B241A))
+                                                isAnchorActive -> listOf(Color(0xFA5B4728), Color(0xFA261B0D))
+                                                viewerIsFrozen -> listOf(Color(0xF21B425E), Color(0xF20D2336))
+                                                else -> listOf(Color(0xEB1A1320), Color(0xEB0E0A12))
+                                            }
+                                        )
+                                    )
                                     .border(
-                                        width = if (isAnchorActive || canPickSelf) 2.dp else 1.2.dp,
+                                        width = if (isAnchorActive || canPickSelf || isSelfSelected) 2.2.dp else 1.2.dp,
                                         color = when {
+                                            isSelfSelected -> Color(0xFF4BF29E)
                                             canPickSelf -> AntiqueGoldBright
-                                            isAnchorActive -> Color.White
+                                            isAnchorActive -> Color(0xFFFFF8DC)
+                                            viewerIsFrozen -> Color(0xFFBDF2FF)
+                                            viewerHasDome -> Color(0xFF7BE8FF)
+                                            viewerHasBond -> ArcaneCrimson
                                             viewerHasJinx -> Color(0xFF9C5EC4)
                                             else -> TavernSeatThemes.forRelativeSeat(0).glow
                                         },
                                         shape = RoundedCornerShape(10.dp)
                                     )
                                     .then(heroBadgeClick)
-                                    .padding(horizontal = 10.dp, vertical = 3.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.5.dp)
                                 ) {
                                     Text(
                                         text = viewerPlayer.name,
-                                        color = if (isAnchorActive) Color.White else ParchmentText,
+                                        color = if (isAnchorActive || isSelfSelected) Color.White else ParchmentText,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
@@ -948,6 +1043,9 @@ fun ArcanaTableView(
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
+                                    if (viewerHasBond) {
+                                        BloodBondDnaMiniIcon(tint = ArcaneCrimson, size = 11.dp)
+                                    }
                                     if (viewerHasJinx) {
                                         Icon(
                                             imageVector = Icons.Rounded.Thunderstorm,
@@ -979,6 +1077,20 @@ fun ArcanaTableView(
                                                 fontWeight = FontWeight.ExtraBold
                                             )
                                         }
+                                    }
+                                }
+                                if (viewerIsFrozen || viewerHasDome || viewerHasBond || viewerHasChains || viewerHasEpidemia || viewerHasJinx || viewerHasBeggar) {
+                                    Canvas(modifier = Modifier.matchParentSize()) {
+                                        drawNameplateEffectsOverlay(
+                                            isFrozen = viewerIsFrozen,
+                                            hasDome = viewerHasDome,
+                                            hasBond = viewerHasBond,
+                                            hasChains = viewerHasChains,
+                                            hasEpidemia = viewerHasEpidemia,
+                                            hasJinx = viewerHasJinx,
+                                            hasBeggar = viewerHasBeggar,
+                                            pulse = activeAuraPulseProvider()
+                                        )
                                     }
                                 }
                             }
@@ -1020,20 +1132,21 @@ fun ArcanaTableView(
                     actions = topBarActions
                 )
             }
-            val bannerText = activeNotification ?: bannerOverride ?: game.lastEffectBanner
-            AnimatedVisibility(visible = !bannerText.isNullOrBlank()) {
+            // Show inline error banner ONLY for real validation/connection errors (never routine game banners!)
+            val errorBannerText = bannerOverride?.takeIf { bannerAccent == ArcaneCrimson && it.isNotBlank() }
+            AnimatedVisibility(visible = !errorBannerText.isNullOrBlank()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xBF18100E))
-                        .border(0.6.dp, bannerAccent.copy(alpha = 0.40f))
-                        .padding(horizontal = 14.dp, vertical = 3.dp)
+                        .background(Color(0xD92B0D14))
+                        .border(0.8.dp, ArcaneCrimson.copy(alpha = 0.65f))
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = bannerText.orEmpty(),
-                        color = bannerAccent,
+                        text = errorBannerText.orEmpty(),
+                        color = Color(0xFFFFB4BE),
                         fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
@@ -1041,51 +1154,57 @@ fun ArcanaTableView(
                     )
                 }
             }
-            if (game.activeEffects.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
-                ) {
-                    EffectStatusChips(
-                        effects = game.activeEffects,
-                        players = game.players,
-                        anchorPlayerId = resolvedAnchorId,
-                        onEffectClick = onEffectClick
-                    )
-                }
+            val mergedInstantNotifs = remember(activeInstantNotifications, activeInstantNotification) {
+                if (activeInstantNotifications.isNotEmpty()) activeInstantNotifications
+                else listOfNotNull(activeInstantNotification)
             }
-            AnimatedVisibility(
-                visible = activeInstantNotification != null,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            ) {
-                activeInstantNotification?.let { notif ->
-                    InstantSkillNotificationBanner(notif = notif)
-                }
-            }
+            TopMagicEffectsPanel(
+                instantNotifications = mergedInstantNotifs,
+                activeEffects = game.activeEffects,
+                players = game.players,
+                anchorPlayerId = resolvedAnchorId,
+                onEffectClick = onEffectClick
+            )
             AnimatedVisibility(
                 visible = isSelectingTableTarget,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)
             ) {
-                Surface(
-                    color = Color(0xF01C1226),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.8.dp, AntiqueGoldBright),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
-                    Text(
-                        text = tableTargetPromptText,
-                        color = AntiqueGoldBright,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
+                    Surface(
+                        color = Color(0xF01C1226),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.8.dp, AntiqueGoldBright)
+                    ) {
+                        Text(
+                            text = tableTargetPromptText,
+                            color = AntiqueGoldBright,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                    if (tableMultiSelectConfirmText != null && onTableMultiSelectConfirm != null) {
+                        Button(
+                            onClick = onTableMultiSelectConfirm,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF28C778), contentColor = Color(0xFF061F12)),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                            modifier = Modifier.height(48.dp).testTag("table_multiselect_confirm")
+                        ) {
+                            Text(
+                                text = tableMultiSelectConfirmText,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
                 }
             }
             AnimatedVisibility(
@@ -1120,10 +1239,10 @@ fun ArcanaTableView(
             }
         }
 
-        // 7. PROMINENT SOUL TURN-TRANSFER ORB gliding above all avatars & cards
-        if (soulFromId != null && soulToId != null) {
-            val fromIdx = game.players.indexOfFirst { it.id == soulFromId }
-            val toIdx = game.players.indexOfFirst { it.id == soulToId }
+        // 7. PROMINENT SOUL TURN-TRANSFER SPIRIT gliding above all avatars & cards
+        if (effectiveSoulFromId != null && effectiveSoulToId != null) {
+            val fromIdx = game.players.indexOfFirst { it.id == effectiveSoulFromId }
+            val toIdx = game.players.indexOfFirst { it.id == effectiveSoulToId }
             val startPos = seatCoords.getOrNull(fromIdx)
             val endPos = seatCoords.getOrNull(toIdx)
             if (startPos != null && endPos != null) {
@@ -1132,7 +1251,8 @@ fun ArcanaTableView(
                     startPos = startPos,
                     endPos = endPos,
                     tableCenter = tableCenter,
-                    activeColor = game.activeColor
+                    activeColor = effectiveSoulColor,
+                    direction = effectiveSoulDir
                 )
             }
         }
@@ -1210,6 +1330,49 @@ fun ArcanaTableView(
             )
         }
 
+        // 9C-2. UNIVERSAL CENTER-TABLE TITLE BANNER (MEZCLA PERFECTA, DOMO, VÍNCULO, CONGELAMIENTO, etc.)
+        val derivedEventTitle = remember(
+            eventTitle?.id,
+            activeVisualEvent?.id,
+            activeSkillPresentation?.id,
+            activeMezclaAnim?.id
+        ) {
+            when {
+                eventTitle != null -> eventTitle
+                activeMezclaAnim != null -> TableEventTitles.forSkill(SkillId.MEZCLA_IMPERFECTA, id = 900_000L + activeMezclaAnim.id)
+                activeSkillPresentation != null -> TableEventTitles.forSkill(
+                    skillId = activeSkillPresentation.skillId,
+                    colorParam = activeSkillPresentation.colorParam,
+                    id = 800_000L + activeSkillPresentation.id
+                )
+                activeVisualEvent != null -> TableEventTitles.forVisualEvent(
+                    eventType = activeVisualEvent.type,
+                    colorParam = activeVisualEvent.color,
+                    id = 700_000L + activeVisualEvent.id
+                )
+                else -> null
+            }
+        }
+        TableEventTitleOverlay(
+            eventTitle = derivedEventTitle,
+            isPaused = isPaused,
+            reducedMotion = reducedMotion,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(y = (-54).dp)
+        )
+
+        // 9D. MEZCLA IMPERFECTA — simultaneous face-down gather, central shuffle & random redistribution
+        activeMezclaAnim?.let { mezcla ->
+            MezclaImperfectaTableOverlay(
+                anim = mezcla,
+                players = game.players,
+                seatCoords = seatCoords,
+                tableCenter = tableCenter,
+                reducedMotion = reducedMotion
+            )
+        }
+
         // 9. FLOATING RIGHT-EDGE RED SKIP-TURN BUTTON (Ø) — appears ONLY when canEndTurn == true!
         AnimatedVisibility(
             visible = canEndTurnNow,
@@ -1239,6 +1402,7 @@ fun ArcanaTableView(
                 }
             }
         }
+    }
     }
 }
 

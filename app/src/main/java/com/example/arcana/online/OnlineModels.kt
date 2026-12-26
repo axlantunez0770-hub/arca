@@ -56,19 +56,21 @@ data class OnlineSeat(
     val connected: Boolean,
     val handCount: Int,
     val avatarColorIndex: Int,
-    val lastSeenMs: Long
+    val lastSeenMs: Long,
+    val characterId: String = ""
 ) {
-    fun toMap(): Map<String, Any> = mapOf(
-        "id" to id,
-        "uid" to uid,
-        "name" to name.take(24),
-        "isBot" to isBot,
-        "difficulty" to difficulty.name,
-        "connected" to connected,
-        "handCount" to handCount.coerceAtLeast(0),
-        "avatarColorIndex" to avatarColorIndex.coerceIn(0, 7),
-        "lastSeenMs" to lastSeenMs
-    )
+    fun toMap(): Map<String, Any> = buildMap {
+        put("id", id)
+        put("uid", uid)
+        put("name", name.take(24))
+        put("isBot", isBot)
+        put("difficulty", difficulty.name)
+        put("connected", connected)
+        put("handCount", handCount.coerceAtLeast(0))
+        put("avatarColorIndex", avatarColorIndex.coerceIn(0, 7))
+        put("lastSeenMs", lastSeenMs)
+        if (characterId.isNotBlank()) put("characterId", characterId.take(40))
+    }
 
     companion object {
         fun fromMap(map: Map<String, Any?>): OnlineSeat = OnlineSeat(
@@ -80,7 +82,8 @@ data class OnlineSeat(
             connected = (map["connected"] as? Boolean) ?: true,
             handCount = (map["handCount"] as? Number)?.toInt() ?: 0,
             avatarColorIndex = (map["avatarColorIndex"] as? Number)?.toInt() ?: 0,
-            lastSeenMs = (map["lastSeenMs"] as? Number)?.toLong() ?: 0L
+            lastSeenMs = (map["lastSeenMs"] as? Number)?.toLong() ?: 0L,
+            characterId = (map["characterId"] as? String).orEmpty()
         )
     }
 }
@@ -357,7 +360,8 @@ data class OnlineRoomSnapshot(
                 difficulty = seat.difficulty,
                 hand = hand,
                 isConnected = seat.connected,
-                toolCardCount = seat.handCount
+                toolCardCount = seat.handCount,
+                characterId = seat.characterId.ifBlank { null }
             )
         }
         val phase = when {
@@ -652,7 +656,8 @@ internal fun engineStateToMap(state: EnCasaGameState): Map<String, Any> = buildM
             "type" to p.type.name,
             "difficulty" to p.difficulty.name,
             "hand" to p.hand.map { cardToMap(it) },
-            "isConnected" to p.isConnected
+            "isConnected" to p.isConnected,
+            "characterId" to (p.characterId ?: "")
         )
     })
     put("selectedSkillSlots", state.selectedSkillSlots)
@@ -701,7 +706,8 @@ internal fun engineStateFromMap(map: Map<String, Any?>): EnCasaGameState {
                 type = safeEnum(pm["type"] as? String, PlayerType.HUMAN),
                 difficulty = safeEnum(pm["difficulty"] as? String, BotDifficulty.MEDIO),
                 hand = handRaw.map { cardFromMap(it) },
-                isConnected = (pm["isConnected"] as? Boolean) ?: true
+                isConnected = (pm["isConnected"] as? Boolean) ?: true,
+                characterId = (pm["characterId"] as? String)?.takeIf { it.isNotBlank() }
             )
         },
         selectedSkillSlots = rawSlots,

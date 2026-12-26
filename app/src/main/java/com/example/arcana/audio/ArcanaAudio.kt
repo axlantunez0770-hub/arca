@@ -210,6 +210,19 @@ class ArcanaAudio(context: Context) {
         mediaPlayers.clear()
     }
 
+    fun vibrateTurnReminder() {
+        runCatching {
+            val v = vibrator ?: return
+            if (!v.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                v.vibrate(VibrationEffect.createOneShot(45L, 95))
+            } else {
+                @Suppress("DEPRECATION")
+                v.vibrate(45L)
+            }
+        }
+    }
+
     private fun vibrate(ms: Long) {
         runCatching {
             val v = vibrator ?: return

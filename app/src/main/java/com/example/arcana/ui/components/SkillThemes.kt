@@ -109,18 +109,47 @@ fun SkillThematicAnimation(
         val strokeMed = (r * 0.082f).coerceAtLeast(2.2f)
 
         when (skillId) {
-            // 1. Vínculo de Sangre: dos anillos carmesíes entrelazados de metal oscuro pulsantes
+            // 1. Vínculo de Sangre: doble hélice de ADN y venas carmesíes entrelazadas pulsantes
             SkillId.VINCULO_DE_SANGRE -> {
-                val rr = r * 0.44f
-                val leftC = Offset(c.x - r * 0.28f, c.y)
-                val rightC = Offset(c.x + r * 0.28f, c.y)
-                drawCircle(theme.primary.copy(alpha = 0.20f * pulse), r * 0.85f, c)
-                drawCircle(Color(0xFF280610), rr, leftC, style = Stroke(strokeMed * 1.4f))
-                drawCircle(theme.primary, rr, leftC, style = Stroke(strokeMed))
-                drawCircle(Color(0xFF280610), rr, rightC, style = Stroke(strokeMed * 1.4f))
-                drawCircle(AntiqueGoldBright.copy(alpha = 0.85f), rr, rightC, style = Stroke(strokeMed))
-                val knotR = r * (0.14f + 0.04f * pulse)
-                drawCircle(Color(0xFFFF6B81).copy(alpha = 0.90f), knotR, c)
+                val halfH = r * 0.78f
+                val amp = r * 0.40f
+                val phase = (t * 2f * PI).toFloat()
+                val strandA = Path()
+                val strandB = Path()
+                drawCircle(theme.primary.copy(alpha = 0.18f * pulse), r * 0.90f, c)
+                val segs = 22
+                for (i in 0..segs) {
+                    val u = i.toFloat() / segs
+                    val y = c.y - halfH + u * (halfH * 2f)
+                    val wave = sin(u * PI * 2.4f - phase).toFloat() * amp
+                    if (i == 0) {
+                        strandA.moveTo(c.x + wave, y)
+                        strandB.moveTo(c.x - wave, y)
+                    } else {
+                        strandA.lineTo(c.x + wave, y)
+                        strandB.lineTo(c.x - wave, y)
+                    }
+                }
+                for (k in 1..6) {
+                    val u = k / 7f
+                    val y = c.y - halfH + u * (halfH * 2f)
+                    val wave = sin(u * PI * 2.4f - phase).toFloat() * amp
+                    drawLine(
+                        color = Color(0xFFFFB0BD).copy(alpha = 0.65f + 0.25f * pulse),
+                        start = Offset(c.x - wave, y),
+                        end = Offset(c.x + wave, y),
+                        strokeWidth = strokeThin * 1.1f,
+                        cap = StrokeCap.Round
+                    )
+                }
+                drawPath(strandA, Color(0xFF280610), style = Stroke(strokeMed * 1.45f, cap = StrokeCap.Round))
+                drawPath(strandB, Color(0xFF280610), style = Stroke(strokeMed * 1.45f, cap = StrokeCap.Round))
+                drawPath(strandA, theme.primary, style = Stroke(strokeMed, cap = StrokeCap.Round))
+                drawPath(strandB, Color(0xFFFF6B88), style = Stroke(strokeMed, cap = StrokeCap.Round))
+                drawLine(theme.primary.copy(alpha = 0.72f), Offset(c.x - amp * 0.4f, c.y - halfH * 0.55f), Offset(c.x - r * 0.78f, c.y - halfH * 0.85f), strokeThin, cap = StrokeCap.Round)
+                drawLine(theme.primary.copy(alpha = 0.72f), Offset(c.x + amp * 0.4f, c.y + halfH * 0.55f), Offset(c.x + r * 0.78f, c.y + halfH * 0.85f), strokeThin, cap = StrokeCap.Round)
+                drawCircle(Color(0xFFFFD0DA).copy(alpha = 0.88f), r * (0.07f + 0.02f * pulse), Offset(c.x + sin(-phase).toFloat() * amp, c.y - halfH))
+                drawCircle(Color(0xFFFFD0DA).copy(alpha = 0.88f), r * (0.07f + 0.02f * pulse), Offset(c.x - sin(2.4f * PI - phase).toFloat() * amp, c.y + halfH))
             }
 
             // 2. Búsqueda Colorida: lupa arcana con lente de 4 colores barriendo un objetivo

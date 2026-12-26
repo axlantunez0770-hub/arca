@@ -106,6 +106,18 @@ fun SkillPresentationOverlay(
                         delay((durationMs * 0.22f).toLong())
                         skillAudio.playEagleDeliverAndExit(eventKey = "${key}_deliv")
                     }
+                    SkillId.DALTONISMO_GLOBAL -> {
+                        val key = "dalt_${presentation.id}"
+                        skillAudio.playDaltonismoAppear(eventKey = "${key}_app")
+                        delay((durationMs * 0.18f).toLong())
+                        skillAudio.playDaltonismoSpin(eventKey = "${key}_spin")
+                        delay((durationMs * 0.34f).toLong())
+                        skillAudio.playDaltonismoMix(eventKey = "${key}_mix")
+                    }
+                    SkillId.BAJO_CERO -> {
+                        val key = "bcero_${presentation.id}"
+                        skillAudio.playBajoCeroFreeze(eventKey = "${key}_ice")
+                    }
                     else -> {
                         skillAudio.playGenericSkillPresentation(
                             presentation.skillId,
@@ -130,6 +142,16 @@ fun SkillPresentationOverlay(
             presentation.targetRelSeatIndex != null &&
             presentation.targetName != null -> {
             BloodBondCinematicOverlay(
+                presentation = presentation,
+                progressProvider = { progress.value },
+                reducedMotion = reducedMotion,
+                modifier = modifier
+            )
+        }
+        presentation.skillId == SkillId.BAJO_CERO &&
+            presentation.targetRelSeatIndex != null &&
+            presentation.targetName != null -> {
+            BajoCeroFreezeOverlay(
                 presentation = presentation,
                 progressProvider = { progress.value },
                 reducedMotion = reducedMotion,
@@ -168,6 +190,14 @@ fun SkillPresentationOverlay(
         }
         presentation.skillId == SkillId.DIVIDE_Y_VENCERAS -> {
             DivideYVencerasShowcaseOverlay(
+                presentation = presentation,
+                progressProvider = { progress.value },
+                reducedMotion = reducedMotion,
+                modifier = modifier
+            )
+        }
+        presentation.skillId == SkillId.DALTONISMO_GLOBAL -> {
+            DaltonismoGlobalShowcaseOverlay(
                 presentation = presentation,
                 progressProvider = { progress.value },
                 reducedMotion = reducedMotion,
@@ -772,27 +802,55 @@ private fun BloodBondCinematicOverlay(
                 )
             }
 
-            // Phase 2: Magic blood lasso launching from activator's hand -> target
+            // Phase 2: Entwined crimson DNA double-helix / branching blood veins launching activator -> target
             val travelT = ((p - 0.16f) / 0.28f).coerceIn(0f, 1f)
             if (travelT > 0f) {
-                val ctrl = Offset(cx, cy - h * 0.10f)
+                val ctrl = Offset(cx, cy - h * 0.08f)
                 lassoPath.reset()
-                val steps = 28
+                wrapPath.reset()
+                val steps = 32
                 val maxStep = (steps * travelT).toInt().coerceAtLeast(1)
+                val helixPhase = if (reducedMotion) 0f else p * 14f
                 for (i in 0..maxStep) {
                     val u = i.toFloat() / steps
                     val inv = 1f - u
                     val bx = inv * inv * handStart.x + 2f * inv * u * ctrl.x + u * u * targetHit.x
                     val by = inv * inv * handStart.y + 2f * inv * u * ctrl.y + u * u * targetHit.y
-                    val wave = if (reducedMotion) 0f else sin(u * PI * 4f - p * 16f).toFloat() * 14f * sin(u * PI).toFloat()
-                    val px = bx
-                    val py = by + wave
-                    if (i == 0) lassoPath.moveTo(px, py) else lassoPath.lineTo(px, py)
+                    val env = sin(u * PI).toFloat()
+                    val wave = sin(u * PI * 4.5f - helixPhase).toFloat() * 19f * env
+                    if (i == 0) {
+                        lassoPath.moveTo(bx, by + wave)
+                        wrapPath.moveTo(bx, by - wave)
+                    } else {
+                        lassoPath.lineTo(bx, by + wave)
+                        wrapPath.lineTo(bx, by - wave)
+                    }
                 }
-                // Soft glow + dark blood body + bright pulsing crimson core
-                drawPath(lassoPath, ArcaneCrimson.copy(alpha = 0.42f), style = Stroke(width = 22f, cap = StrokeCap.Round))
-                drawPath(lassoPath, Color(0xFF8C0D26).copy(alpha = 0.92f), style = Stroke(width = 11f, cap = StrokeCap.Round))
-                drawPath(lassoPath, Color(0xFFFF5C77).copy(alpha = 0.95f), style = Stroke(width = 4.5f, cap = StrokeCap.Round))
+                // Cross base-pair vein rungs linking both crimson DNA strands
+                val rungCount = 12
+                for (k in 1..rungCount) {
+                    val u = k.toFloat() / (rungCount + 1)
+                    if (u > travelT) break
+                    val inv = 1f - u
+                    val bx = inv * inv * handStart.x + 2f * inv * u * ctrl.x + u * u * targetHit.x
+                    val by = inv * inv * handStart.y + 2f * inv * u * ctrl.y + u * u * targetHit.y
+                    val env = sin(u * PI).toFloat()
+                    val wave = sin(u * PI * 4.5f - helixPhase).toFloat() * 19f * env
+                    drawLine(
+                        color = Color(0xFFFFB0BD).copy(alpha = 0.72f),
+                        start = Offset(bx, by - wave),
+                        end = Offset(bx, by + wave),
+                        strokeWidth = 2.6f,
+                        cap = StrokeCap.Round
+                    )
+                }
+                // Soft glow + dark organic sheath + bright dual crimson strands
+                drawPath(lassoPath, ArcaneCrimson.copy(alpha = 0.36f), style = Stroke(width = 18f, cap = StrokeCap.Round))
+                drawPath(wrapPath, ArcaneCrimson.copy(alpha = 0.32f), style = Stroke(width = 18f, cap = StrokeCap.Round))
+                drawPath(lassoPath, Color(0xFF7D0A22), style = Stroke(width = 8.5f, cap = StrokeCap.Round))
+                drawPath(wrapPath, Color(0xFF7D0A22), style = Stroke(width = 8.5f, cap = StrokeCap.Round))
+                drawPath(lassoPath, Color(0xFFFF4D6D), style = Stroke(width = 3.8f, cap = StrokeCap.Round))
+                drawPath(wrapPath, Color(0xFFFF8AA0), style = Stroke(width = 3.6f, cap = StrokeCap.Round))
 
                 // Tip orb while flying
                 if (travelT < 0.98f) {
@@ -804,15 +862,17 @@ private fun BloodBondCinematicOverlay(
                     drawCircle(ArcaneCrimson, radius = 22f, center = Offset(tipX, tipY), style = Stroke(3.5f))
                 }
 
-                // Traveling crimson blood beads flowing activator -> target after link forms
+                // Organic pulse nodes traveling along the helix activator -> target
                 if (travelT >= 0.95f && !reducedMotion) {
                     for (b in 0..3) {
-                        val u = ((p * 2.2f + b * 0.25f) % 1f).coerceIn(0f, 1f)
+                        val u = ((p * 2.0f + b * 0.25f) % 1f).coerceIn(0f, 1f)
                         val inv = 1f - u
                         val bx = inv * inv * handStart.x + 2f * inv * u * ctrl.x + u * u * targetHit.x
                         val by = inv * inv * handStart.y + 2f * inv * u * ctrl.y + u * u * targetHit.y
-                        val wave = sin(u * PI * 4f - p * 16f).toFloat() * 14f * sin(u * PI).toFloat()
-                        drawCircle(Color(0xFFFFD0D8).copy(alpha = 0.95f), radius = 6.5f, center = Offset(bx, by + wave))
+                        val env = sin(u * PI).toFloat()
+                        val wave = sin(u * PI * 4.5f - helixPhase).toFloat() * 19f * env
+                        val sign = if (b % 2 == 0) 1f else -1f
+                        drawCircle(Color(0xFFFFD6DF).copy(alpha = 0.95f), radius = 5.5f, center = Offset(bx, by + wave * sign))
                     }
                 }
             }
@@ -1036,6 +1096,262 @@ private fun BloodBondCinematicOverlay(
                     textAlign = TextAlign.Center,
                     lineHeight = 20.sp,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Presentación cinematográfica dedicada de «Bajo Cero»:
+ * - Muestra simultáneamente al afectador (izquierda) y al afectado (derecha).
+ * - Un rayo glacial/ráfaga de escarcha viaja del afectador hacia el afectado.
+ * - Al impactar, el afectado queda encajado en cristales dentados de hielo con destello ártico.
+ */
+@Composable
+private fun BajoCeroFreezeOverlay(
+    presentation: SkillPresentationState,
+    progressProvider: () -> Float,
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val activatorTheme = TavernSeatThemes.forRelativeSeat(presentation.activatorRelSeatIndex)
+    val targetTheme = TavernSeatThemes.forRelativeSeat(presentation.targetRelSeatIndex ?: 1)
+    val beamPath = remember { Path() }
+    val shardPath = remember { Path() }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = progressProvider()
+                val fadeIn = (p / 0.12f).coerceIn(0f, 1f)
+                val fadeOut = ((1f - p) / 0.16f).coerceIn(0f, 1f)
+                alpha = fadeIn * fadeOut
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val p = progressProvider()
+            val w = size.width
+            val h = size.height
+            val cx = w * 0.5f
+            val cy = h * 0.45f
+
+            // Glacial atmospheric vignette
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x78144263), Color(0x7A091B2C), Color(0x55040B14)),
+                    center = Offset(cx, cy),
+                    radius = maxOf(w, h) * 0.68f
+                )
+            )
+
+            val leftCenter = Offset(cx - w * 0.24f, cy)
+            val rightCenter = Offset(cx + w * 0.24f, cy)
+            val handStart = Offset(leftCenter.x + w * 0.06f, leftCenter.y - h * 0.01f)
+            val targetHit = Offset(rightCenter.x - w * 0.02f, rightCenter.y)
+
+            // Cold glow behind activator
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF69D4FF).copy(alpha = 0.46f), Color.Transparent),
+                    center = leftCenter,
+                    radius = w * 0.24f
+                ),
+                radius = w * 0.24f,
+                center = leftCenter
+            )
+
+            // Frost beam launching from activator -> target
+            val travelT = ((p - 0.14f) / 0.26f).coerceIn(0f, 1f)
+            if (travelT > 0f) {
+                beamPath.reset()
+                val steps = 24
+                val maxStep = (steps * travelT).toInt().coerceAtLeast(1)
+                for (i in 0..maxStep) {
+                    val u = i.toFloat() / steps
+                    val bx = handStart.x + (targetHit.x - handStart.x) * u
+                    val by = handStart.y + (targetHit.y - handStart.y) * u
+                    val zig = if (reducedMotion) 0f else sin(u * PI * 6f + p * 22f).toFloat() * 11f * sin(u * PI).toFloat()
+                    if (i == 0) beamPath.moveTo(bx, by + zig) else beamPath.lineTo(bx, by + zig)
+                }
+                drawPath(beamPath, Color(0xFF38BDF8).copy(alpha = 0.42f), style = Stroke(24f, cap = StrokeCap.Round))
+                drawPath(beamPath, Color(0xFF8FE6FF).copy(alpha = 0.85f), style = Stroke(10f, cap = StrokeCap.Round))
+                drawPath(beamPath, Color(0xFFF0FBFF), style = Stroke(3.6f, cap = StrokeCap.Round))
+            }
+
+            // Target frost crystal encasing burst (~0.38+)
+            val freezeT = ((p - 0.36f) / 0.28f).coerceIn(0f, 1f)
+            if (freezeT > 0f) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFBDF2FF).copy(alpha = 0.58f * freezeT), Color(0xFF288CC7).copy(alpha = 0.26f * freezeT), Color.Transparent),
+                        center = rightCenter,
+                        radius = w * 0.28f
+                    ),
+                    radius = w * 0.28f,
+                    center = rightCenter
+                )
+                // Jagged crystal shards radiating out from frozen target
+                val shardCount = 8
+                for (s in 0 until shardCount) {
+                    val ang = (s * (360f / shardCount) + 18f) * (PI / 180.0)
+                    val len = (36f + (s % 2) * 20f) * freezeT
+                    val r0 = 26f + 16f * freezeT
+                    val pBaseA = Offset(rightCenter.x + cos(ang - 0.14).toFloat() * r0, rightCenter.y + sin(ang - 0.14).toFloat() * r0)
+                    val pTip = Offset(rightCenter.x + cos(ang).toFloat() * (r0 + len), rightCenter.y + sin(ang).toFloat() * (r0 + len))
+                    val pBaseB = Offset(rightCenter.x + cos(ang + 0.14).toFloat() * r0, rightCenter.y + sin(ang + 0.14).toFloat() * r0)
+                    shardPath.reset()
+                    shardPath.moveTo(pBaseA.x, pBaseA.y)
+                    shardPath.lineTo(pTip.x, pTip.y)
+                    shardPath.lineTo(pBaseB.x, pBaseB.y)
+                    shardPath.close()
+                    drawPath(shardPath, Color(0xFFD9F7FF).copy(alpha = 0.85f * freezeT))
+                    drawPath(shardPath, Color(0xFF45BDF2).copy(alpha = 0.90f * freezeT), style = Stroke(1.8f))
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .offset(y = (-18).dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Activator casting frost
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(116.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xCC0D2336))
+                            .border(2.5.dp, Color(0xFF69D4FF), RoundedCornerShape(22.dp))
+                    ) {
+                        TavernMiniAvatar(
+                            relSeatIndex = presentation.activatorRelSeatIndex,
+                            size = 104.dp,
+                            highlighted = true
+                        )
+                    }
+                    Surface(
+                        color = Color(0xEE0B1E2E),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.4.dp, activatorTheme.glow)
+                    ) {
+                        Text(
+                            text = presentation.activatorName,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // Central frost emblem
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        val p = progressProvider()
+                        val sc = 0.72f + ((p - 0.2f) / 0.25f).coerceIn(0f, 1f) * 0.28f
+                        scaleX = sc
+                        scaleY = sc
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    ArcanaSkillEmblem(skillId = SkillId.BAJO_CERO, size = 58.dp)
+                }
+
+                // Frozen target encased with frosted glaze & crystalline overlay
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.graphicsLayer {
+                        val p = progressProvider()
+                        val hit = if (p in 0.36f..0.60f && !reducedMotion) sin(((p - 0.36f) / 0.24f) * PI).toFloat() else 0f
+                        translationX = hit * 5f * sin(p * 52f).toFloat()
+                    }
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(116.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xCC123854))
+                            .border(2.8.dp, Color(0xFFBDF2FF), RoundedCornerShape(22.dp))
+                    ) {
+                        TavernMiniAvatar(
+                            relSeatIndex = presentation.targetRelSeatIndex ?: 1,
+                            size = 104.dp,
+                            highlighted = true
+                        )
+                        // Translucent frost glaze over target portrait after hit
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val iceA = ((progressProvider() - 0.36f) / 0.22f).coerceIn(0f, 1f)
+                            if (iceA > 0f) {
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        listOf(
+                                            Color(0x66DDF7FF).copy(alpha = 0.42f * iceA),
+                                            Color(0x4438BDF8).copy(alpha = 0.28f * iceA),
+                                            Color(0x66BDF2FF).copy(alpha = 0.40f * iceA)
+                                        )
+                                    )
+                                )
+                                drawLine(Color.White.copy(alpha = 0.78f * iceA), Offset(size.width * 0.16f, 0f), Offset(size.width * 0.42f, size.height * 0.48f), 2.2f)
+                                drawLine(Color.White.copy(alpha = 0.78f * iceA), Offset(size.width * 0.85f, size.height), Offset(size.width * 0.56f, size.height * 0.58f), 2.2f)
+                            }
+                        }
+                    }
+                    Surface(
+                        color = Color(0xEE103048),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.5.dp, Color(0xFFBDF2FF))
+                    ) {
+                        Text(
+                            text = presentation.targetName.orEmpty(),
+                            color = Color(0xFFEAFBFF),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            Surface(
+                color = Color(0xF00C2336),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.8.dp, Color(0xFF9BE8FF)),
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .padding(horizontal = 12.dp)
+            ) {
+                Text(
+                    text = "Bajo Cero · ${presentation.activatorName} → ${presentation.targetName.orEmpty()}",
+                    color = Color(0xFFE8FAFF),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp)
                 )
             }
         }

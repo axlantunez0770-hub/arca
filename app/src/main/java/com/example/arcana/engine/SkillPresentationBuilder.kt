@@ -32,8 +32,8 @@ object SkillPresentationBuilder {
                 activatorId = activator?.id ?: bannedEff.sourcePlayerId,
                 activatorName = activator?.name ?: "Jugador",
                 colorParam = color,
-                headlineText = "${activator?.name ?: "Jugador"} prohibió el color ${color.label}",
-                durationMs = 2400L,
+                headlineText = "${activator?.name ?: "Jugador"} · Sin ${color.label}",
+                durationMs = 2200L,
                 playbackState = AnimationPlaybackState.BLOCKING,
                 issuedAtMs = nowMs
             )
@@ -52,34 +52,33 @@ object SkillPresentationBuilder {
                     activatorName = activator?.name ?: "Jugador",
                     targetId = target.id,
                     targetName = target.name,
-                    headlineText = "Ahora ${activator?.name ?: "Jugador"} está vinculado por sangre con ${target.name}",
-                    durationMs = 2200L,
+                    headlineText = "${activator?.name ?: "Jugador"} ↔ ${target.name}",
+                    durationMs = 2100L,
                     playbackState = AnimationPlaybackState.BLOCKING,
                     issuedAtMs = nowMs
                 )
             }
         }
 
-        // 3. Ojo de Senu: cuando ya existe rival objetivo seleccionado para que el águila vuele.
-        val nextProc = next.pendingProcedure
-        val prevTargetId = prev.pendingProcedure?.targetPlayerId
-        if (nextProc != null &&
-            nextProc.type == PendingProcedureType.OJO_DE_SENU &&
-            nextProc.targetPlayerId != null &&
-            (nextProc.id != prev.pendingProcedure?.id || prevTargetId != nextProc.targetPlayerId)
+        // 3. Ojo de Senu: UNA sola águila SOLO después de seleccionar y confirmar el intercambio.
+        val prevProc = prev.pendingProcedure
+        if (prevProc != null &&
+            prevProc.type == PendingProcedureType.OJO_DE_SENU &&
+            next.pendingProcedure == null &&
+            prevProc.targetPlayerId != null
         ) {
-            val activator = next.players.find { it.id == nextProc.activatorPlayerId }
-            val target = next.players.find { it.id == nextProc.targetPlayerId }
+            val activator = next.players.find { it.id == prevProc.activatorPlayerId }
+            val target = next.players.find { it.id == prevProc.targetPlayerId }
             if (target != null) {
                 return SharedPresentationEvent(
                     id = eventId,
                     skillId = SkillId.OJO_DE_SENU,
-                    activatorId = activator?.id ?: nextProc.activatorPlayerId,
+                    activatorId = activator?.id ?: prevProc.activatorPlayerId,
                     activatorName = activator?.name ?: "Jugador",
                     targetId = target.id,
                     targetName = target.name,
-                    headlineText = "Ojo de Senu · ${activator?.name ?: "Jugador"} → ${target.name}",
-                    durationMs = 2600L,
+                    headlineText = "Senu · ${activator?.name ?: "Jugador"} ↔ ${target.name}",
+                    durationMs = 2400L,
                     playbackState = AnimationPlaybackState.BLOCKING,
                     issuedAtMs = nowMs
                 )
@@ -87,7 +86,6 @@ object SkillPresentationBuilder {
         }
 
         // 4. Divide y Vencerás: compartido a TODOS los jugadores cuando se resuelve.
-        val prevProc = prev.pendingProcedure
         if (prevProc != null &&
             prevProc.type == PendingProcedureType.DIVIDE_Y_VENCERAS &&
             next.pendingProcedure == null
@@ -98,8 +96,8 @@ object SkillPresentationBuilder {
                 skillId = SkillId.DIVIDE_Y_VENCERAS,
                 activatorId = activator?.id ?: prevProc.activatorPlayerId,
                 activatorName = activator?.name ?: "Jugador",
-                headlineText = "${activator?.name ?: "Jugador"} reduce su mano a la mitad",
-                durationMs = 2200L,
+                headlineText = "${activator?.name ?: "Jugador"} · Mano ÷ 2",
+                durationMs = 2000L,
                 playbackState = AnimationPlaybackState.BLOCKING,
                 issuedAtMs = nowMs
             )
@@ -124,6 +122,78 @@ object SkillPresentationBuilder {
             )
         }
 
+        // 6. Rotación de Mazos (MEZCLA PERFECTA) — sincronizada entre todos los jugadores online.
+        if (prevProc != null &&
+            prevProc.type == PendingProcedureType.ROTACION_DE_MAZOS &&
+            next.pendingProcedure == null
+        ) {
+            val activator = next.players.find { it.id == prevProc.activatorPlayerId }
+            return SharedPresentationEvent(
+                id = eventId,
+                skillId = SkillId.ROTACION_DE_MAZOS,
+                activatorId = activator?.id ?: prevProc.activatorPlayerId,
+                activatorName = activator?.name ?: "Jugador",
+                headlineText = "MEZCLA PERFECTA",
+                durationMs = 2000L,
+                playbackState = AnimationPlaybackState.BLOCKING,
+                issuedAtMs = nowMs
+            )
+        }
+
+        // 7. Domo Impenetrable — título y escudo sincronizados.
+        val domeEff = newEffects.firstOrNull { it.type == ActiveEffectType.DOMO_IMPENETRABLE }
+        if (domeEff != null) {
+            val activator = next.players.find { it.id == domeEff.sourcePlayerId }
+            return SharedPresentationEvent(
+                id = eventId,
+                skillId = SkillId.DOMO_IMPENETRABLE,
+                activatorId = activator?.id ?: domeEff.sourcePlayerId,
+                activatorName = activator?.name ?: "Jugador",
+                targetId = domeEff.targetPlayerId ?: domeEff.sourcePlayerId,
+                headlineText = "DOMO IMPENETRABLE",
+                durationMs = 1700L,
+                playbackState = AnimationPlaybackState.DECORATIVE,
+                issuedAtMs = nowMs
+            )
+        }
+
+        // 8. Bajo Cero — título de congelamiento sincronizado.
+        val freezeEff = newEffects.firstOrNull { it.type == ActiveEffectType.BAJO_CERO }
+        if (freezeEff != null) {
+            val activator = next.players.find { it.id == freezeEff.sourcePlayerId }
+            val target = next.players.find { it.id == freezeEff.targetPlayerId }
+            return SharedPresentationEvent(
+                id = eventId,
+                skillId = SkillId.BAJO_CERO,
+                activatorId = activator?.id ?: freezeEff.sourcePlayerId,
+                activatorName = activator?.name ?: "Jugador",
+                targetId = target?.id,
+                targetName = target?.name,
+                headlineText = "CONGELAMIENTO",
+                durationMs = 1700L,
+                playbackState = AnimationPlaybackState.DECORATIVE,
+                issuedAtMs = nowMs
+            )
+        }
+
+        // 9. Golpe en Cadena — título sincronizado.
+        if (prevProc != null &&
+            prevProc.type == PendingProcedureType.GOLPE_EN_CADENA &&
+            next.pendingProcedure == null
+        ) {
+            val activator = next.players.find { it.id == prevProc.activatorPlayerId }
+            return SharedPresentationEvent(
+                id = eventId,
+                skillId = SkillId.GOLPE_EN_CADENA,
+                activatorId = activator?.id ?: prevProc.activatorPlayerId,
+                activatorName = activator?.name ?: "Jugador",
+                headlineText = "GOLPE EN CADENA",
+                durationMs = 1700L,
+                playbackState = AnimationPlaybackState.DECORATIVE,
+                issuedAtMs = nowMs
+            )
+        }
+
         return null
     }
 
@@ -137,9 +207,9 @@ object SkillPresentationBuilder {
         nowMs: Long = System.currentTimeMillis()
     ): SharedPresentationEvent {
         val headline = if (targetName != null) {
-            "$activatorName busca ${color.label} para $targetName"
+            "$targetName · ${color.label}"
         } else {
-            "$activatorName busca ${color.label}"
+            "$activatorName · ${color.label}"
         }
         return SharedPresentationEvent(
             id = eventId,
@@ -150,7 +220,7 @@ object SkillPresentationBuilder {
             targetName = targetName,
             colorParam = color,
             headlineText = headline,
-            durationMs = 2400L,
+            durationMs = 2200L,
             playbackState = AnimationPlaybackState.BLOCKING,
             issuedAtMs = nowMs
         )

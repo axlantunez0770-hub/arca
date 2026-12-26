@@ -39,6 +39,32 @@ fun EnCasaGameScreen(
     var inspectedSpecial by remember { mutableStateOf<InspectedSpecialCard?>(null) }
     var showHistory by remember { mutableStateOf(false) }
     var showBeggarPicker by remember { mutableStateOf(false) }
+    var isPaused by remember { mutableStateOf(false) }
+    var interactionEpoch by remember { mutableIntStateOf(0) }
+    var editingCharacterPlayerId by remember { mutableStateOf<String?>(null) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                if (game.phase != GamePhase.FINISHED) {
+                    isPaused = true
+                    viewModel.audio.stopAllSfx()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = game.phase != GamePhase.FINISHED) {
+        if (isPaused) {
+            isPaused = false
+        } else {
+            isPaused = true
+            viewModel.audio.stopAllSfx()
+        }
+    }
 
     val inventory = remember(game.drawPile.size, game.discardPile.size, game.players) {
         DeckFactory.verifyInventory(game)
@@ -225,26 +251,86 @@ fun EnCasaGameScreen(
     val isBotTurn = currentPlayer?.type == PlayerType.BOT
     val isHumanTurn = game.phase == GamePhase.PLAYING && currentPlayer?.type == PlayerType.HUMAN && !isPrivacyVeil
 
+    // Smart 4-second inactivity haptic turn reminder (strictly local human's active turn, never when paused)
+    val vibrationEnabled = uiState.gameSettings.turnReminderVibrationEnabled
+    LaunchedEffect(
+        game.turnNumber,
+        game.currentPlayerIndex,
+        isHumanTurn,
+        isPaused,
+        vibrationEnabled,
+        interactionEpoch
+    ) {
+        if (!isHumanTurn || isPaused || !vibrationEnabled) return@LaunchedEffect
+        kotlinx.coroutines.delay(4000L)
+        if (!isPaused && isHumanTurn && vibrationEnabled) {
+            viewModel.audio.vibrateTurnReminder()
+        }
+    }
+
     val activeProc = game.pendingProcedure
     val procResponder = activeProc?.let { pr -> game.players.find { it.id == pr.currentResponderId } }
-    val isBusquedaStep1TableSelect = game.phase == GamePhase.PROCEDURE_PAUSED &&
-        activeProc?.type == PendingProcedureType.BUSQUEDA_COLORIDA &&
-        !activeProc.revealReady &&
-        procResponder?.type == PlayerType.HUMAN &&
-        uiState.activeSkillPresentation == null &&
-        uiState.activeColorSearch == null &&
-        !uiState.isDrawSequenceActive &&
-        uiState.activeOjoExchange == null &&
-        uiState.busquedaSelectedTargetId == null
-    val isOjoStep0TableSelect = game.phase == GamePhase.PROCEDURE_PAUSED &&
-        activeProc?.type == PendingProcedureType.OJO_DE_SENU &&
-        activeProc.step == 0 &&
+    val uiClearForTableSelect = game.phase == GamePhase.PROCEDURE_PAUSED &&
+        activeProc != null &&
         !activeProc.revealReady &&
         procResponder?.type == PlayerType.HUMAN &&
         uiState.activeSkillPresentation == null &&
         uiState.activeColorSearch == null &&
         !uiState.isDrawSequenceActive &&
         uiState.activeOjoExchange == null
+
+    var juicioTableSelection by remember(activeProc?.id) { mutableStateOf(emptyList<String>()) }
+
+    val isBusquedaStep1TableSelect = uiClearForTableSelect &&
+        activeProc?.type == PendingProcedureType.BUSQUEDA_COLORIDA &&
+        uiState.busquedaSelectedTargetId == null
+    val isOjoStep0TableSelect = uiClearForTableSelect &&
+        activeProc?.type == PendingProcedureType.OJO_DE_SENU &&
+        activeProc.step == 0
+    val isVinculoTableSelect = uiClearForTableSelect &&
+        activeProc?.type == PendingProcedureType.VINCULO_DE_SANGRE
+    val isBajoCeroTableSelect = uiClearForTableSelect &&
+        activeProc?.type == PendingProcedureType.BAJO_CERO
+    val isMendigoTableSelect = uiClearForTableSelect &&
+        activeProc?.type == PendingProcedureType.MALDICION_DEL_MENDIGO
+    val isMalaFortunaTableSelect = uiClearForTableSelect &&
+        activeProc?.type == PendingProcedureType.MALA_FORTUNA
+    val isCadenasTableSelect = uiClearForTableSelect &&
+        activeProc?.type == PendingProcedureType.CADENAS_PERPETUAS
+    val isElMasAmadoTableSelect = uiClearForTableSelect &&
+        activeProc?.type == PendingProcedureType.EL_MAS_AMADO
+    val isJuicioStep0TableSelect = uiClearForTableSelect &&
+        activeProc?.type == PendingProcedureType.JUICIO_FINAL &&
+        activeProc.step == 0
+
+    val isAnyTableTargetSelect = isBusquedaStep1TableSelect ||
+        isOjoStep0TableSelect ||
+        isVinculoTableSelect ||
+        isBajoCeroTableSelect ||
+        isMendigoTableSelect ||
+        isMalaFortunaTableSelect ||
+        isCadenasTableSelect ||
+        isElMasAmadoTableSelect ||
+        isJuicioStep0TableSelect
+
+    val validTableTargetIds: Set<String>? = when {
+        isBusquedaStep1TableSelect || isJuicioStep0TableSelect -> game.players.map { it.id }.toSet()
+        isElMasAmadoTableSelect -> game.players.filter { it.id != procResponder?.id }.map { it.id }.toSet()
+        isAnyTableTargetSelect -> game.players.filter { it.id != activeProc?.activatorPlayerId }.map { it.id }.toSet()
+        else -> null
+    }
+
+    val tablePromptText = when {
+        isJuicioStep0TableSelect -> "Juicio Final · Toca 2 (${juicioTableSelection.size}/2)"
+        isVinculoTableSelect -> "Vínculo · Toca un rival"
+        isBajoCeroTableSelect -> "Bajo Cero · Toca un rival"
+        isMendigoTableSelect -> "Mendigo · Toca un rival"
+        isMalaFortunaTableSelect -> "Mala Fortuna · Toca un rival"
+        isCadenasTableSelect -> "Cadenas · Toca un rival"
+        isElMasAmadoTableSelect -> "Más Amado · Vota en mesa"
+        isOjoStep0TableSelect -> "Ojo de Senu · Toca un rival"
+        else -> "Elige jugador"
+    }
 
     // Shared Dark-Fantasy Tabletop (identical to Online Mode!)
     ArcanaTableView(
@@ -337,17 +423,39 @@ fun EnCasaGameScreen(
         activeColorSearch = uiState.activeColorSearch,
         activeSkillPresentation = uiState.activeSkillPresentation,
         activeInstantNotification = uiState.activeInstantNotification,
+        activeInstantNotifications = uiState.activeInstantNotifications,
+        activeTurnTransfer = uiState.activeTurnTransfer,
+        activeMezclaAnim = uiState.activeMezclaAnim,
         skillAudio = viewModel.audio.skillAudio,
-        isSelectingTableTarget = isBusquedaStep1TableSelect || isOjoStep0TableSelect,
-        tableTargetPromptText = if (isOjoStep0TableSelect) {
-            "Toca a un rival en la mesa para usar Ojo de Senu"
-        } else {
-            "Elige a un jugador de la mesa para que busque un color"
-        },
-        allowSelfTableTarget = !isOjoStep0TableSelect,
+        isSelectingTableTarget = isAnyTableTargetSelect,
+        tableTargetPromptText = tablePromptText,
+        allowSelfTableTarget = isBusquedaStep1TableSelect || isJuicioStep0TableSelect || (isElMasAmadoTableSelect && procResponder?.id != game.players.firstOrNull()?.id),
+        selectableTargetIds = validTableTargetIds,
+        selectedTableTargetIds = if (isJuicioStep0TableSelect) juicioTableSelection.toSet() else emptySet(),
+        tableMultiSelectConfirmText = if (isJuicioStep0TableSelect && juicioTableSelection.size == 2) "CONFIRMAR" else null,
+        onTableMultiSelectConfirm = if (isJuicioStep0TableSelect && juicioTableSelection.size == 2) {
+            { viewModel.selectJuicioPlayers(juicioTableSelection[0], juicioTableSelection[1]) }
+        } else null,
         onTableTargetClick = { targetId ->
-            if (isOjoStep0TableSelect) viewModel.selectOjoTarget(targetId)
-            else viewModel.selectBusquedaTarget(targetId)
+            when {
+                isOjoStep0TableSelect -> viewModel.selectOjoTarget(targetId)
+                isVinculoTableSelect -> viewModel.resolveVinculo(targetId)
+                isBajoCeroTableSelect -> viewModel.resolveBajoCero(targetId)
+                isMendigoTableSelect -> viewModel.resolveMendigo(targetId)
+                isMalaFortunaTableSelect -> viewModel.resolveMalaFortuna(targetId)
+                isCadenasTableSelect -> viewModel.selectCadenasTarget(targetId)
+                isElMasAmadoTableSelect -> procResponder?.id?.let { viewModel.submitElMasAmadoVote(it, targetId) }
+                isJuicioStep0TableSelect -> {
+                    juicioTableSelection = if (targetId in juicioTableSelection) {
+                        juicioTableSelection - targetId
+                    } else if (juicioTableSelection.size < 2) {
+                        juicioTableSelection + targetId
+                    } else {
+                        juicioTableSelection.drop(1) + targetId
+                    }
+                }
+                else -> viewModel.selectBusquedaTarget(targetId)
+            }
         },
         activeOjoExchange = uiState.activeOjoExchange,
         onEffectClick = { eff ->
@@ -368,13 +476,23 @@ fun EnCasaGameScreen(
         },
         drawPileCountOverride = uiState.drawPileCountOverride,
         hiddenHandCardIds = uiState.hiddenHandCardIds,
-        isInteractionLocked = uiState.isDrawSequenceActive || uiState.activeSkillPresentation?.skillId == SkillId.OJO_DE_SENU,
+        isInteractionLocked = uiState.isDrawSequenceActive ||
+            uiState.activeTurnTransfer != null ||
+            uiState.activeMezclaAnim != null ||
+            uiState.activeOjoExchange != null ||
+            uiState.activeSkillPresentation?.skillId == SkillId.OJO_DE_SENU,
         activeNotification = uiState.activeNotification,
         hudMessageMs = uiState.gameSettings.hudMessageMs,
         isBotThinking = uiState.isBotThinking,
         thinkingBotName = uiState.thinkingBotName,
         animationsEnabled = uiState.gameSettings.animationsEnabled,
-        reducedMotion = uiState.gameSettings.reducedMotion
+        reducedMotion = uiState.gameSettings.reducedMotion,
+        isPaused = isPaused,
+        onAvatarClick = { clickedPlayerId ->
+            interactionEpoch++
+            editingCharacterPlayerId = clickedPlayerId
+        },
+        onUserInteract = { interactionEpoch++ }
     )
 
     // Mandatory Procedure Overlay:
@@ -389,8 +507,7 @@ fun EnCasaGameScreen(
                 uiState.activeColorSearch == null &&
                 !uiState.isDrawSequenceActive
             )) &&
-        !isBusquedaStep1TableSelect &&
-        !isOjoStep0TableSelect
+        !isAnyTableTargetSelect
     ) {
         EnCasaProcedureDialog(
             game = game,
@@ -409,23 +526,19 @@ fun EnCasaGameScreen(
         AlertDialog(
             onDismissRequest = { showBeggarPicker = false },
             containerColor = ObsidianElevated,
-            title = { Text("Maldición del Mendigo", color = ArcaneAmber) },
+            title = { Text("Mendigo (${currentPlayer.hand.size}/4)", color = ArcaneAmber) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (atCap) {
                         Text(
-                            "Ya tienes 4 cartas (límite máximo de Maldición del Mendigo). No puedes recibir más cartas.",
+                            "Límite 4/4 cartas.",
                             color = ArcaneCrimson,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                     } else {
                         Text(
-                            if (canDrawFromDeck) {
-                                "Los demás jugadores tienen 1 carta o no pueden entregar. Puedes robar del mazo (máx. 4 cartas) o pedir a un rival:"
-                            } else {
-                                "Elige qué jugador entrega 1 carta (límite máximo: 4 cartas en mano):"
-                            },
+                            if (canDrawFromDeck) "Roba o pide 1 carta:" else "Pide 1 carta:",
                             color = ParchmentText,
                             fontSize = 13.sp
                         )
@@ -438,7 +551,7 @@ fun EnCasaGameScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("beggar_draw_deck_button")
                             ) {
-                                Text("ROBAR DEL MAZO (${currentPlayer.hand.size}/4)", fontWeight = FontWeight.ExtraBold)
+                                Text("ROBAR (${currentPlayer.hand.size}/4)", fontWeight = FontWeight.ExtraBold)
                             }
                         }
                         donors.forEach { d ->
@@ -475,6 +588,52 @@ fun EnCasaGameScreen(
             onDismiss = { showHistory = false }
         )
     }
+
+    // Live Character Picker Dialog (tapping any player's character on the 3D table)
+    editingCharacterPlayerId?.let { targetId ->
+        val idx = game.players.indexOfFirst { it.id == targetId }
+        val targetPlayer = game.players.getOrNull(idx)
+        if (targetPlayer != null) {
+            val occupied = remember(game.players) {
+                game.players.mapIndexed { pIdx, p ->
+                    val chId = ArcanaCharacters.resolve(p.characterId, pIdx).id
+                    chId to OccupiedCharacterInfo(
+                        holderId = p.id,
+                        holderName = p.name,
+                        isBot = p.type == PlayerType.BOT
+                    )
+                }.toMap()
+            }
+            CharacterPickerDialog(
+                targetPlayerId = targetPlayer.id,
+                currentParticipantName = targetPlayer.name,
+                currentCharacterId = targetPlayer.characterId,
+                fallbackSeatIndex = idx.coerceAtLeast(0),
+                occupiedByCharacterId = occupied,
+                onSelectCharacter = { ch, updatedName ->
+                    viewModel.selectLiveCharacter(targetPlayer.id, ch.id, updatedName)
+                },
+                onRandomize = {
+                    viewModel.randomizeLiveCharacter(targetPlayer.id)
+                },
+                onDismiss = { editingCharacterPlayerId = null }
+            )
+        }
+    }
+
+    // Smart Medieval-Dark Pause Screen (stops audio/animations/timers without losing progress)
+    ArcanaPauseOverlay(
+        visible = isPaused,
+        isOnline = false,
+        onContinue = {
+            interactionEpoch++
+            isPaused = false
+        },
+        onExitMatch = {
+            isPaused = false
+            viewModel.navigateTo(AppDestination.Home)
+        }
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

@@ -170,7 +170,8 @@ data class Player(
     val toolCardCount: Int = 7,
     val toolCardsDrawn: Int = 0,
     val toolCardsPlayed: Int = 0,
-    val toolPenalties: Int = 0
+    val toolPenalties: Int = 0,
+    val characterId: String? = null
 )
 
 enum class ActiveEffectType(val label: String, val category: EffectCategory) {
@@ -510,6 +511,8 @@ data class GameSettings(
     val animationsEnabled: Boolean = true,
     // Accessibility reduced-motion toggle (softens transitions/particles without removing clarity)
     val reducedMotion: Boolean = false,
+    // Smart 4s inactivity haptic reminder on local player's active turn
+    val turnReminderVibrationEnabled: Boolean = true,
     // Per-skill customization keyed by slotNumber (1..23)
     val skillOverrides: Map<Int, SkillOverride> = emptyMap()
 ) {
@@ -736,6 +739,50 @@ data class OjoDeSenuExchangeAnimState(
 )
 
 /**
+ * Fases coreografiadas de la animación de Mezcla Imperfecta.
+ * Todas las cartas viajan y se mezclan estrictamente boca abajo.
+ */
+enum class MezclaImperfectaPhase {
+    GATHER,
+    SHUFFLE,
+    REDISTRIBUTE
+}
+
+/**
+ * Estado visual transitorio y bloqueante de Mezcla Imperfecta.
+ * Solo expone cantidades por jugador (nunca valores, símbolos ni colores de cartas).
+ */
+data class MezclaImperfectaAnimState(
+    val id: Long,
+    val phase: MezclaImperfectaPhase = MezclaImperfectaPhase.GATHER,
+    val activatorId: String,
+    val activatorName: String,
+    val preUnlockedCounts: Map<String, Int>,
+    val postUnlockedCounts: Map<String, Int>,
+    val lockedCounts: Map<String, Int>,
+    val totalUnlockedCards: Int,
+    val gatherDurationMs: Long = 620L,
+    val shuffleDurationMs: Long = 1150L,
+    val redistributeDurationMs: Long = 720L
+) {
+    val totalDurationMs: Long
+        get() = gatherDurationMs + shuffleDurationMs + redistributeDurationMs
+}
+
+/**
+ * Estado autoritativo de la transición de alma entre turnos.
+ * Actúa como puerta lógica real: humanos y bots no pueden actuar mientras esté activo.
+ */
+data class TurnTransferState(
+    val id: Long,
+    val fromPlayerId: String,
+    val toPlayerId: String,
+    val direction: TurnDirection,
+    val activeColor: CardColor,
+    val durationMs: Long = 780L
+)
+
+/**
  * Estado global explícito de reproducción de animaciones para sincronizar jugadores humanos y bots
  * sin depender de retrasos arbitrarios.
  */
@@ -746,7 +793,8 @@ enum class AnimationPlaybackState {
     DECORATIVE,
     /** Ventana interactiva que espera decisión (ej. Ojo de Senu HUD, ¡UNO!, rueda de color). */
     DECISION_REQUIRED,
-    /** Presentación o secuencia de robo que bloquea acciones hasta concluir. */
+    /** Presentación, mezcla o transición de turno que bloquea acciones hasta concluir. */
     BLOCKING
 }
+
 

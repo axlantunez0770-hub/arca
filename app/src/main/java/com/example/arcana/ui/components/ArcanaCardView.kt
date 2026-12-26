@@ -107,8 +107,15 @@ fun ArcanaCardView(
         card.specialDeckIndex == 15 -> CardColor.AZUL
         else -> card.color
     }
+    // Daltonismo Global affects ONLY colored cards (Rojo, Azul, Amarillo, Verde). Black cards stay untouched!
+    val daltonismoMasked = LocalDaltonismoGlobalActive.current &&
+        !isDarkRainbow &&
+        effectiveColor != null &&
+        effectiveColor != CardColor.NEGRO
     val (vividColor, deepColor) = cardColorPair(effectiveColor)
-    val glowColor = when (effectiveColor) {
+    val glowColor = if (daltonismoMasked) {
+        Color(0xFFC9B48B)
+    } else when (effectiveColor) {
         CardColor.ROJO -> Color(0xFFFF3B4E)
         CardColor.AZUL -> Color(0xFF3EA0FF)
         CardColor.VERDE -> Color(0xFF3CF07E)
@@ -118,6 +125,7 @@ fun ArcanaCardView(
     }
     val metalRim = when {
         selected -> AntiqueGoldBright
+        daltonismoMasked -> AntiqueGold.copy(alpha = 0.88f)
         validInfusion != null -> glowColor
         isDarkRainbow -> Color(0xFFA6987D)
         card.kind == CardKind.SPECIAL -> AntiqueGoldBright
@@ -189,22 +197,48 @@ fun ArcanaCardView(
                 } else emptyList()
 
                 onDrawBehind {
-                    drawRect(bgBrush)
-                    if (auraBrush != null) {
-                        drawCircle(brush = auraBrush, center = Offset(cx, cy), radius = minR * 1.45f)
-                    }
-                    if (isDarkRainbow) {
-                        prism.forEachIndexed { i, col ->
-                            val start = i * 90f + 16f
-                            drawArc(col.copy(alpha = 0.86f), start, 72f, false, Offset(cx - minR * 0.94f, cy - minR * 0.94f), Size(minR * 1.88f, minR * 1.88f), style = Stroke(vortexStroke * 1.65f, cap = StrokeCap.Round))
-                            drawArc(col.copy(alpha = 0.36f), start + 14f, 60f, false, Offset(cx - minR * 1.12f, cy - minR * 1.12f), Size(minR * 2.24f, minR * 2.24f), style = Stroke(vortexStroke * 0.8f, cap = StrokeCap.Round))
+                    if (daltonismoMasked) {
+                        // Reuse the exact same precomputed organic mixed-paint texture on every colored card
+                        drawImage(
+                            image = ArcanaDaltonismoPattern.bitmap,
+                            dstOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                            dstSize = androidx.compose.ui.unit.IntSize(
+                                w.toInt().coerceAtLeast(1),
+                                h.toInt().coerceAtLeast(1)
+                            )
+                        )
+                        // Subtle dark vignette for crisp ivory legibility
+                        drawRect(Color(0xFF0A0710).copy(alpha = 0.24f))
+                        for (ring in 0 until 2) {
+                            val scale = 0.88f + ring * 0.14f
+                            drawArc(
+                                Color(0xFFF6EFE0).copy(alpha = 0.28f - ring * 0.10f),
+                                ring * 75f - 25f,
+                                98f,
+                                false,
+                                Offset(cx - minR * scale, cy - minR * scale),
+                                Size(minR * 2f * scale, minR * 2f * scale),
+                                style = Stroke(vortexStroke * 0.9f, cap = StrokeCap.Round)
+                            )
                         }
                     } else {
-                        for (ring in 0 until 3) {
-                            val scale = 0.84f + ring * 0.14f
-                            val sweep = 110f - ring * 18f
-                            drawArc(glowColor.copy(alpha = 0.85f - ring * 0.24f), ring * 68f - 40f, sweep, false, Offset(cx - minR * scale, cy - minR * scale), Size(minR * 2f * scale, minR * 2f * scale), style = Stroke(vortexStroke * (1.25f - ring * 0.25f), cap = StrokeCap.Round))
-                            drawArc(glowColor.copy(alpha = 0.78f - ring * 0.22f), ring * 68f + 140f, sweep, false, Offset(cx - minR * scale, cy - minR * scale), Size(minR * 2f * scale, minR * 2f * scale), style = Stroke(vortexStroke * (1.15f - ring * 0.24f), cap = StrokeCap.Round))
+                        drawRect(bgBrush)
+                        if (auraBrush != null) {
+                            drawCircle(brush = auraBrush, center = Offset(cx, cy), radius = minR * 1.45f)
+                        }
+                        if (isDarkRainbow) {
+                            prism.forEachIndexed { i, col ->
+                                val start = i * 90f + 16f
+                                drawArc(col.copy(alpha = 0.86f), start, 72f, false, Offset(cx - minR * 0.94f, cy - minR * 0.94f), Size(minR * 1.88f, minR * 1.88f), style = Stroke(vortexStroke * 1.65f, cap = StrokeCap.Round))
+                                drawArc(col.copy(alpha = 0.36f), start + 14f, 60f, false, Offset(cx - minR * 1.12f, cy - minR * 1.12f), Size(minR * 2.24f, minR * 2.24f), style = Stroke(vortexStroke * 0.8f, cap = StrokeCap.Round))
+                            }
+                        } else {
+                            for (ring in 0 until 3) {
+                                val scale = 0.84f + ring * 0.14f
+                                val sweep = 110f - ring * 18f
+                                drawArc(glowColor.copy(alpha = 0.85f - ring * 0.24f), ring * 68f - 40f, sweep, false, Offset(cx - minR * scale, cy - minR * scale), Size(minR * 2f * scale, minR * 2f * scale), style = Stroke(vortexStroke * (1.25f - ring * 0.25f), cap = StrokeCap.Round))
+                                drawArc(glowColor.copy(alpha = 0.78f - ring * 0.22f), ring * 68f + 140f, sweep, false, Offset(cx - minR * scale, cy - minR * scale), Size(minR * 2f * scale, minR * 2f * scale), style = Stroke(vortexStroke * (1.15f - ring * 0.24f), cap = StrokeCap.Round))
+                            }
                         }
                     }
                     drawRoundRect(metalRim.copy(alpha = 0.78f), Offset(pad, pad), Size(w - pad * 2, h - pad * 2), CornerRadius(7f, 7f), style = Stroke((w * 0.018f).coerceAtLeast(1f)))
@@ -357,6 +391,7 @@ fun ArcanaCardView(
             Text(
                 text = when {
                     isColorProhibidoCard -> "NEGRO · +2"
+                    daltonismoMasked -> "COLOR ?"
                     validInfusion != null -> validInfusion.label.uppercase()
                     card.hasColorChange -> "CAMBIO"
                     card.isOddSpecialFourColors -> "4 COLORES"
