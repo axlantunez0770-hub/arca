@@ -436,20 +436,92 @@ object ArcanaGameEngine {
     }
 
     /**
-     * Acción normal de robar del mazo (límite máximo de 4 por turno).
+     * Comprueba los donantes elegibles para Maldición del Mendigo (incluye jugadores con 1 sola carta desbloqueada).
      */
-    fun normalDraw(state: EnCasaGameState, amount: Int = 1): EnCasaGameState {
+    fun beggarEligibleDonors(state: EnCasaGameState, beggarId: String): List<Player> =
+        state.players.filter { p -> p.id != beggarId && p.hand.any { !state.isCardLocked(it.id) } }
+
+    /**
+     * Verdadero cuando todos los rivales restantes tienen exactamente 1 carta (o no hay donantes desbloqueados)
+     * y el afectado por Maldición del Mendigo aún puede recibir cartas sin superar el límite de 4.
+     */
+    fun canBeggarDrawFromDeck(state: EnCasaGameState, beggarId: String): Boolean {
+        val beggar = state.players.find { it.id == beggarId } ?: return false
+        if (beggar.hand.size >= DeckFactory.MAX_NORMAL_DRAW) return false
+        if (state.drawsThisTurn >= DeckFactory.MAX_NORMAL_DRAW) return false
+        val others = state.players.filter { it.id != beggarId }
+        val allOthersSingleOrEmpty = others.isNotEmpty() && others.all { it.hand.size <= 1 }
+        return allOthersSingleOrEmpty || beggarEligibleDonors(state, beggarId).isEmpty()
+    }
+
+    /**
+     * Robo directo desde el mazo bajo Maldición del Mendigo (solo cuando todos los demás tienen 1 carta o no hay donantes),
+     * respetando estrictamente el límite máximo de 4 cartas en la mano y 4 robos por turno.
+     */
+    fun beggarDrawFromDeck(state: EnCasaGameState, amount: Int = 1): EnCasaGameState {
         val player = state.currentPlayer ?: return state
         if (state.phase != GamePhase.PLAYING) return state
-        if (hasBeggarCurse(state, player.id)) {
+        if (!hasBeggarCurse(state, player.id)) return normalDraw(state, amount)
+        val remainingHandRoom = (DeckFactory.MAX_NORMAL_DRAW - player.hand.size).coerceAtLeast(0)
+        val remainingTurnDraws = (DeckFactory.MAX_NORMAL_DRAW - state.drawsThisTurn).coerceAtLeast(0)
+        if (remainingHandRoom <= 0 || remainingTurnDraws <= 0) {
+            return state.copy(
+                beggarTransferPending = false,
+                drawsThisTurn = DeckFactory.MAX_NORMAL_DRAW,
+                hasDrawnThisTurn = true,
+                lastEffectBanner = "${player.name} alcanzó el límite máximo de 4 cartas por Maldición del Mendigo."
+            )
+        }
+        if (!canBeggarDrawFromDeck(state, player.id)) {
             return state.copy(
                 beggarTransferPending = true,
                 lastEffectBanner = "${player.name} tiene Maldición del Mendigo: debe pedir carta a otro jugador."
             )
         }
+        val toDraw = minOf(amount.coerceAtLeast(1), remainingHandRoom, remainingTurnDraws)
+        val after = drawCardsForPlayer(
+            state = state,
+            playerId = player.id,
+            count = toDraw,
+            category = EffectCategory.NEUTRAL,
+            reason = "Robo Mendigo (${player.hand.size + toDraw}/4)"
+        )
+        if (after.phase == GamePhase.FINISHED) return after
+        val nextDraws = (state.drawsThisTurn + toDraw).coerceAtMost(DeckFactory.MAX_NORMAL_DRAW)
+        return after.copy(
+            beggarTransferPending = false,
+            drawsThisTurn = nextDraws,
+            hasDrawnThisTurn = true,
+            lastEffectBanner = "${player.name} robó $toDraw carta(s) del mazo (límite máx. 4 cartas)."
+        )
+    }
+
+    /**
+     * Acción normal de robar del mazo (límite máximo de 4 por turno).
+     */
+    fun normalDraw(state: EnCasaGameState, amount: Int = 1): EnCasaGameState {
+        val player = state.currentPlayer ?: return state
+        if (state.phase != GamePhase.PLAYING) return state
         val remainingAllowed = DeckFactory.MAX_NORMAL_DRAW - state.drawsThisTurn
         if (remainingAllowed <= 0) {
             return state.copy(lastEffectBanner = "Límite de robo normal alcanzado (4 cartas por turno).")
+        }
+        if (hasBeggarCurse(state, player.id)) {
+            if (player.hand.size >= DeckFactory.MAX_NORMAL_DRAW) {
+                return state.copy(
+                    beggarTransferPending = false,
+                    drawsThisTurn = DeckFactory.MAX_NORMAL_DRAW,
+                    hasDrawnThisTurn = true,
+                    lastEffectBanner = "${player.name} ya tiene ${player.hand.size} cartas: no puede recibir más por Maldición del Mendigo."
+                )
+            }
+            if (canBeggarDrawFromDeck(state, player.id)) {
+                return beggarDrawFromDeck(state, amount)
+            }
+            return state.copy(
+                beggarTransferPending = true,
+                lastEffectBanner = "${player.name} tiene Maldición del Mendigo: debe pedir carta a otro jugador (máx. 4 cartas)."
+            )
         }
         val toDraw = minOf(amount, remainingAllowed)
         val after = drawCardsForPlayer(
@@ -468,30 +540,41 @@ object ArcanaGameEngine {
 
     /**
      * Transferencia manual de 1 carta de un donante hacia el jugador bajo Maldición del Mendigo.
+     * Permite donar incluso si el donante tiene 1 sola carta, y nunca supera el máximo de 4 cartas en la mano del mendigo.
      */
     fun beggarReceiveCard(state: EnCasaGameState, donorPlayerId: String, cardId: String): EnCasaGameState {
         val beggar = state.currentPlayer ?: return state
         val donorIdx = state.players.indexOfFirst { it.id == donorPlayerId }
         val beggarIdx = state.players.indexOfFirst { it.id == beggar.id }
         if (donorIdx < 0 || beggarIdx < 0 || donorIdx == beggarIdx) return state
+        if (beggar.hand.size >= DeckFactory.MAX_NORMAL_DRAW || state.drawsThisTurn >= DeckFactory.MAX_NORMAL_DRAW) {
+            return state.copy(
+                beggarTransferPending = false,
+                drawsThisTurn = DeckFactory.MAX_NORMAL_DRAW,
+                hasDrawnThisTurn = true,
+                lastEffectBanner = "${beggar.name} ya alcanzó el máximo de 4 cartas por Maldición del Mendigo."
+            )
+        }
         val card = state.players[donorIdx].hand.firstOrNull { it.id == cardId && !state.isCardLocked(it.id) } ?: return state
 
         val updated = state.players.toMutableList()
         updated[donorIdx] = updated[donorIdx].copy(hand = updated[donorIdx].hand.filterNot { it.id == cardId })
         updated[beggarIdx] = updated[beggarIdx].copy(hand = updated[beggarIdx].hand + card)
         val donorAfter = updated[donorIdx]
+        val beggarAfter = updated[beggarIdx]
+        val reachedCap = beggarAfter.hand.size >= DeckFactory.MAX_NORMAL_DRAW
         val next = state.copy(
             players = updated,
             beggarTransferPending = false,
-            drawsThisTurn = state.drawsThisTurn + 1,
+            drawsThisTurn = if (reachedCap) DeckFactory.MAX_NORMAL_DRAW else (state.drawsThisTurn + 1),
             hasDrawnThisTurn = true,
-            lastEffectBanner = "${donorAfter.name} entregó una carta a ${beggar.name} por Maldición del Mendigo.",
+            lastEffectBanner = "${donorAfter.name} entregó una carta a ${beggar.name} por Maldición del Mendigo (${beggarAfter.hand.size}/4).",
             history = state.history + HistoryEntry(
                 id = nextId("h"),
                 turnNumber = state.turnNumber,
                 category = "MENDIGO",
                 actorName = donorAfter.name,
-                message = "${donorAfter.name} entregó 1 carta a ${beggar.name} para cumplir Maldición del Mendigo."
+                message = "${donorAfter.name} entregó 1 carta a ${beggar.name} para cumplir Maldición del Mendigo (${beggarAfter.hand.size}/4)."
             )
         )
         return if (donorAfter.hand.isEmpty()) checkVictoryOrAdvance(next, donorAfter.id) else next
@@ -588,9 +671,30 @@ object ArcanaGameEngine {
                     if (working.phase == GamePhase.FINISHED) return working
                 }
             }
-            // If the player just emptied their hand with this final special card, win immediately!
-            if (remainingHand.isEmpty()) {
-                val immediateWin = checkVictoryOrAdvance(working, player.id)
+            // Regla oficial: NO se puede ganar usando el +2 negro con cambio de color como última carta.
+            if (remainingHand.isEmpty() && lastCard.isBlackColorChangePlusTwo) {
+                working = drawCardsForPlayer(
+                    state = working,
+                    playerId = player.id,
+                    count = 1,
+                    category = EffectCategory.NEUTRAL,
+                    reason = "No se gana con +2 negro de cambio de color",
+                    random = random
+                ).let { afterPenalty ->
+                    afterPenalty.copy(
+                        lastEffectBanner = "${player.name} no puede ganar con el +2 negro de cambio de color: roba 1 carta.",
+                        history = afterPenalty.history + HistoryEntry(
+                            id = nextId("h"),
+                            turnNumber = afterPenalty.turnNumber,
+                            category = "REGLA +2 NEGRO",
+                            actorName = player.name,
+                            message = "No se permite ganar con el +2 negro de cambio de color como última carta; roba 1 carta y continúa el efecto."
+                        )
+                    )
+                }
+            } else if (remainingHand.isEmpty()) {
+                // If the player just emptied their hand with any other final special card, win immediately!
+                val immediateWin = checkVictoryOrAdvance(working, player.id, random = random)
                 if (immediateWin.phase == GamePhase.FINISHED) return immediateWin
             }
             val skillId = SkillId.fromSlot(lastCard.skillSlotNumber)
@@ -1125,22 +1229,35 @@ object ArcanaGameEngine {
 
     // ---- Procedure Actions ----
 
+    /**
+     * Colores permitidos al ejecutar Cambio de Color (excluye NEGRO y el color activo actual).
+     */
+    fun allowedColorsForColorWheel(currentActiveColor: CardColor): List<CardColor> =
+        CardColor.PLAYABLE_COLORS.filter { it != currentActiveColor }
+
     fun resolveColorWheel(state: EnCasaGameState, color: CardColor): EnCasaGameState {
         val proc = state.pendingProcedure ?: return state
         if (proc.type != PendingProcedureType.CHOOSE_COLOR_WHEEL) return state
-        val validColor = color.takeIf { it != CardColor.NEGRO } ?: CardColor.ROJO
+        if (color == CardColor.NEGRO || color !in CardColor.PLAYABLE_COLORS) {
+            return state.copy(lastEffectBanner = "Selecciona un color válido distinto de Negro.")
+        }
+        if (color == state.activeColor) {
+            return state.copy(
+                lastEffectBanner = "No puedes elegir el mismo color actual (${state.activeColor.label}). Elige otro color."
+            )
+        }
         val actor = state.players.find { it.id == proc.activatorPlayerId }?.name ?: "Jugador"
         val after = state.copy(
-            activeColor = validColor,
+            activeColor = color,
             pendingProcedure = null,
             phase = GamePhase.PLAYING,
-            lastEffectBanner = "Color activo cambiado a ${validColor.label}.",
+            lastEffectBanner = "Color activo cambiado a ${color.label}.",
             history = state.history + HistoryEntry(
                 id = nextId("h"),
                 turnNumber = state.turnNumber,
                 category = "COLOR",
                 actorName = actor,
-                message = "Cambió el color activo a ${validColor.label}."
+                message = "Cambió el color activo a ${color.label}."
             )
         )
         return checkVictoryOrAdvance(after, proc.activatorPlayerId)
@@ -1167,7 +1284,7 @@ object ArcanaGameEngine {
                 )
             )
         } else {
-            val bondTurns = customDuration(state, SkillId.VINCULO_DE_SANGRE, 7)
+            val bondTurns = customDuration(state, SkillId.VINCULO_DE_SANGRE, 10)
             val eff = ActiveEffect(
                 id = nextId("eff"),
                 type = ActiveEffectType.VINCULO_DE_SANGRE,
@@ -1331,6 +1448,7 @@ object ArcanaGameEngine {
 
     fun selectOjoDeSenuTarget(state: EnCasaGameState, targetPlayerId: String): EnCasaGameState {
         val proc = state.pendingProcedure ?: return state
+        if (proc.type != PendingProcedureType.OJO_DE_SENU) return state
         if (targetPlayerId == proc.activatorPlayerId) return state
         val target = state.players.find { it.id == targetPlayerId } ?: return state
         if (hasDome(state, targetPlayerId)) {
@@ -1354,7 +1472,7 @@ object ArcanaGameEngine {
             pendingProcedure = proc.copy(
                 targetPlayerId = targetPlayerId,
                 step = 1,
-                statusMessage = "Mano privada de ${target.name}: roba hasta 2 cartas y entrega la misma cantidad."
+                statusMessage = "Puedes robar hasta 2 cartas, pero debes devolver la misma cantidad."
             )
         )
     }
@@ -1365,33 +1483,46 @@ object ArcanaGameEngine {
         giveCardIds: List<String>
     ): EnCasaGameState {
         val proc = state.pendingProcedure ?: return state
+        if (proc.type != PendingProcedureType.OJO_DE_SENU) return state
         val actIdx = state.players.indexOfFirst { it.id == proc.activatorPlayerId }
         val tgtIdx = state.players.indexOfFirst { it.id == proc.targetPlayerId }
-        if (actIdx < 0 || tgtIdx < 0) return state
+        if (actIdx < 0 || tgtIdx < 0 || actIdx == tgtIdx) return state
         if (stealCardIds.size > 2 || stealCardIds.size != giveCardIds.size) return state
+        if (stealCardIds.toSet().size != stealCardIds.size || giveCardIds.toSet().size != giveCardIds.size) return state
+        if (stealCardIds.any { it in giveCardIds }) return state
 
         val activator = state.players[actIdx]
         val target = state.players[tgtIdx]
         if (stealCardIds.any { state.isCardLocked(it) } || giveCardIds.any { state.isCardLocked(it) }) return state
-        val stolen = target.hand.filter { it.id in stealCardIds && !state.isCardLocked(it.id) }
-        val given = activator.hand.filter { it.id in giveCardIds && !state.isCardLocked(it.id) }
+        val stealSet = stealCardIds.toSet()
+        val giveSet = giveCardIds.toSet()
+        val stolen = target.hand.filter { it.id in stealSet && !state.isCardLocked(it.id) }
+        val given = activator.hand.filter { it.id in giveSet && !state.isCardLocked(it.id) }
         if (stolen.size != stealCardIds.size || given.size != giveCardIds.size) return state
 
         val updated = state.players.toMutableList()
-        updated[actIdx] = activator.copy(hand = activator.hand.filterNot { it.id in giveCardIds } + stolen)
-        updated[tgtIdx] = target.copy(hand = target.hand.filterNot { it.id in stealCardIds } + given)
+        updated[actIdx] = activator.copy(hand = activator.hand.filterNot { it.id in giveSet } + stolen)
+        updated[tgtIdx] = target.copy(hand = target.hand.filterNot { it.id in stealSet } + given)
 
         val after = state.copy(
             players = updated,
             pendingProcedure = null,
             phase = GamePhase.PLAYING,
-            lastEffectBanner = "Ojo de Senu: intercambio de ${stolen.size} carta(s) con ${target.name}.",
+            lastEffectBanner = if (stolen.isEmpty()) {
+                "Ojo de Senu: ${activator.name} observó a ${target.name} sin intercambiar cartas."
+            } else {
+                "Ojo de Senu: intercambio de ${stolen.size} carta(s) con ${target.name}."
+            },
             history = state.history + HistoryEntry(
                 id = nextId("h"),
                 turnNumber = state.turnNumber,
                 category = "INTERCAMBIO",
                 actorName = activator.name,
-                message = "Ojo de Senu: intercambió ${stolen.size} carta(s) con ${target.name}."
+                message = if (stolen.isEmpty()) {
+                    "Ojo de Senu: observó a ${target.name} sin intercambiar cartas (0↔0)."
+                } else {
+                    "Ojo de Senu: intercambió ${stolen.size} carta(s) con ${target.name} (${stolen.size}↔${given.size})."
+                }
             )
         )
         return checkVictoryOrAdvance(after, proc.activatorPlayerId)
@@ -2476,7 +2607,7 @@ object ArcanaGameEngine {
                 )
             )
         } else {
-            val mfTurns = customDuration(state, SkillId.MALA_FORTUNA, 7)
+            val mfTurns = customDuration(state, SkillId.MALA_FORTUNA, 5)
             val eff = ActiveEffect(
                 id = nextId("eff"),
                 type = ActiveEffectType.MALA_FORTUNA,
@@ -2740,7 +2871,8 @@ object ArcanaGameEngine {
     private fun checkVictoryOrAdvance(
         state: EnCasaGameState,
         actorId: String,
-        skipAlreadyApplied: Boolean = false
+        skipAlreadyApplied: Boolean = false,
+        random: Random = Random.Default
     ): EnCasaGameState {
         // Hard guard: NEVER declare a winner while any skill procedure is still active!
         if (state.pendingProcedure != null || state.phase == GamePhase.PROCEDURE_PAUSED) {
@@ -2749,6 +2881,23 @@ object ArcanaGameEngine {
         val actor = state.players.find { it.id == actorId }?.takeIf { it.hand.isEmpty() }
             ?: state.players.firstOrNull { it.hand.isEmpty() }
         if (actor != null) {
+            // Hard guard: NEVER declare victory if the top discarded card is the black +2 color-change card.
+            if (state.discardPile.lastOrNull()?.isBlackColorChangePlusTwo == true) {
+                val penalized = drawCardsForPlayer(
+                    state = state,
+                    playerId = actor.id,
+                    count = 1,
+                    category = EffectCategory.NEUTRAL,
+                    reason = "No se gana con +2 negro de cambio de color",
+                    random = random
+                )
+                return advanceToNextTurn(
+                    penalized.copy(
+                        lastEffectBanner = "${actor.name} no puede ganar con el +2 negro de cambio de color."
+                    ),
+                    extraSkip = if (skipAlreadyApplied) 1 else 0
+                )
+            }
             // Special 2-player Bajo Cero rule: rival cannot win while Bajo Cero is active on the other player!
             if (state.players.size == 2) {
                 val other = state.players.first { it.id != actor.id }

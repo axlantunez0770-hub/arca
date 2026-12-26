@@ -306,8 +306,8 @@ object ToolMatchEngine {
                         type = ActiveEffectType.VINCULO_DE_SANGRE,
                         sourcePlayerId = activator.id,
                         targetPlayerId = target.id,
-                        remainingTurns = 7,
-                        initialTurns = 7,
+                        remainingTurns = 10,
+                        initialTurns = 10,
                         pendingStartTick = true,
                         durationMode = DurationMode.SEQUENTIAL,
                         note = "${activator.name} → ${target.name}"
@@ -387,8 +387,8 @@ object ToolMatchEngine {
                         type = ActiveEffectType.MALA_FORTUNA,
                         sourcePlayerId = activator.id,
                         targetPlayerId = target.id,
-                        remainingTurns = 7,
-                        initialTurns = 7,
+                        remainingTurns = 5,
+                        initialTurns = 5,
                         pendingStartTick = true,
                         durationMode = DurationMode.SEQUENTIAL,
                         note = "Redirige +2 y Pierde Turno"

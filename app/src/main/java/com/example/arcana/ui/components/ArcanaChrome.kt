@@ -302,7 +302,7 @@ fun EffectStatusChips(
         verticalAlignment = Alignment.CenterVertically
     ) {
         effects.forEach { eff ->
-            val (_, iconKey, tint) = when (eff.type) {
+            val (skillId, _, tint) = when (eff.type) {
                 ActiveEffectType.VINCULO_DE_SANGRE -> Triple(SkillId.VINCULO_DE_SANGRE, "blood_bond", ArcaneCrimson)
                 ActiveEffectType.BAJO_CERO -> Triple(SkillId.BAJO_CERO, "frost", ArcaneFrost)
                 ActiveEffectType.COLOR_PROHIBIDO -> Triple(SkillId.COLOR_PROHIBIDO, "banned_color", cardColorAccent(eff.colorParam))
@@ -350,26 +350,11 @@ fun EffectStatusChips(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                // Skill icon emblem
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(tint.copy(alpha = if (urgent) 0.44f else 0.28f), ObsidianNight.copy(alpha = 0.92f))
-                            )
-                        )
-                        .border(if (urgent) 1.4.dp else 1.dp, tint.copy(alpha = 0.9f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = skillIconFor(iconKey),
-                        contentDescription = eff.type.label,
-                        tint = if (urgent) AntiqueGoldBright else tint,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
+                // Unified dark-fantasy skill emblem (matches library, manual, randomizer & table!)
+                ArcanaSkillEmblem(
+                    skillId = skillId,
+                    size = 28.dp
+                )
 
                 when {
                     // Vínculo de Sangre: purely visual [icon] [activator avatar + name] → [target avatar + name]
@@ -862,12 +847,16 @@ fun Selected16Dialog(
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp
                         )
-                        Icon(
-                            imageVector = skillIconFor(s.symbolKey),
-                            contentDescription = null,
-                            tint = theme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (s.skillId != null) {
+                            ArcanaSkillEmblem(skillId = s.skillId, size = 28.dp)
+                        } else {
+                            Icon(
+                                imageVector = skillIconFor(s.symbolKey),
+                                contentDescription = null,
+                                tint = theme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(s.name, color = ParchmentText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             Text(s.confirmedColor?.label ?: "Especial Arcano", color = MutedAsh, fontSize = 10.sp)

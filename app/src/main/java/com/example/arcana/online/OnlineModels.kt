@@ -340,7 +340,8 @@ data class OnlineRoomSnapshot(
     val version: Int,
     val manualEndTurnMode: Boolean,
     val deckRecycleCount: Int = 0,
-    val lockedCards: List<LockedCardState> = emptyList()
+    val lockedCards: List<LockedCardState> = emptyList(),
+    val lastPresentationEvent: SharedPresentationEvent? = null
 ) {
     val currentSeat: OnlineSeat?
         get() = players.getOrNull(currentPlayerIndex)
@@ -426,7 +427,8 @@ data class OnlineRoomSnapshot(
                 version = (map["version"] as? Number)?.toInt() ?: 0,
                 manualEndTurnMode = (map["manualEndTurnMode"] as? Boolean) ?: false,
                 deckRecycleCount = (map["deckRecycleCount"] as? Number)?.toInt() ?: 0,
-                lockedCards = rawLocked.map { lockedCardFromMap(it) }
+                lockedCards = rawLocked.map { lockedCardFromMap(it) },
+                lastPresentationEvent = SharedPresentationEvent.fromMap(map["lastPresentationEvent"])
             )
         }
     }

@@ -488,7 +488,8 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
     suspend fun commitEngineState(
         room: OnlineRoomSnapshot,
         state: EnCasaGameState,
-        lastActionId: String? = null
+        lastActionId: String? = null,
+        presentationEvent: SharedPresentationEvent? = null
     ): Result<Unit> {
         val path = "onlineRooms/${room.roomCode}"
         return try {
@@ -543,6 +544,9 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                 put("manualEndTurnMode", state.manualEndTurnMode)
                 put("deckRecycleCount", state.deckRecycleCount.coerceIn(0, 10000))
                 put("lockedCards", state.lockedCards.take(32).map { lockedCardToMap(it) })
+                if (presentationEvent != null) {
+                    put("lastPresentationEvent", presentationEvent.toMap())
+                }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             // Note: keep explicit null for clearing optional pendingProcedurePublic on update

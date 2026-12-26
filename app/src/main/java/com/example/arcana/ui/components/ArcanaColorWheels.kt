@@ -100,6 +100,7 @@ fun ForbiddenColorWheel(
 fun BlackCardColorWheel(
     onSelectColor: (CardColor) -> Unit,
     modifier: Modifier = Modifier,
+    disabledColor: CardColor? = null,
     wheelSize: Dp = 240.dp
 ) {
     Column(
@@ -108,7 +109,11 @@ fun BlackCardColorWheel(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "TOCA EL CRISTAL PARA TRANSFORMAR LA CARTA",
+            text = if (disabledColor != null && disabledColor != CardColor.NEGRO) {
+                "ELIGE UN COLOR DISTINTO A ${disabledColor.label.uppercase()}"
+            } else {
+                "TOCA EL CRISTAL PARA TRANSFORMAR LA CARTA"
+            },
             color = AntiqueGoldBright,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -116,8 +121,11 @@ fun BlackCardColorWheel(
             textAlign = TextAlign.Center
         )
         ArcanaPrismColorSelector(
-            onSelect = onSelectColor,
+            onSelect = { picked ->
+                if (picked != disabledColor) onSelectColor(picked)
+            },
             size = wheelSize,
+            disabledColor = disabledColor?.takeIf { it != CardColor.NEGRO },
             showTransformingCard = true,
             confirmDelayMs = 620L,
             testTagPrefix = "black_card_color"

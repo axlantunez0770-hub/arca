@@ -38,7 +38,10 @@ class ArcanaEngineTest {
         assertEquals(CardColor.ROJO, deck.first { it.skillSlotNumber == 2 }.color)
         assertEquals(CardColor.VERDE, deck.first { it.skillSlotNumber == 4 }.color)
         assertEquals(CardColor.ROJO, deck.first { it.skillSlotNumber == 6 }.color)
-        assertEquals(CardColor.VERDE, deck.first { it.skillSlotNumber == 8 }.color)
+        val colorProhibido = deck.first { it.skillSlotNumber == 8 }
+        assertEquals(CardColor.NEGRO, colorProhibido.color)
+        assertFalse(colorProhibido.hasColorChange)
+        assertTrue(colorProhibido.showsPlusTwoSymbol)
         assertEquals(CardColor.AMARILLO, deck.first { it.skillSlotNumber == 10 }.color)
         assertEquals(CardColor.AZUL, deck.first { it.skillSlotNumber == 12 }.color)
         assertEquals(CardColor.AMARILLO, deck.first { it.skillSlotNumber == 14 }.color)
@@ -537,7 +540,7 @@ class ArcanaEngineTest {
             currentPlayerIndex = 0
         )
 
-        // Curse p3 with Mala Fortuna (10 turns)
+        // Curse p3 with Mala Fortuna (5 turns)
         state = ArcanaGameEngine.initiateSkillProcedure(state, "p1", SkillId.MALA_FORTUNA)
         state = ArcanaGameEngine.resolveMalaFortuna(state, "p3")
         assertEquals("p3", ArcanaGameEngine.malaFortunaTargetId(state))
@@ -1572,4 +1575,633 @@ class ArcanaEngineTest {
         assertEquals("Las cartas descartadas deben ir al fondo del mazo", chosenIds.toSet(), bottomIds)
         assertTrue(DeckFactory.verifyInventory(div).isValid)
     }
+
+    @Test
+    fun colorWheelRejectsSameActiveColorAndBlackForHumansAndBots() {
+        CardColor.PLAYABLE_COLORS.forEach { current ->
+            val allowed = ArcanaGameEngine.allowedColorsForColorWheel(current)
+            assertEquals(3, allowed.size)
+            assertFalse("No debe permitir el mismo color activo ($current)", current in allowed)
+            assertFalse("No debe permitir NEGRO", CardColor.NEGRO in allowed)
+
+            val base = ArcanaGameEngine.startNewGame(samplePlayers(3, allBots = true), default16Skills, 0, TurnDirection.CLOCKWISE, random = Random(15))
+                .copy(
+                    phase = GamePhase.PROCEDURE_PAUSED,
+                    activeColor = current,
+                    pendingProcedure = PendingProcedure(
+                        id = "cw_test_${current.name}",
+                        type = PendingProcedureType.CHOOSE_COLOR_WHEEL,
+                        activatorPlayerId = "p1",
+                        currentResponderId = "p1",
+                        skillName = "Cambio de Color"
+                    )
+                )
+
+            // Same active color rejected
+            val rejectedSame = ArcanaGameEngine.resolveColorWheel(base, current)
+            assertEquals(current, rejectedSame.activeColor)
+            assertNotNull("Debe seguir pausado si se intenta elegir el mismo color", rejectedSame.pendingProcedure)
+
+            // NEGRO rejected
+            val rejectedBlack = ArcanaGameEngine.resolveColorWheel(base, CardColor.NEGRO)
+            assertNotNull(rejectedBlack.pendingProcedure)
+
+            // Distinct color accepted
+            val validColor = allowed.first()
+            val accepted = ArcanaGameEngine.resolveColorWheel(base, validColor)
+            assertEquals(validColor, accepted.activeColor)
+            assertNull(accepted.pendingProcedure)
+
+            // Bot never chooses current active color
+            val botResolved = ArcanaBotEngine.resolveBotProcedureStep(base, Random(44))
+            assertNotEquals("Bot no debe elegir el color activo actual ($current)", current, botResolved.activeColor)
+            assertTrue(botResolved.activeColor in CardColor.PLAYABLE_COLORS)
+        }
+    }
+
+    @Test
+    fun beggarAllowsDeckDrawWhenAllOthersHaveOneCardAndStrictlyCapsAt4Across2To8Players() {
+        for (playerCount in 2..8) {
+            val players = (1..playerCount).map { idx ->
+                Player(
+                    id = "p$idx",
+                    name = "J$idx",
+                    type = if (idx == 1) PlayerType.HUMAN else PlayerType.BOT,
+                    hand = listOf(ArcanaCard("h_${playerCount}_$idx", CardKind.NUMERIC, CardColor.AZUL, (idx % 9) + 1))
+                )
+            }
+            val deck = (1..15).map { d ->
+                ArcanaCard("d_${playerCount}_$d", CardKind.NUMERIC, CardColor.VERDE, (d % 9) + 1)
+            }
+            var state = EnCasaGameState(
+                phase = GamePhase.PLAYING,
+                players = players,
+                drawPile = deck,
+                discardPile = listOf(ArcanaCard("top_$playerCount", CardKind.NUMERIC, CardColor.ROJO, 5)),
+                activeColor = CardColor.ROJO,
+                currentPlayerIndex = 0,
+                activeEffects = listOf(
+                    ActiveEffect(
+                        id = "beg_$playerCount",
+                        type = ActiveEffectType.MALDICION_DEL_MENDIGO,
+                        sourcePlayerId = "p2",
+                        targetPlayerId = "p1",
+                        remainingTurns = 3,
+                        initialTurns = 3
+                    )
+                )
+            )
+
+            // All rivals have 1 card -> deck draw allowed AND donors still eligible
+            assertTrue("Con $playerCount jugadores todos a 1 carta debe permitir robar del mazo", ArcanaGameEngine.canBeggarDrawFromDeck(state, "p1"))
+            assertEquals(playerCount - 1, ArcanaGameEngine.beggarEligibleDonors(state, "p1").size)
+
+            // Draw repeatedly -> hand MUST NEVER exceed 4 cards!
+            repeat(6) {
+                state = ArcanaGameEngine.beggarDrawFromDeck(state, 1)
+            }
+            val p1Size = state.players.first { it.id == "p1" }.hand.size
+            assertEquals("Límite estricto de 4 cartas con $playerCount jugadores", 4, p1Size)
+            assertFalse("No debe permitir robar más con 4 cartas", ArcanaGameEngine.canBeggarDrawFromDeck(state, "p1"))
+
+            // Attempting donor transfer while already at 4 cards must be rejected (no overflow)
+            val donor = state.players[1]
+            val afterOverflowAttempt = ArcanaGameEngine.beggarReceiveCard(state, donor.id, donor.hand.first().id)
+            assertEquals(4, afterOverflowAttempt.players.first { it.id == "p1" }.hand.size)
+            assertEquals(1, afterOverflowAttempt.players.first { it.id == donor.id }.hand.size)
+        }
+    }
+
+    @Test
+    fun randomSkillSelectionContainsNoDuplicatesAndIsNotBiasedToLastPosition() {
+        val pool = SkillLibrary.officialSlots()
+        val firstPositions = mutableSetOf<Int>()
+        val lastPositions = mutableSetOf<Int>()
+        repeat(40) { i ->
+            val (picked, _) = SkillSelectorEngine.drawRandom16(pool, emptySet(), Random(i * 17 + 3))
+            assertEquals(16, picked.size)
+            assertEquals("No debe haber habilidades repetidas", 16, picked.toSet().size)
+            firstPositions += picked.first()
+            lastPositions += picked.last()
+        }
+        assertTrue("El sorteo debe variar sin favorecer siempre la misma posición inicial", firstPositions.size >= 5)
+        assertTrue("El sorteo debe variar sin favorecer siempre la misma posición final", lastPositions.size >= 5)
+    }
+
+    @Test
+    fun ojoDeSenuValidatesEqualCounts0_1_2RejectsSelfDuplicatesAndLockedCards() {
+        val base = ArcanaGameEngine.startNewGame(samplePlayers(3), default16Skills, 0, TurnDirection.CLOCKWISE, random = Random(55))
+            .copy(phase = GamePhase.PLAYING)
+
+        // Start procedure & reject self target
+        var s = ArcanaGameEngine.initiateSkillProcedure(base, "p1", SkillId.OJO_DE_SENU, Random(1))
+        val selfAttempt = ArcanaGameEngine.selectOjoDeSenuTarget(s, "p1")
+        assertEquals(0, selfAttempt.pendingProcedure?.step)
+
+        // Choose valid rival p2
+        s = ArcanaGameEngine.selectOjoDeSenuTarget(s, "p2")
+        assertEquals(1, s.pendingProcedure?.step)
+        assertEquals("p2", s.pendingProcedure?.targetPlayerId)
+
+        val p1Cards = s.players[0].hand
+        val p2Cards = s.players[1].hand
+
+        // Mismatch 2 vs 1 rejected
+        val mismatch = ArcanaGameEngine.resolveOjoDeSenuExchange(s, listOf(p2Cards[0].id, p2Cards[1].id), listOf(p1Cards[0].id))
+        assertNotNull(mismatch.pendingProcedure)
+
+        // Duplicate IDs rejected
+        val dup = ArcanaGameEngine.resolveOjoDeSenuExchange(s, listOf(p2Cards[0].id, p2Cards[0].id), listOf(p1Cards[0].id, p1Cards[1].id))
+        assertNotNull(dup.pendingProcedure)
+
+        // Locked card rejected
+        val lockedState = s.copy(
+            lockedCards = listOf(LockedCardState(cardId = p2Cards[0].id, ownerPlayerId = "p2", effectId = "lock1"))
+        )
+        val lockedAttempt = ArcanaGameEngine.resolveOjoDeSenuExchange(lockedState, listOf(p2Cards[0].id), listOf(p1Cards[0].id))
+        assertNotNull(lockedAttempt.pendingProcedure)
+
+        // 0 <-> 0 valid
+        val zero = ArcanaGameEngine.resolveOjoDeSenuExchange(s, emptyList(), emptyList())
+        assertNull(zero.pendingProcedure)
+        assertTrue(DeckFactory.verifyInventory(zero).isValid)
+
+        // 1 <-> 1 valid
+        val one = ArcanaGameEngine.resolveOjoDeSenuExchange(s, listOf(p2Cards[0].id), listOf(p1Cards[0].id))
+        assertNull(one.pendingProcedure)
+        assertTrue(one.players[0].hand.any { it.id == p2Cards[0].id })
+        assertTrue(one.players[1].hand.any { it.id == p1Cards[0].id })
+        assertTrue(DeckFactory.verifyInventory(one).isValid)
+
+        // 2 <-> 2 valid
+        val two = ArcanaGameEngine.resolveOjoDeSenuExchange(
+            s,
+            listOf(p2Cards[0].id, p2Cards[1].id),
+            listOf(p1Cards[0].id, p1Cards[1].id)
+        )
+        assertNull(two.pendingProcedure)
+        assertTrue(two.players[0].hand.any { it.id == p2Cards[0].id })
+        assertTrue(two.players[0].hand.any { it.id == p2Cards[1].id })
+        assertTrue(two.players[1].hand.any { it.id == p1Cards[0].id })
+        assertTrue(two.players[1].hand.any { it.id == p1Cards[1].id })
+        assertTrue(DeckFactory.verifyInventory(two).isValid)
+    }
+
+    @Test
+    fun malaFortunaDurationIs5SequentialTurnsAndExpiresCleanly() {
+        val base = ArcanaGameEngine.startNewGame(samplePlayers(3), default16Skills, 0, TurnDirection.CLOCKWISE, random = Random(91))
+            .copy(phase = GamePhase.PLAYING)
+        var s = ArcanaGameEngine.initiateSkillProcedure(base, "p1", SkillId.MALA_FORTUNA, Random(1))
+        s = ArcanaGameEngine.resolveMalaFortuna(s, "p3")
+
+        val initialMf = s.activeEffects.first { it.type == ActiveEffectType.MALA_FORTUNA }
+        assertEquals("Mala Fortuna debe iniciar con 5 turnos", 5, initialMf.initialTurns)
+        assertEquals("Mala Fortuna debe quedar en 5 turnos restantes", 5, initialMf.remainingTurns)
+        assertEquals("p3", initialMf.targetPlayerId)
+
+        // Advance through 4 full rounds of p3 completing their own turn; other players' turns must NOT tick p3's Mala Fortuna
+        for (expectedRemainingAfterP3 in listOf(4, 3, 2, 1)) {
+            var guard = 0
+            while (s.currentPlayer?.id != "p3" && guard++ < 10) {
+                val beforeRem = s.activeEffects.firstOrNull { it.type == ActiveEffectType.MALA_FORTUNA }?.remainingTurns
+                s = ArcanaGameEngine.advanceToNextTurn(s)
+                if (s.currentPlayer?.id != "p3") {
+                    assertEquals(beforeRem, s.activeEffects.firstOrNull { it.type == ActiveEffectType.MALA_FORTUNA }?.remainingTurns)
+                }
+            }
+            assertEquals("p3", s.currentPlayer?.id)
+            // Finish p3's turn -> ticks down by exactly 1
+            s = ArcanaGameEngine.advanceToNextTurn(s)
+            val afterMf = s.activeEffects.firstOrNull { it.type == ActiveEffectType.MALA_FORTUNA }
+            assertNotNull("Mala Fortuna debe seguir activa con $expectedRemainingAfterP3 turno(s)", afterMf)
+            assertEquals(expectedRemainingAfterP3, afterMf?.remainingTurns)
+        }
+
+        // Complete p3's 5th turn -> effect must expire and be removed cleanly
+        var guard = 0
+        while (s.currentPlayer?.id != "p3" && guard++ < 10) {
+            s = ArcanaGameEngine.advanceToNextTurn(s)
+        }
+        assertEquals("p3", s.currentPlayer?.id)
+        s = ArcanaGameEngine.advanceToNextTurn(s)
+        assertNull(
+            "Mala Fortuna debe retirarse limpiamente al agotarse los 5 turnos",
+            s.activeEffects.firstOrNull { it.type == ActiveEffectType.MALA_FORTUNA }
+        )
+        assertNull("El objetivo de Mala Fortuna debe limpiarse al expirar", ArcanaGameEngine.malaFortunaTargetId(s))
+        assertTrue(DeckFactory.verifyInventory(s).isValid)
+    }
+
+    @Test
+    fun mixedBotsAndHumansRespectTurnOrderAndNoSkippedTurns() {
+        for (count in listOf(2, 4, 8)) {
+            for (dir in listOf(TurnDirection.CLOCKWISE, TurnDirection.COUNTER_CLOCKWISE)) {
+                val players = (0 until count).map { idx ->
+                    Player(
+                        id = "p${idx + 1}",
+                        name = "J${idx + 1}",
+                        type = if (idx % 2 == 0) PlayerType.HUMAN else PlayerType.BOT,
+                        difficulty = BotDifficulty.MEDIO
+                    )
+                }
+                var s = ArcanaGameEngine.startNewGame(
+                    playersInput = players,
+                    selectedSkillSlots = default16Skills,
+                    startingPlayerIndex = 0,
+                    direction = dir,
+                    random = Random(count * 31 + if (dir == TurnDirection.CLOCKWISE) 1 else 2)
+                ).copy(phase = GamePhase.PLAYING)
+
+                // Verify strict step-by-step order across two full cycles
+                for (step in 1..(count * 2)) {
+                    val expectedIdx = ((step * dir.step()) % count + count) % count
+                    val before = s
+                    // Calling performBotTurn on a human MUST be a complete no-op
+                    if (before.currentPlayer?.type == PlayerType.HUMAN) {
+                        assertEquals("Un bot no debe actuar en turno humano", before, ArcanaBotEngine.performBotTurn(before, Random(step)))
+                    }
+                    s = ArcanaGameEngine.advanceToNextTurn(before)
+                    assertEquals(
+                        "Orden incorrecto para $count jugadores ($dir) paso $step",
+                        players[expectedIdx].id,
+                        s.currentPlayer?.id
+                    )
+                    assertTrue(DeckFactory.verifyInventory(s).isValid)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun botUnoReactionEvaluatorIsUrgentWithOneCardAndLastResponderWhileFair() {
+        val c1 = ArcanaCard("c1", CardKind.NUMERIC, CardColor.ROJO, 1)
+        val calmHand = (1..7).map { ArcanaCard("h$it", CardKind.NUMERIC, CardColor.AZUL, it % 9) }
+
+        val calmPlayers = listOf(
+            Player("p1", "Act", PlayerType.HUMAN, hand = calmHand),
+            Player("b1", "BotE", PlayerType.BOT, difficulty = BotDifficulty.EXPERTO, hand = calmHand),
+            Player("b2", "BotM", PlayerType.BOT, difficulty = BotDifficulty.MEDIO, hand = calmHand),
+            Player("b3", "BotF", PlayerType.BOT, difficulty = BotDifficulty.FACIL, hand = calmHand)
+        )
+        val calmState = EnCasaGameState(
+            phase = GamePhase.PROCEDURE_PAUSED,
+            players = calmPlayers,
+            pendingProcedure = PendingProcedure(
+                id = "uno_calm",
+                type = PendingProcedureType.EL_ULTIMO,
+                activatorPlayerId = "p1",
+                skillName = "El Último en Decir UNO",
+                unoRaceActive = true,
+                unoEligiblePlayerIds = listOf("b1", "b2", "b3"),
+                unoResponseOrder = emptyList()
+            )
+        )
+
+        val urgentPlayers = listOf(
+            Player("p1", "Act", PlayerType.HUMAN, hand = listOf(c1)),
+            Player("b1", "BotE", PlayerType.BOT, difficulty = BotDifficulty.EXPERTO, hand = listOf(c1)),
+            Player("b2", "BotM", PlayerType.BOT, difficulty = BotDifficulty.MEDIO, hand = listOf(c1)),
+            Player("b3", "BotF", PlayerType.BOT, difficulty = BotDifficulty.FACIL, hand = listOf(c1))
+        )
+        val urgentState = calmState.copy(
+            players = urgentPlayers,
+            pendingProcedure = calmState.pendingProcedure!!.copy(
+                unoResponseOrder = listOf("b2", "b3") // b1 is now the last remaining responder!
+            )
+        )
+
+        val rngCalm = Random(123)
+        val rngUrgent = Random(123)
+        var calmSum = 0L
+        var urgentSum = 0L
+        repeat(40) {
+            val dCalm = ArcanaBotEngine.evaluateUnoReactionDelayMs(calmState, calmPlayers[1], rngCalm)
+            val dUrgent = ArcanaBotEngine.evaluateUnoReactionDelayMs(urgentState, urgentPlayers[1], rngUrgent)
+            assertTrue("Experto debe respetar el piso justo (>= 260ms)", dCalm >= 260L && dUrgent >= 260L)
+            calmSum += dCalm
+            urgentSum += dUrgent
+        }
+        assertTrue(
+            "Bot con 1 carta y último pendiente debe reaccionar antes que con 7 cartas ($urgentSum vs $calmSum)",
+            urgentSum < calmSum
+        )
+
+        val medDelay = ArcanaBotEngine.evaluateUnoReactionDelayMs(urgentState, urgentPlayers[2], Random(7))
+        val easyDelay = ArcanaBotEngine.evaluateUnoReactionDelayMs(urgentState, urgentPlayers[3], Random(7))
+        assertTrue("Medio debe respetar el piso justo (>= 360ms)", medDelay >= 360L)
+        assertTrue("Fácil debe respetar el piso justo (>= 480ms)", easyDelay >= 480L)
+    }
+
+    @Test
+    fun elUltimoBotsNeverTapForHumansAndIgnoreDuplicates() {
+        val base = ArcanaGameEngine.startNewGame(
+            playersInput = listOf(
+                Player("p1", "Act", PlayerType.HUMAN),
+                Player("p2", "Humano", PlayerType.HUMAN),
+                Player("b1", "Bot", PlayerType.BOT, difficulty = BotDifficulty.EXPERTO)
+            ),
+            selectedSkillSlots = default16Skills,
+            startingPlayerIndex = 0,
+            direction = TurnDirection.CLOCKWISE,
+            random = Random(303)
+        ).copy(phase = GamePhase.PLAYING)
+
+        var uno = ArcanaGameEngine.initiateSkillProcedure(base, "p1", SkillId.EL_ULTIMO, Random(1))
+        assertEquals(PendingProcedureType.EL_ULTIMO, uno.pendingProcedure?.type)
+
+        // Human activator as currentResponderId still never triggers a tap for human p2
+        val botTurnState = uno.copy(pendingProcedure = uno.pendingProcedure!!.copy(currentResponderId = "b1"))
+
+        // First bot tap works once
+        val afterBot = ArcanaBotEngine.resolveBotProcedureStep(botTurnState, Random(1))
+        assertEquals(listOf("b1"), afterBot.pendingProcedure?.unoResponseOrder)
+
+        // Duplicate tap by the same bot must be ignored
+        val afterDup = ArcanaGameEngine.registerUnoResponse(afterBot, "b1")
+        assertEquals(listOf("b1"), afterDup.pendingProcedure?.unoResponseOrder)
+
+        // Only human p2 remains: bot engine MUST NOT tap for p2 or close the window even when invoked on b1!
+        val afterBotAttemptForHuman = ArcanaBotEngine.resolveBotProcedureStep(afterBot, Random(2))
+        assertEquals("Bot nunca debe pulsar ¡UNO! en lugar de un humano", afterBot, afterBotAttemptForHuman)
+        assertEquals(PendingProcedureType.EL_ULTIMO, afterBotAttemptForHuman.pendingProcedure?.type)
+        assertEquals(listOf("b1"), afterBotAttemptForHuman.pendingProcedure?.unoResponseOrder)
+
+        // Human duplicate safety & final resolution
+        val p2Before = afterBot.players.first { it.id == "p2" }.hand.size
+        val finished = ArcanaGameEngine.registerUnoResponse(afterBot, "p2")
+        assertNull("Al responder el último elegible, la carrera debe cerrarse", finished.pendingProcedure)
+        assertEquals("El último en responder recibe +5 cartas", p2Before + 5, finished.players.first { it.id == "p2" }.hand.size)
+        assertTrue(DeckFactory.verifyInventory(finished).isValid)
+    }
+
+    @Test
+    fun vinculoDeSangreLasts10SequentialTurnsAndIsUnilateral() {
+        val base = ArcanaGameEngine.startNewGame(
+            playersInput = samplePlayers(4),
+            selectedSkillSlots = default16Skills,
+            startingPlayerIndex = 0,
+            direction = TurnDirection.CLOCKWISE,
+            random = Random(404)
+        ).copy(phase = GamePhase.PLAYING)
+
+        var s = ArcanaGameEngine.initiateSkillProcedure(base, "p1", SkillId.VINCULO_DE_SANGRE, Random(1))
+        s = ArcanaGameEngine.resolveVinculoDeSangre(s, "p2")
+
+        val eff = s.activeEffects.firstOrNull { it.type == ActiveEffectType.VINCULO_DE_SANGRE }
+        assertNotNull("Vínculo de Sangre debe quedar activo", eff)
+        assertEquals("Vínculo de Sangre debe iniciar con 10 turnos", 10, eff?.initialTurns)
+        assertEquals("Vínculo de Sangre debe quedar con 10 turnos restantes", 10, eff?.remainingTurns)
+        assertEquals(DurationMode.SEQUENTIAL, eff?.durationMode)
+        assertEquals("p1", eff?.sourcePlayerId)
+        assertEquals("p2", eff?.targetPlayerId)
+
+        // Unilateral check: p1 draws 1 -> p2 mirrors 1; p2 draws 1 -> p1 does NOT mirror
+        val p1Before = s.players.first { it.id == "p1" }.hand.size
+        val p2Before = s.players.first { it.id == "p2" }.hand.size
+        s = ArcanaGameEngine.drawCardsForPlayer(s, "p1", 1, EffectCategory.NEUTRAL, "Bond check")
+        assertEquals(p1Before + 1, s.players.first { it.id == "p1" }.hand.size)
+        assertEquals(p2Before + 1, s.players.first { it.id == "p2" }.hand.size)
+
+        val p1AfterMirror = s.players.first { it.id == "p1" }.hand.size
+        s = ArcanaGameEngine.drawCardsForPlayer(s, "p2", 1, EffectCategory.NEUTRAL, "Reverse check")
+        assertEquals(p1AfterMirror, s.players.first { it.id == "p1" }.hand.size)
+        assertTrue(DeckFactory.verifyInventory(s).isValid)
+
+        // Advance turns until effect expires strictly after 10 sequential turns (plus initial pendingStartTick release)
+        var ticks = 0
+        var stillActive = true
+        while (stillActive && ticks < 80) {
+            s = ArcanaGameEngine.advanceToNextTurn(s)
+            ticks++
+            stillActive = s.activeEffects.any { it.type == ActiveEffectType.VINCULO_DE_SANGRE }
+        }
+        assertFalse("Vínculo de Sangre debe expirar limpiamente tras 10 turnos secuenciales", stillActive)
+        assertTrue("Debe durar al menos 10 avances de turno", ticks >= 10)
+        assertTrue(DeckFactory.verifyInventory(s).isValid)
+    }
+
+    @Test
+    fun fullMatchSimulationFor2_4_6_8PlayersPreserves112Cards() {
+        for (count in listOf(2, 4, 6, 8)) {
+            val players = (1..count).map { i ->
+                Player(
+                    id = "p$i",
+                    name = "P$i",
+                    type = if (i % 2 == 1) PlayerType.HUMAN else PlayerType.BOT,
+                    difficulty = when (i % 3) {
+                        0 -> BotDifficulty.EXPERTO
+                        1 -> BotDifficulty.MEDIO
+                        else -> BotDifficulty.FACIL
+                    }
+                )
+            }
+            var s = ArcanaGameEngine.startNewGame(
+                playersInput = players,
+                selectedSkillSlots = default16Skills,
+                startingPlayerIndex = 0,
+                direction = TurnDirection.CLOCKWISE,
+                random = Random(1000 + count)
+            ).copy(phase = GamePhase.PLAYING)
+
+            val rng = Random(2000 + count)
+            var step = 0
+            while (step < 60 && s.phase != GamePhase.FINISHED) {
+                step++
+                s = if (s.pendingProcedure != null) {
+                    val proc = s.pendingProcedure!!
+                    when (proc.type) {
+                        PendingProcedureType.EL_ULTIMO -> {
+                            val nextHuman = proc.unoEligiblePlayerIds.firstOrNull { it !in proc.unoResponseOrder }
+                            if (nextHuman != null) {
+                                ArcanaGameEngine.registerUnoResponse(s, nextHuman)
+                            } else {
+                                ArcanaBotEngine.resolveBotProcedureStep(s, rng)
+                            }
+                        }
+                        else -> {
+                            val botAdjusted = s.copy(
+                                pendingProcedure = proc.copy(
+                                    currentResponderId = proc.currentResponderId ?: proc.activatorPlayerId
+                                )
+                            )
+                            val resolved = ArcanaBotEngine.resolveBotProcedureStep(botAdjusted, rng)
+                            if (resolved == botAdjusted) {
+                                s.copy(pendingProcedure = null, phase = GamePhase.PLAYING)
+                            } else {
+                                resolved
+                            }
+                        }
+                    }
+                } else {
+                    val before = s
+                    val after = ArcanaBotEngine.performBotTurn(s, rng)
+                    if (after == before) ArcanaGameEngine.advanceToNextTurn(s) else after
+                }
+
+                val inv = DeckFactory.verifyInventory(s)
+                assertTrue(
+                    "Inventario inválido ($count jugadores, paso $step): ${inv.details}",
+                    inv.isValid
+                )
+            }
+            assertTrue("Partida simulada ($count jugadores) debe completar pasos sin bloqueo", step >= 20 || s.phase == GamePhase.FINISHED)
+        }
+    }
+
+    @Test
+    fun blackColorChangePlusTwoCannotWinAsLastCard() {
+        val blackPlusTwo = ArcanaCard(
+            id = "blk_p2_cc",
+            kind = CardKind.SPECIAL,
+            color = CardColor.NEGRO,
+            hasColorChange = true,
+            skillSlotNumber = SkillId.COLOR_PROHIBIDO.slotNumber,
+            skillName = "Color Prohibido"
+        )
+        assertTrue(blackPlusTwo.isBlackColorChangePlusTwo)
+
+        val p1 = Player(id = "p1", name = "Axl", hand = listOf(blackPlusTwo))
+        val p2 = Player(
+            id = "p2",
+            name = "Rival",
+            hand = listOf(ArcanaCard(id = "r2", kind = CardKind.NUMERIC, color = CardColor.ROJO, number = 2))
+        )
+        val draw = (1..8).map { ArcanaCard(id = "d$it", kind = CardKind.NUMERIC, color = CardColor.AZUL, number = it % 9) }
+        val state = EnCasaGameState(
+            phase = GamePhase.PLAYING,
+            players = listOf(p1, p2),
+            drawPile = draw,
+            discardPile = listOf(ArcanaCard(id = "top", kind = CardKind.NUMERIC, color = CardColor.ROJO, number = 7)),
+            activeColor = CardColor.ROJO,
+            currentPlayerIndex = 0
+        )
+
+        val afterPlay = ArcanaGameEngine.playCards(state, listOf("blk_p2_cc"), Random(42))
+        assertNotEquals("NO debe declarar victoria al jugar +2 negro de cambio de color como última carta", GamePhase.FINISHED, afterPlay.phase)
+        assertNull("winnerId debe permanecer nulo", afterPlay.winnerId)
+        assertEquals("El siguiente jugador debe recibir el +2 normalmente", 3, afterPlay.players.first { it.id == "p2" }.hand.size)
+        assertEquals("El activador roba 1 carta por regla y no queda sin cartas", 1, afterPlay.players.first { it.id == "p1" }.hand.size)
+        assertEquals("Se conserva el total de cartas (1 + 1 + 8 + 1 = 11)", 11, afterPlay.players.sumOf { it.hand.size } + afterPlay.drawPile.size + afterPlay.discardPile.size)
+    }
+
+    @Test
+    fun anyPlusTwoStacksOnAnyOtherPlusTwoAcrossColorsAndBlack() {
+        val redP2 = ArcanaCard(id = "rp2", kind = CardKind.SPECIAL, color = CardColor.ROJO, skillSlotNumber = 1)
+        val blueP2 = ArcanaCard(id = "bp2", kind = CardKind.SPECIAL, color = CardColor.AZUL, skillSlotNumber = 1)
+        val yellowP2 = ArcanaCard(id = "yp2", kind = CardKind.SPECIAL, color = CardColor.AMARILLO, skillSlotNumber = 1)
+        val greenP2 = ArcanaCard(id = "gp2", kind = CardKind.SPECIAL, color = CardColor.VERDE, skillSlotNumber = 1)
+        val blackP2 = ArcanaCard(id = "kp2", kind = CardKind.SPECIAL, color = CardColor.NEGRO, hasColorChange = true, skillSlotNumber = SkillId.COLOR_PROHIBIDO.slotNumber)
+        val nonPlusTwoGreen = ArcanaCard(id = "g5", kind = CardKind.NUMERIC, color = CardColor.VERDE, number = 5)
+
+        fun stateOn(top: ArcanaCard, banned: CardColor? = null) = EnCasaGameState(
+            phase = GamePhase.PLAYING,
+            players = samplePlayers(2),
+            discardPile = listOf(top),
+            activeColor = top.color?.takeIf { it != CardColor.NEGRO } ?: CardColor.ROJO,
+            activeEffects = if (banned != null) {
+                listOf(ActiveEffect(id = "ban", type = ActiveEffectType.COLOR_PROHIBIDO, sourcePlayerId = "p2", colorParam = banned, remainingTurns = 3, initialTurns = 3))
+            } else emptyList()
+        )
+
+        assertTrue(ArcanaGameEngine.canPlayCard(stateOn(redP2), blueP2))
+        assertTrue(ArcanaGameEngine.canPlayCard(stateOn(blueP2), yellowP2))
+        assertTrue(ArcanaGameEngine.canPlayCard(stateOn(yellowP2), greenP2))
+        assertTrue(ArcanaGameEngine.canPlayCard(stateOn(greenP2), redP2))
+        assertTrue(ArcanaGameEngine.canPlayCard(stateOn(blackP2), blueP2))
+        assertTrue(ArcanaGameEngine.canPlayCard(stateOn(redP2), blackP2))
+
+        assertFalse("Cartas no +2 NO deben beneficiarse del apilado +2", ArcanaGameEngine.canPlayCard(stateOn(redP2), nonPlusTwoGreen))
+        assertFalse("Color Prohibido debe seguir bloqueando el color prohibido incluso si es +2", ArcanaGameEngine.canPlayCard(stateOn(redP2, banned = CardColor.AZUL), blueP2))
+    }
+
+    @Test
+    fun botUnoReactionRespectsSlowerNaturalFloors() {
+        val state = EnCasaGameState(
+            phase = GamePhase.PROCEDURE_PAUSED,
+            players = listOf(
+                Player(id = "p1", name = "Act", hand = listOf(ArcanaCard(id = "c1", kind = CardKind.NUMERIC, color = CardColor.ROJO, number = 1))),
+                Player(id = "b_exp", name = "Exp", type = PlayerType.BOT, difficulty = BotDifficulty.EXPERTO, hand = listOf(ArcanaCard(id = "c2", kind = CardKind.NUMERIC, color = CardColor.AZUL, number = 2))),
+                Player(id = "b_med", name = "Med", type = PlayerType.BOT, difficulty = BotDifficulty.MEDIO, hand = listOf(ArcanaCard(id = "c3", kind = CardKind.NUMERIC, color = CardColor.VERDE, number = 3))),
+                Player(id = "b_fac", name = "Fac", type = PlayerType.BOT, difficulty = BotDifficulty.FACIL, hand = listOf(ArcanaCard(id = "c4", kind = CardKind.NUMERIC, color = CardColor.AMARILLO, number = 4)))
+            ),
+            pendingProcedure = PendingProcedure(
+                id = "uno_t",
+                type = PendingProcedureType.EL_ULTIMO,
+                activatorPlayerId = "p1",
+                skillName = "El Último",
+                unoRaceActive = true,
+                unoEligiblePlayerIds = listOf("b_exp", "b_med", "b_fac")
+            )
+        )
+        repeat(20) { seed ->
+            val rng = Random(seed + 100)
+            val expDelay = ArcanaBotEngine.evaluateUnoReactionDelayMs(state, state.players[1], rng)
+            val medDelay = ArcanaBotEngine.evaluateUnoReactionDelayMs(state, state.players[2], rng)
+            val facDelay = ArcanaBotEngine.evaluateUnoReactionDelayMs(state, state.players[3], rng)
+            assertTrue("Experto delay demasiado bajo: $expDelay", expDelay >= 440L)
+            assertTrue("Medio delay demasiado bajo: $medDelay", medDelay >= 580L)
+            assertTrue("Fácil delay demasiado bajo: $facDelay", facDelay >= 760L)
+        }
+    }
+
+    @Test
+    fun skillPresentationBuilderMatchesEngineForColorProhibidoColorSearchAndDivide() {
+        val players = samplePlayers(3)
+        val beforeBan = EnCasaGameState(
+            phase = GamePhase.PROCEDURE_PAUSED,
+            players = players,
+            activeColor = CardColor.ROJO,
+            pendingProcedure = PendingProcedure(
+                id = "cp1",
+                type = PendingProcedureType.COLOR_PROHIBIDO,
+                activatorPlayerId = "p1",
+                skillSlotNumber = SkillId.COLOR_PROHIBIDO.slotNumber,
+                skillName = "Color Prohibido"
+            )
+        )
+        // Before color choice is committed, NO Color Prohibido presentation event is emitted!
+        val fakeStart = EnCasaGameState(phase = GamePhase.PLAYING, players = players, activeColor = CardColor.ROJO)
+        assertNull(SkillPresentationBuilder.buildSharedEvent(fakeStart, beforeBan, eventId = 1L))
+
+        val afterBan = ArcanaGameEngine.resolveColorProhibido(beforeBan, CardColor.VERDE)
+        val banEvent = SkillPresentationBuilder.buildSharedEvent(beforeBan, afterBan, eventId = 2L)
+        assertNotNull(banEvent)
+        assertEquals(SkillId.COLOR_PROHIBIDO, banEvent!!.skillId)
+        assertEquals(CardColor.VERDE, banEvent.colorParam)
+        assertEquals(AnimationPlaybackState.BLOCKING, banEvent.playbackState)
+        assertFalse("Evento público no debe contener manos privadas", banEvent.toMap().containsKey("hand"))
+
+        val searchEv = SkillPresentationBuilder.forColorSearch(
+            eventId = 3L,
+            activatorId = "p1",
+            activatorName = "P1",
+            targetId = "p3",
+            targetName = "P3",
+            color = CardColor.AMARILLO
+        )
+        assertEquals(CardColor.AMARILLO, searchEv.colorParam)
+        assertEquals("p3", searchEv.targetId)
+        val mappedForSeat2 = SkillPresentationBuilder.toUiState(searchEv, players, anchorIdx = 1)
+        assertEquals(CardColor.AMARILLO, mappedForSeat2.colorParam)
+        assertEquals("p3", mappedForSeat2.targetId)
+
+        val beforeDivide = EnCasaGameState(
+            phase = GamePhase.PROCEDURE_PAUSED,
+            players = players,
+            activeColor = CardColor.ROJO,
+            pendingProcedure = PendingProcedure(
+                id = "div1",
+                type = PendingProcedureType.DIVIDE_Y_VENCERAS,
+                activatorPlayerId = "p2",
+                skillSlotNumber = SkillId.DIVIDE_Y_VENCERAS.slotNumber,
+                skillName = "Divide y Vencerás"
+            )
+        )
+        val afterDivide = beforeDivide.copy(pendingProcedure = null, phase = GamePhase.PLAYING)
+        val divideEv = SkillPresentationBuilder.buildSharedEvent(beforeDivide, afterDivide, eventId = 4L)
+        assertNotNull(divideEv)
+        assertEquals(SkillId.DIVIDE_Y_VENCERAS, divideEv!!.skillId)
+        assertEquals("p2", divideEv.activatorId)
+    }
 }
+

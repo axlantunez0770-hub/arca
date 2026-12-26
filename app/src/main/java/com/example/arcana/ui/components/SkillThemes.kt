@@ -29,14 +29,14 @@ data class SkillVisualTheme(
 )
 
 fun skillVisualTheme(skillId: SkillId?): SkillVisualTheme = when (skillId) {
-    SkillId.VINCULO_DE_SANGRE -> SkillVisualTheme(Color(0xFFE02B4A), Color(0xFF6B091D), "Lazo Carmesí")
+    SkillId.VINCULO_DE_SANGRE -> SkillVisualTheme(Color(0xFFE02B4A), Color(0xFF6B091D), "Pacto Carmesí")
     SkillId.BUSQUEDA_COLORIDA -> SkillVisualTheme(Color(0xFFFF4D5A), Color(0xFFF3CF7A), "Lupa Cromática")
     SkillId.ROTACION_DE_MAZOS -> SkillVisualTheme(Color(0xFF7B5CFF), Color(0xFF39C5FF), "Vórtice de Manos")
     SkillId.DIVIDE_Y_VENCERAS -> SkillVisualTheme(Color(0xFF2EC46B), Color(0xFF0E4D2B), "Corte Esmeralda")
-    SkillId.OJO_DE_SENU -> SkillVisualTheme(Color(0xFFD6A94F), Color(0xFF6E35B8), "Ojo Astral")
+    SkillId.OJO_DE_SENU -> SkillVisualTheme(Color(0xFFD6A94F), Color(0xFF6E35B8), "Ojo del Águila")
     SkillId.BAJO_CERO -> SkillVisualTheme(Color(0xFF5CE1FF), Color(0xFF145687), "Tormenta Glacial")
     SkillId.MALA_SELECCION -> SkillVisualTheme(Color(0xFFFF6D3F), Color(0xFF5A1633), "Oráculo Oculto")
-    SkillId.COLOR_PROHIBIDO -> SkillVisualTheme(Color(0xFF42D681), Color(0xFF142F22), "Sello Vedado")
+    SkillId.COLOR_PROHIBIDO -> SkillVisualTheme(Color(0xFFFF475A), Color(0xFF1A0D12), "Negro · +2")
     SkillId.MEZCLA_IMPERFECTA -> SkillVisualTheme(Color(0xFFB388FF), Color(0xFF4E2A84), "Caos Arcano")
     SkillId.DALTONISMO_GLOBAL -> SkillVisualTheme(Color(0xFFFFD659), Color(0xFF5CA2FF), "Prisma Total")
     SkillId.MALDICION_DEL_MENDIGO -> SkillVisualTheme(Color(0xFFE5A93B), Color(0xFF4F3410), "Limo Errante")
@@ -109,29 +109,18 @@ fun SkillThematicAnimation(
         val strokeMed = (r * 0.082f).coerceAtLeast(2.2f)
 
         when (skillId) {
-            // 1. Vínculo de Sangre: manos/nodos entrelazados unidos por venas carmesíes pulsantes
+            // 1. Vínculo de Sangre: dos anillos carmesíes entrelazados de metal oscuro pulsantes
             SkillId.VINCULO_DE_SANGRE -> {
-                val p1 = Offset(c.x - r * 0.64f, c.y)
-                val p2 = Offset(c.x + r * 0.64f, c.y)
-                val vein1 = Path().apply {
-                    moveTo(p1.x, p1.y)
-                    quadraticTo(c.x, c.y - r * 0.34f * pulse, p2.x, p2.y)
-                }
-                val vein2 = Path().apply {
-                    moveTo(p1.x, p1.y)
-                    quadraticTo(c.x, c.y + r * 0.34f * pulse, p2.x, p2.y)
-                }
-                drawPath(vein1, theme.primary.copy(alpha = 0.55f), style = Stroke(strokeMed * 1.4f, cap = StrokeCap.Round))
-                drawPath(vein2, theme.primary.copy(alpha = 0.55f), style = Stroke(strokeMed * 1.4f, cap = StrokeCap.Round))
-                drawLine(theme.primary, p1, p2, strokeWidth = strokeMed, cap = StrokeCap.Round)
-                val flowX = p1.x + (p2.x - p1.x) * t
-                drawCircle(Color(0xFFFF8899), r * 0.11f, Offset(flowX, c.y))
-                drawCircle(theme.primary.copy(alpha = 0.25f * pulse), r * 0.34f, p1)
-                drawCircle(theme.primary.copy(alpha = 0.25f * pulse), r * 0.34f, p2)
-                drawCircle(theme.primary, r * 0.17f, p1)
-                drawCircle(theme.primary, r * 0.17f, p2)
-                drawCircle(AntiqueGoldBright, r * 0.17f, p1, style = Stroke(strokeThin))
-                drawCircle(AntiqueGoldBright, r * 0.17f, p2, style = Stroke(strokeThin))
+                val rr = r * 0.44f
+                val leftC = Offset(c.x - r * 0.28f, c.y)
+                val rightC = Offset(c.x + r * 0.28f, c.y)
+                drawCircle(theme.primary.copy(alpha = 0.20f * pulse), r * 0.85f, c)
+                drawCircle(Color(0xFF280610), rr, leftC, style = Stroke(strokeMed * 1.4f))
+                drawCircle(theme.primary, rr, leftC, style = Stroke(strokeMed))
+                drawCircle(Color(0xFF280610), rr, rightC, style = Stroke(strokeMed * 1.4f))
+                drawCircle(AntiqueGoldBright.copy(alpha = 0.85f), rr, rightC, style = Stroke(strokeMed))
+                val knotR = r * (0.14f + 0.04f * pulse)
+                drawCircle(Color(0xFFFF6B81).copy(alpha = 0.90f), knotR, c)
             }
 
             // 2. Búsqueda Colorida: lupa arcana con lente de 4 colores barriendo un objetivo
@@ -211,19 +200,48 @@ fun SkillThematicAnimation(
                 drawLine(AntiqueGoldBright, Offset(c.x, c.y - r * 0.92f), Offset(c.x, c.y + r * 0.92f), strokeWidth = strokeMed, cap = StrokeCap.Round)
             }
 
-            // 5. Ojo de Senu: ojo astral pulsante con onda de escaneo
+            // 5. Ojo de Senu: ojo de águila dorado con ceja plumosa y pulso de acecho
             SkillId.OJO_DE_SENU -> {
-                drawCircle(theme.primary.copy(alpha = 0.35f * (1f - t)), r * (0.35f + t * 0.7f), c, style = Stroke(strokeThin))
-                val eye = Path().apply {
-                    moveTo(c.x - r * 0.92f, c.y)
-                    quadraticTo(c.x, c.y - r * 0.64f * pulse, c.x + r * 0.92f, c.y)
-                    quadraticTo(c.x, c.y + r * 0.64f * pulse, c.x - r * 0.92f, c.y)
+                drawCircle(
+                    color = AntiqueGoldBright.copy(alpha = 0.35f * (1f - t)),
+                    radius = r * (0.38f + t * 0.65f),
+                    center = c,
+                    style = Stroke(strokeThin)
+                )
+                // Eagle brow plumage sweeping fiercely downward toward inner corner
+                val brow = Path().apply {
+                    moveTo(c.x - r * 0.96f, c.y - r * 0.38f)
+                    quadraticTo(c.x - r * 0.35f, c.y - r * 0.64f, c.x + r * 0.16f, c.y - r * 0.32f)
+                    quadraticTo(c.x + r * 0.56f, c.y - r * 0.12f, c.x + r * 0.94f, c.y - r * 0.04f)
+                    lineTo(c.x + r * 0.68f, c.y - r * 0.30f)
+                    quadraticTo(c.x + r * 0.04f, c.y - r * 0.78f, c.x - r * 0.80f, c.y - r * 0.56f)
                     close()
                 }
-                drawPath(eye, theme.secondary.copy(alpha = 0.42f))
-                drawPath(eye, theme.primary, style = Stroke(strokeMed))
-                drawCircle(theme.secondary, r * 0.26f, c)
-                drawCircle(AntiqueGoldBright, r * 0.11f, c)
+                val socket = Path().apply {
+                    moveTo(c.x - r * 0.84f, c.y - r * 0.18f)
+                    quadraticTo(c.x - r * 0.14f, c.y - r * 0.42f * pulse, c.x + r * 0.86f, c.y + r * 0.02f)
+                    quadraticTo(c.x - r * 0.04f, c.y + r * 0.56f * pulse, c.x - r * 0.84f, c.y - r * 0.18f)
+                    close()
+                }
+                drawPath(socket, Color(0xFF1A0F04))
+                drawPath(socket, Color(0xFFE09A24), style = Stroke(strokeThin * 1.4f))
+                val irisCenter = Offset(c.x - r * 0.06f, c.y + r * 0.01f)
+                val irisR = r * 0.32f
+                drawCircle(Color(0xFFF6C244), irisR, irisCenter)
+                drawCircle(Color(0xFFD97914), irisR, irisCenter, style = Stroke(strokeThin))
+                for (k in 0 until 12) {
+                    val a = k * (PI / 6.0) + t * 0.6
+                    drawLine(
+                        color = Color(0xFF8C4600).copy(alpha = 0.55f),
+                        start = Offset(irisCenter.x + irisR * 0.44f * cos(a).toFloat(), irisCenter.y + irisR * 0.44f * sin(a).toFloat()),
+                        end = Offset(irisCenter.x + irisR * 0.94f * cos(a).toFloat(), irisCenter.y + irisR * 0.94f * sin(a).toFloat()),
+                        strokeWidth = (strokeThin * 0.65f).coerceAtLeast(1f)
+                    )
+                }
+                drawCircle(Color(0xFF0A0604), irisR * 0.44f, irisCenter)
+                drawCircle(Color.White.copy(alpha = 0.92f), irisR * 0.16f, Offset(irisCenter.x - irisR * 0.28f, irisCenter.y - irisR * 0.28f))
+                drawPath(brow, Color(0xFF2B1C10))
+                drawPath(brow, AntiqueGoldBright.copy(alpha = 0.88f), style = Stroke(strokeThin))
             }
 
             // 6. Bajo Cero: copo cristalino rotando + anillo de escarcha y cristales
@@ -266,19 +284,22 @@ fun SkillThematicAnimation(
                 drawCircle(theme.primary.copy(alpha = pulse), r * 0.44f, c, style = Stroke(strokeThin))
             }
 
-            // 8. Color Prohibido: 4 cuadrantes y uno cruzado/encadenado en negro
+            // 8. Color Prohibido: 4 colores visibles con uno bloqueado/oscurecido (sin parpadeo aleatorio)
             SkillId.COLOR_PROHIBIDO -> {
-                val blocked = (t * 2).toInt() % 4
+                val blocked = 0
                 fourColors.forEachIndexed { idx, col ->
                     val isBlocked = idx == blocked
                     val a = idx * (PI / 2) + PI / 4
                     val pt = Offset(c.x + r * 0.54f * cos(a).toFloat(), c.y + r * 0.54f * sin(a).toFloat())
-                    drawCircle(if (isBlocked) Color(0xFF141016) else col.copy(alpha = 0.88f), r * 0.24f, pt)
+                    drawCircle(
+                        if (isBlocked) Color(0xFF45434C) else col.copy(alpha = 0.90f),
+                        r * 0.24f,
+                        pt
+                    )
                     if (isBlocked) {
-                        val d = r * 0.18f
-                        drawCircle(ArcaneCrimson, r * 0.26f, pt, style = Stroke(strokeMed))
-                        drawLine(ArcaneCrimson, Offset(pt.x - d, pt.y - d), Offset(pt.x + d, pt.y + d), strokeWidth = strokeMed)
-                        drawLine(Color(0xFF8C8695), Offset(pt.x - d, pt.y + d), Offset(pt.x + d, pt.y - d), strokeWidth = strokeThin)
+                        val d = r * 0.16f
+                        drawCircle(Color(0xFF9E9BA6), r * 0.26f, pt, style = Stroke(strokeMed))
+                        drawLine(Color(0xFFE0DDE8), Offset(pt.x - d, pt.y - d), Offset(pt.x + d, pt.y + d), strokeWidth = strokeMed)
                     }
                 }
             }

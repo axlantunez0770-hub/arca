@@ -88,9 +88,13 @@ fun EnCasaProcedureDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(modifier = Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                        SkillThematicAnimation(skillId)
-                        Icon(skillIconFor(skillMeta?.symbolKey), null, tint = AntiqueGoldBright, modifier = Modifier.size(26.dp))
+                    Box(modifier = Modifier.size(68.dp), contentAlignment = Alignment.Center) {
+                        if (skillId != null) {
+                            ArcanaSkillEmblem(skillId = skillId, size = 64.dp)
+                        } else {
+                            SkillThematicAnimation(skillId)
+                            Icon(skillIconFor(skillMeta?.symbolKey), null, tint = AntiqueGoldBright, modifier = Modifier.size(26.dp))
+                        }
                     }
                     Text(proc.skillName, style = MaterialTheme.typography.titleLarge, color = AntiqueGoldBright, textAlign = TextAlign.Center)
                     Text(
@@ -201,20 +205,20 @@ fun EnCasaProcedureDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
-                            modifier = Modifier
-                                .size(76.dp)
-                                .clip(CircleShape)
-                                .background(skillTheme.secondary.copy(alpha = 0.48f))
-                                .border(1.8.dp, skillTheme.primary.copy(alpha = 0.9f), CircleShape),
+                            modifier = Modifier.size(76.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            SkillThematicAnimation(skillId, modifier = Modifier.fillMaxSize())
-                            Icon(
-                                imageVector = skillIconFor(skillMeta?.symbolKey),
-                                contentDescription = proc.skillName,
-                                tint = AntiqueGoldBright,
-                                modifier = Modifier.size(28.dp)
-                            )
+                            if (skillId != null) {
+                                ArcanaSkillEmblem(skillId = skillId, size = 72.dp)
+                            } else {
+                                SkillThematicAnimation(skillId, modifier = Modifier.fillMaxSize())
+                                Icon(
+                                    imageVector = skillIconFor(skillMeta?.symbolKey),
+                                    contentDescription = proc.skillName,
+                                    tint = AntiqueGoldBright,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         }
                         Text(
                             text = proc.skillName.uppercase(),
@@ -423,7 +427,10 @@ fun EnCasaProcedureDialog(
 
                 when (proc.type) {
                     PendingProcedureType.CHOOSE_COLOR_WHEEL -> {
-                        BlackCardColorWheel(onSelectColor = { viewModel.resolveColorWheel(it) })
+                        BlackCardColorWheel(
+                            disabledColor = game.activeColor,
+                            onSelectColor = { viewModel.resolveColorWheel(it) }
+                        )
                     }
 
                     PendingProcedureType.VINCULO_DE_SANGRE -> {
@@ -875,47 +882,210 @@ fun EnCasaProcedureDialog(
                             val me = activator ?: return@Column
                             val targetUnlocked = target.hand.filterNot { game.isCardLocked(it.id) }
                             val myUnlocked = me.hand.filterNot { game.isCardLocked(it.id) }
-                            var steal by remember { mutableStateOf(setOf<String>()) }
-                            var give by remember { mutableStateOf(setOf<String>()) }
-                            Text("Mano disponible de ${target.name} (elige hasta 2 para robar):", color = ArcaneCrimson, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(targetUnlocked, key = { it.id }) { c ->
-                                    ArcanaCardView(
-                                        card = c,
-                                        width = 64.dp,
-                                        height = 94.dp,
-                                        selected = c.id in steal,
-                                        onClick = {
-                                            steal = if (c.id in steal) steal - c.id
-                                            else if (steal.size < 2 && steal.size < myUnlocked.size) steal + c.id
-                                            else steal
-                                        }
+                            val maxAllowed = minOf(2, targetUnlocked.size, myUnlocked.size)
+                            var steal by remember(proc.id, target.id) { mutableStateOf(setOf<String>()) }
+                            var give by remember(proc.id, target.id) { mutableStateOf(setOf<String>()) }
+                            val validCounts = steal.size == give.size && steal.size in 0..maxAllowed
+
+                            val anchorIdx = remember(game.players, me.id) {
+                                game.players.indexOfFirst { it.id == me.id }.coerceAtLeast(0)
+                            }
+                            val nPlayers = game.players.size.coerceAtLeast(1)
+                            val targetIdx = remember(game.players, target.id) {
+                                game.players.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
+                            }
+                            val targetRelIdx = (targetIdx - anchorIdx + nPlayers) % nPlayers
+
+                            // Exact required instruction banner
+                            Surface(
+                                color = Color(0xEC241608),
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.3.dp, AntiqueGoldBright),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "«Puedes robar hasta 2 cartas, pero debes devolver la misma cantidad».",
+                                        color = AntiqueGoldBright,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Intercambios válidos: 0 ↔ 0, 1 ↔ 1 o 2 ↔ 2 (máx. $maxAllowed)",
+                                        color = MutedAsh,
+                                        fontSize = 10.5.sp,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
-                            Text("Entrega exactamente ${steal.size} de tus cartas:", color = AntiqueGoldBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(myUnlocked, key = { it.id }) { c ->
-                                    ArcanaCardView(
-                                        card = c,
-                                        width = 64.dp,
-                                        height = 94.dp,
-                                        selected = c.id in give,
-                                        onClick = {
-                                            give = if (c.id in give) give - c.id
-                                            else if (give.size < steal.size) give + c.id
-                                            else give
+
+                            // Compact split-screen HUD: Rival hand (top half) / Activator hand (bottom half)
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // Half 1: Rival's unlocked cards (choose 0..maxAllowed to steal)
+                                Surface(
+                                    color = Color(0xDD1E0F16),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.2.dp, ArcaneCrimson.copy(alpha = 0.78f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                TavernMiniAvatar(relSeatIndex = targetRelIdx, size = 28.dp)
+                                                Text(
+                                                    text = "Mano de ${target.name}",
+                                                    color = Color(0xFFFFB4BE),
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
+                                            Surface(
+                                                color = ArcaneCrimson.copy(alpha = 0.25f),
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "ROBAR: ${steal.size}/$maxAllowed",
+                                                    color = Color.White,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
                                         }
-                                    )
+                                        if (targetUnlocked.isEmpty()) {
+                                            Text(
+                                                "No tiene cartas disponibles (todas bloqueadas).",
+                                                color = MutedAsh,
+                                                fontSize = 11.sp
+                                            )
+                                        } else {
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                items(targetUnlocked, key = { it.id }) { c ->
+                                                    ArcanaCardView(
+                                                        card = c,
+                                                        width = 62.dp,
+                                                        height = 90.dp,
+                                                        selected = c.id in steal,
+                                                        modifier = Modifier.testTag("ojo_steal_${c.id}"),
+                                                        onClick = {
+                                                            steal = if (c.id in steal) {
+                                                                val nextSteal = steal - c.id
+                                                                if (give.size > nextSteal.size) {
+                                                                    give = give.take(nextSteal.size).toSet()
+                                                                }
+                                                                nextSteal
+                                                            } else if (steal.size < maxAllowed) {
+                                                                steal + c.id
+                                                            } else steal
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Half 2: Activator's unlocked cards (choose matching count to return)
+                                Surface(
+                                    color = Color(0xDD15111E),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.2.dp, AntiqueGold.copy(alpha = 0.78f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                TavernMiniAvatar(relSeatIndex = 0, size = 28.dp)
+                                                Text(
+                                                    text = "Tu mano (${me.name})",
+                                                    color = AntiqueGoldBright,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
+                                            Surface(
+                                                color = if (give.size == steal.size) ArcaneShield.copy(alpha = 0.28f) else AntiqueGold.copy(alpha = 0.22f),
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "DEVOLVER: ${give.size}/${steal.size}",
+                                                    color = Color.White,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        if (myUnlocked.isEmpty()) {
+                                            Text(
+                                                "No tienes cartas disponibles para devolver.",
+                                                color = MutedAsh,
+                                                fontSize = 11.sp
+                                            )
+                                        } else {
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                items(myUnlocked, key = { it.id }) { c ->
+                                                    ArcanaCardView(
+                                                        card = c,
+                                                        width = 62.dp,
+                                                        height = 90.dp,
+                                                        selected = c.id in give,
+                                                        modifier = Modifier.testTag("ojo_give_${c.id}"),
+                                                        onClick = {
+                                                            give = if (c.id in give) give - c.id
+                                                            else if (give.size < steal.size) give + c.id
+                                                            else give
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
+
                             Button(
                                 onClick = { viewModel.resolveOjoExchange(steal.toList(), give.toList()) },
-                                enabled = steal.size == give.size,
+                                enabled = validCounts,
                                 colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("ojo_confirm_exchange_button")
                             ) {
-                                Text("CONFIRMAR INTERCAMBIO (${steal.size} ↔ ${give.size})", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (steal.isEmpty() && give.isEmpty()) {
+                                        "NO INTERCAMBIAR (0 ↔ 0)"
+                                    } else {
+                                        "CONFIRMAR (${steal.size} ↔ ${give.size})"
+                                    },
+                                    fontWeight = FontWeight.ExtraBold
+                                )
                             }
                         }
                     }

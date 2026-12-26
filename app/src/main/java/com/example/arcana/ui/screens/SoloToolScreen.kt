@@ -706,16 +706,19 @@ private fun ToolSkillsTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(theme.secondary.copy(alpha = 0.45f))
-                            .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        SkillThematicAnimation(skill.skillId)
-                        Icon(skillIconFor(skill.symbolKey), null, tint = AntiqueGoldBright, modifier = Modifier.size(22.dp))
+                    if (skill.skillId != null) {
+                        ArcanaSkillEmblem(skillId = skill.skillId, size = 48.dp)
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(theme.secondary.copy(alpha = 0.45f))
+                                .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(skillIconFor(skill.symbolKey), null, tint = AntiqueGoldBright, modifier = Modifier.size(22.dp))
+                        }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text("#${skill.slotNumber} · ${skill.name}", color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
@@ -782,16 +785,20 @@ private fun ToolSkillProcedureDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(skillTheme.secondary.copy(alpha = 0.48f))
-                            .border(1.dp, skillTheme.primary, androidx.compose.foundation.shape.CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        SkillThematicAnimation(skillId)
-                        Icon(skillIconFor(skillMeta?.symbolKey), null, tint = AntiqueGoldBright, modifier = Modifier.size(22.dp))
+                    if (skillId != null) {
+                        ArcanaSkillEmblem(skillId = skillId, size = 52.dp)
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(skillTheme.secondary.copy(alpha = 0.48f))
+                                .border(1.dp, skillTheme.primary, androidx.compose.foundation.shape.CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            SkillThematicAnimation(skillId)
+                            Icon(skillIconFor(skillMeta?.symbolKey), null, tint = AntiqueGoldBright, modifier = Modifier.size(22.dp))
+                        }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text("EJECUTAR: ${proc.skillName.uppercase()}", style = MaterialTheme.typography.titleLarge, color = AntiqueGoldBright)

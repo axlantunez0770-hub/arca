@@ -321,12 +321,19 @@ fun ArcanaCardView(
                 }
                 CardKind.SPECIAL -> {
                     val slotInfo = card.skillSlotNumber?.let { SkillLibrary.bySlot(it) }
-                    Icon(
-                        imageVector = skillIconFor(slotInfo?.symbolKey),
-                        contentDescription = card.skillName,
-                        tint = AntiqueGoldBright,
-                        modifier = Modifier.size((width.value * 0.34f).dp)
-                    )
+                    if (slotInfo?.skillId != null) {
+                        ArcanaSkillEmblem(
+                            skillId = slotInfo.skillId,
+                            size = (width.value * 0.44f).coerceIn(18f, 38f).dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = skillIconFor(slotInfo?.symbolKey),
+                            contentDescription = card.skillName,
+                            tint = AntiqueGoldBright,
+                            modifier = Modifier.size((width.value * 0.34f).dp)
+                        )
+                    }
                     if (!compact) {
                         Spacer(Modifier.height(3.dp))
                         Text(
@@ -346,14 +353,16 @@ fun ArcanaCardView(
 
         // Subtle bottom descriptor on special cards only
         if (!compact && card.kind == CardKind.SPECIAL) {
+            val isColorProhibidoCard = card.skillSlotNumber == com.example.arcana.data.SkillId.COLOR_PROHIBIDO.slotNumber
             Text(
                 text = when {
+                    isColorProhibidoCard -> "NEGRO · +2"
                     validInfusion != null -> validInfusion.label.uppercase()
                     card.hasColorChange -> "CAMBIO"
                     card.isOddSpecialFourColors -> "4 COLORES"
                     else -> effectiveColor?.label?.uppercase() ?: "ESP"
                 },
-                color = glowColor,
+                color = if (isColorProhibidoCard) Color(0xFFFF6E7E) else glowColor,
                 fontSize = 6.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.6.sp,

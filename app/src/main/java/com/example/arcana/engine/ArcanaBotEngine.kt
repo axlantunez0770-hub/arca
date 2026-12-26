@@ -13,17 +13,78 @@ import kotlin.random.Random
  */
 object ArcanaBotEngine {
 
+    /**
+     * Evalúa el tiempo de reacción oportuno de un BOT en la carrera de ¡UNO! (`EL_ULTIMO`)
+     * usando únicamente información pública del estado real de la partida.
+     * - Prioriza reaccionar antes si tiene 1 carta (evitar +5), si es el último elegible pendiente
+     *   o si otro participante ya pulsó ¡UNO! o está cerca de ganar.
+     * - Respeta un piso mínimo justo para no anular la ventana de reacción inmediata del humano.
+     */
+    fun evaluateUnoReactionDelayMs(
+        state: EnCasaGameState,
+        bot: Player,
+        random: Random = Random.Default
+    ): Long {
+        val proc = state.pendingProcedure
+        val eligible = proc?.unoEligiblePlayerIds?.ifEmpty {
+            state.players.filter { it.id != proc.activatorPlayerId && !ArcanaGameEngine.hasDome(state, it.id) }.map { it.id }
+        }.orEmpty()
+        val responded = proc?.unoResponseOrder.orEmpty()
+        val remainingCount = eligible.count { it !in responded }
+
+        val (baseMin, baseMax, fairFloor) = when (bot.difficulty) {
+            BotDifficulty.EXPERTO -> Triple(560L, 860L, 440L)
+            BotDifficulty.MEDIO -> Triple(780L, 1120L, 580L)
+            BotDifficulty.FACIL -> Triple(1050L, 1450L, 760L)
+        }
+        var delayMs = if (baseMax > baseMin) random.nextLong(baseMin, baseMax + 1L) else baseMin
+
+        // Hand urgency: 1 card left stays competitive without snapping instantly
+        if (bot.hand.size == 1) {
+            delayMs -= 100L
+        } else if (bot.hand.size == 2) {
+            delayMs -= 50L
+        }
+
+        // Race tension: last remaining player would immediately suffer the +5 penalty
+        if (remainingCount == 1) {
+            delayMs -= 100L
+        }
+        // Someone already called ¡UNO! -> heightened alertness
+        if (responded.isNotEmpty()) {
+            delayMs -= 65L
+        }
+        // Public threat: an opponent is down to 1-2 cards
+        val minOpponentCards = state.players.filter { it.id != bot.id }.minOfOrNull { it.hand.size } ?: 7
+        if (minOpponentCards <= 2) {
+            delayMs -= 45L
+        }
+
+        return delayMs.coerceAtLeast(fairFloor)
+    }
+
     fun performBotTurn(state: EnCasaGameState, random: Random = Random.Default): EnCasaGameState {
         val bot = state.currentPlayer ?: return state
         if (bot.type != PlayerType.BOT || state.phase != GamePhase.PLAYING) return state
 
         val legal = bot.hand.filter { ArcanaGameEngine.canPlayCard(state, it) }
         if (legal.isEmpty()) {
-            // Ask a random other player for 1 card blindly (never reading donor card values or locked cards)
+            // Maldición del Mendigo: respects strict 4-card hand cap and allows deck draw when all rivals have 1 card
             if (ArcanaGameEngine.hasBeggarCurse(state, bot.id)) {
-                val donor = state.players.firstOrNull { p ->
-                    p.id != bot.id && p.hand.any { !state.isCardLocked(it.id) }
+                if (bot.hand.size >= DeckFactory.MAX_NORMAL_DRAW || state.drawsThisTurn >= DeckFactory.MAX_NORMAL_DRAW) {
+                    return ArcanaGameEngine.passOrEndTurn(state, forceSystemSkip = true)
                 }
+                if (ArcanaGameEngine.canBeggarDrawFromDeck(state, bot.id)) {
+                    val drawn = ArcanaGameEngine.beggarDrawFromDeck(state, 1)
+                    if (drawn.phase == GamePhase.FINISHED) return drawn
+                    val updatedBot = drawn.currentPlayer ?: return drawn
+                    val playableNow = updatedBot.hand.filter { ArcanaGameEngine.canPlayCard(drawn, it) }
+                    if (playableNow.isNotEmpty()) {
+                        return ArcanaGameEngine.playCards(drawn, chooseCardsToPlay(drawn, updatedBot, playableNow, random), random)
+                    }
+                    return ArcanaGameEngine.passOrEndTurn(drawn, forceSystemSkip = true)
+                }
+                val donor = ArcanaGameEngine.beggarEligibleDonors(state, bot.id).firstOrNull()
                 if (donor != null) {
                     val unlocked = donor.hand.filterNot { state.isCardLocked(it.id) }
                     val blindIdx = random.nextInt(unlocked.size)
@@ -135,7 +196,7 @@ object ArcanaBotEngine {
 
         val result = when (proc.type) {
             PendingProcedureType.CHOOSE_COLOR_WHEEL ->
-                ArcanaGameEngine.resolveColorWheel(state, bestColor)
+                ArcanaGameEngine.resolveColorWheel(state, bestColorInHand(responder, state, random, excludeCurrentActive = true))
 
             PendingProcedureType.VINCULO_DE_SANGRE -> {
                 val target = if (responder.difficulty == BotDifficulty.FACIL) others.random(random) else threat
@@ -253,11 +314,14 @@ object ArcanaBotEngine {
                 val eligible = proc.unoEligiblePlayerIds.ifEmpty {
                     state.players.filter { it.id != proc.activatorPlayerId && !ArcanaGameEngine.hasDome(state, it.id) }.map { it.id }
                 }
-                val nextBot = eligible.firstOrNull { it !in proc.unoResponseOrder }
-                if (nextBot != null) {
-                    ArcanaGameEngine.registerUnoResponse(state, nextBot)
+                val botResponder = eligible.firstOrNull { pid ->
+                    pid !in proc.unoResponseOrder && state.players.find { it.id == pid }?.type == PlayerType.BOT
+                }
+                if (botResponder != null) {
+                    ArcanaGameEngine.registerUnoResponse(state, botResponder)
                 } else {
-                    ArcanaGameEngine.acknowledgeProcedureReveal(state)
+                    // Never tap on behalf of a human or prematurely close an active human ¡UNO! window
+                    state
                 }
             }
 
@@ -406,7 +470,10 @@ object ArcanaBotEngine {
             }
             PendingProcedureType.DIVIDE_Y_VENCERAS -> ArcanaGameEngine.resolveDivideYVenceras(state, emptyList())
             PendingProcedureType.GOLPE_EN_CADENA -> ArcanaGameEngine.stepGolpeEnCadena(state, true)
-            PendingProcedureType.CHOOSE_COLOR_WHEEL -> ArcanaGameEngine.resolveColorWheel(state, CardColor.ROJO)
+            PendingProcedureType.CHOOSE_COLOR_WHEEL -> {
+                val validFallback = ArcanaGameEngine.allowedColorsForColorWheel(state.activeColor).firstOrNull() ?: CardColor.ROJO
+                ArcanaGameEngine.resolveColorWheel(state, validFallback)
+            }
             PendingProcedureType.MALA_SELECCION -> ArcanaGameEngine.submitMalaSeleccionCard(state, responderId, "NONE")
             PendingProcedureType.CADENAS_PERPETUAS -> {
                 ArcanaGameEngine.selectCadenasTarget(state, threat.id, random)
@@ -417,6 +484,7 @@ object ArcanaBotEngine {
                 val fallback = unlockedOwn.take(excess).map { it.id }
                 ArcanaGameEngine.submitEquilibrioPerfectoChoice(state, responderId, fallback)
             }
+            PendingProcedureType.EL_ULTIMO -> state
             else -> ArcanaGameEngine.acknowledgeProcedureReveal(
                 state.copy(pendingProcedure = proc.copy(revealReady = true, revealSummary = "${responder.name} completó el procedimiento."))
             )
@@ -456,9 +524,19 @@ object ArcanaBotEngine {
         }
     }
 
-    private fun bestColorInHand(bot: Player, state: EnCasaGameState, random: Random): CardColor {
+    private fun bestColorInHand(
+        bot: Player,
+        state: EnCasaGameState,
+        random: Random,
+        excludeCurrentActive: Boolean = false
+    ): CardColor {
         val banned = ArcanaGameEngine.bannedColor(state)
-        val candidates = CardColor.PLAYABLE_COLORS.filter { it != banned }.ifEmpty { CardColor.PLAYABLE_COLORS }
+        val base = if (excludeCurrentActive) {
+            ArcanaGameEngine.allowedColorsForColorWheel(state.activeColor)
+        } else {
+            CardColor.PLAYABLE_COLORS
+        }
+        val candidates = base.filter { it != banned }.ifEmpty { base }
         val unlocked = bot.hand.filterNot { state.isCardLocked(it.id) }
         return if (bot.difficulty == BotDifficulty.FACIL) {
             candidates.random(random)

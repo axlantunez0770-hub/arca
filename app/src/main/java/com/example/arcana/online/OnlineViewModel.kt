@@ -8,6 +8,7 @@ import com.example.arcana.audio.ArcanaSfx
 import com.example.arcana.data.*
 import com.example.arcana.engine.ArcanaBotEngine
 import com.example.arcana.engine.ArcanaGameEngine
+import com.example.arcana.engine.SkillPresentationBuilder
 import com.example.arcana.engine.SkillSelectorEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -24,6 +25,7 @@ data class OnlineUiState(
     val room: OnlineRoomSnapshot? = null,
     val myPrivateHand: List<ArcanaCard> = emptyList(),
     val myActiveRooms: List<OnlineRoomSnapshot> = emptyList(),
+    val activeSkillPresentation: SkillPresentationState? = null,
     val isBusy: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
@@ -47,7 +49,11 @@ class OnlineViewModel(
     private var handJob: Job? = null
     private var actionsJob: Job? = null
     private var botJob: Job? = null
+    private var presentationClearJob: Job? = null
     private var hostEngineState: EnCasaGameState? = null
+    private var presentationEventSeq = 0L
+    private var lastSeenPresentationId = 0L
+    private var blockingPresentationUntilMs = 0L
     private val processedNonces = mutableSetOf<String>()
 
     init {
@@ -189,6 +195,9 @@ class OnlineViewModel(
                 handRevealedForCurrentPlayer = true
             )
             hostEngineState = started
+            presentationEventSeq = 0L
+            lastSeenPresentationId = 0L
+            blockingPresentationUntilMs = 0L
             processedNonces.clear()
             repo.commitEngineState(room, started, lastActionId = "start")
                 .onSuccess {
@@ -224,6 +233,39 @@ class OnlineViewModel(
                     val wasHost = _uiState.value.room?.hostUid == selfUid
                     val isHostNow = snap.hostUid == selfUid
                     _uiState.update { it.copy(room = snap, isConnected = true) }
+
+                    // Consume authoritative shared presentation event once per monotonic id on EVERY client
+                    val ev = snap.lastPresentationEvent
+                    if (ev != null && ev.id > lastSeenPresentationId) {
+                        lastSeenPresentationId = ev.id
+                        if (ev.id > presentationEventSeq) presentationEventSeq = ev.id
+                        val projectedPlayers = snap.players.map { seat ->
+                            Player(
+                                id = seat.id,
+                                name = seat.name,
+                                type = if (seat.isBot) PlayerType.BOT else PlayerType.HUMAN,
+                                difficulty = seat.difficulty
+                            )
+                        }
+                        val anchorIdx = snap.players.indexOfFirst { it.uid == selfUid }.coerceAtLeast(0)
+                        val uiPres = SkillPresentationBuilder.toUiState(ev, projectedPlayers, anchorIdx)
+                        if (ev.playbackState == AnimationPlaybackState.BLOCKING) {
+                            blockingPresentationUntilMs = maxOf(
+                                blockingPresentationUntilMs,
+                                System.currentTimeMillis() + ev.durationMs
+                            )
+                        }
+                        _uiState.update { it.copy(activeSkillPresentation = uiPres) }
+                        presentationClearJob?.cancel()
+                        presentationClearJob = viewModelScope.launch {
+                            delay(ev.durationMs)
+                            _uiState.update { cur ->
+                                if (cur.activeSkillPresentation?.id == uiPres.id) {
+                                    cur.copy(activeSkillPresentation = null)
+                                } else cur
+                            }
+                        }
+                    }
 
                     // Host coordinator listener (also handles seamless host transfer!)
                     if (isHostNow && (!wasHost || actionsJob == null)) {
@@ -353,10 +395,32 @@ class OnlineViewModel(
                 nextState.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
             } else nextState
             hostEngineState = normalized
-            repo.commitEngineState(room, normalized, lastActionId = cmd.id)
+            val sharedEv = buildHostPresentation(curr, normalized)
+            repo.commitEngineState(room, normalized, lastActionId = cmd.id, presentationEvent = sharedEv)
             repo.markActionStatus(room.roomCode, cmd.id, "PROCESSED")
             audio.play(if (normalized.phase == GamePhase.FINISHED) ArcanaSfx.VICTORY else ArcanaSfx.PLAY_CARD)
             scheduleHostBotsIfNeeded()
+        }
+    }
+
+    private fun buildHostPresentation(prev: EnCasaGameState, next: EnCasaGameState): SharedPresentationEvent? {
+        val nextId = maxOf(presentationEventSeq, lastSeenPresentationId) + 1L
+        val ev = SkillPresentationBuilder.buildSharedEvent(prev, next, nextId) ?: return null
+        presentationEventSeq = nextId
+        if (ev.playbackState == AnimationPlaybackState.BLOCKING) {
+            blockingPresentationUntilMs = maxOf(
+                blockingPresentationUntilMs,
+                System.currentTimeMillis() + ev.durationMs
+            )
+        }
+        return ev
+    }
+
+    private suspend fun awaitBlockingPresentation() {
+        while (true) {
+            val remaining = blockingPresentationUntilMs - System.currentTimeMillis()
+            if (remaining <= 0L) break
+            delay(remaining.coerceAtMost(120L))
         }
     }
 
@@ -374,21 +438,23 @@ class OnlineViewModel(
                     val proc = g.pendingProcedure ?: break
                     if (proc.type == PendingProcedureType.EL_ULTIMO && proc.unoRaceActive && !proc.revealReady) {
                         val eligible = proc.unoEligiblePlayerIds.ifEmpty {
-                            g.players.filter { it.id != proc.activatorPlayerId }.map { it.id }
+                            g.players.filter { it.id != proc.activatorPlayerId && !ArcanaGameEngine.hasDome(g, it.id) }.map { it.id }
                         }
-                        val nextBot = eligible.firstOrNull { pid ->
-                            pid !in proc.unoResponseOrder && g.players.find { it.id == pid }?.type == PlayerType.BOT
+                        val botCandidates = eligible.mapNotNull { pid ->
+                            if (pid in proc.unoResponseOrder) null
+                            else g.players.find { it.id == pid && it.type == PlayerType.BOT }
                         }
-                        if (nextBot != null) {
-                            val diff = g.players.find { it.id == nextBot }?.difficulty ?: BotDifficulty.MEDIO
-                            val waitMs = when (diff) {
-                                BotDifficulty.FACIL -> 750L
-                                BotDifficulty.MEDIO -> 550L
-                                BotDifficulty.EXPERTO -> 350L
-                            }
+                        val chosen = botCandidates
+                            .map { bot -> bot to ArcanaBotEngine.evaluateUnoReactionDelayMs(g, bot) }
+                            .minByOrNull { it.second }
+                        if (chosen != null) {
+                            val (botPlayer, waitMs) = chosen
                             delay(waitMs)
                             val latest = hostEngineState ?: break
-                            val updated = ArcanaGameEngine.registerUnoResponse(latest, nextBot)
+                            val latestProc = latest.pendingProcedure ?: continue
+                            if (latestProc.id != proc.id || latestProc.type != PendingProcedureType.EL_ULTIMO || latestProc.revealReady) continue
+                            if (botPlayer.id in latestProc.unoResponseOrder) continue
+                            val updated = ArcanaGameEngine.registerUnoResponse(latest, botPlayer.id)
                             if (updated != latest) {
                                 hostEngineState = updated
                                 repo.commitEngineState(_uiState.value.room ?: break, updated)
@@ -403,12 +469,14 @@ class OnlineViewModel(
                         g.players.find { it.id == proc.currentResponderId }
                     }
                     if (responder?.type == PlayerType.BOT) {
+                        awaitBlockingPresentation()
                         val waitMs = when (responder.difficulty) {
                             BotDifficulty.FACIL -> 450L
                             BotDifficulty.MEDIO -> 600L
                             BotDifficulty.EXPERTO -> 750L
                         }
                         delay(waitMs)
+                        awaitBlockingPresentation()
                         val latest = hostEngineState ?: break
                         val latestProc = latest.pendingProcedure ?: continue
                         if (latestProc.id != proc.id || latestProc.step != proc.step) continue
@@ -423,7 +491,8 @@ class OnlineViewModel(
                             next.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
                         } else next
                         hostEngineState = norm
-                        repo.commitEngineState(_uiState.value.room ?: break, norm)
+                        val sharedEv = buildHostPresentation(latest, norm)
+                        repo.commitEngineState(_uiState.value.room ?: break, norm, presentationEvent = sharedEv)
                         continue
                     }
                     break
@@ -431,12 +500,14 @@ class OnlineViewModel(
 
                 val active = g.currentPlayer
                 if (g.phase == GamePhase.PLAYING && active?.type == PlayerType.BOT) {
+                    awaitBlockingPresentation()
                     val waitMs = when (active.difficulty) {
                         BotDifficulty.FACIL -> 450L
                         BotDifficulty.MEDIO -> 600L
                         BotDifficulty.EXPERTO -> 750L
                     }
                     delay(waitMs)
+                    awaitBlockingPresentation()
                     val latest = hostEngineState ?: break
                     if (latest.phase != GamePhase.PLAYING || latest.currentPlayer?.id != active.id) continue
                     var next = ArcanaBotEngine.performBotTurn(latest)
@@ -448,7 +519,8 @@ class OnlineViewModel(
                         next.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
                     } else next
                     hostEngineState = norm
-                    repo.commitEngineState(_uiState.value.room ?: break, norm)
+                    val sharedEv = buildHostPresentation(latest, norm)
+                    repo.commitEngineState(_uiState.value.room ?: break, norm, presentationEvent = sharedEv)
                     continue
                 }
                 break
@@ -482,9 +554,19 @@ class OnlineViewModel(
         handJob?.cancel(); handJob = null
         actionsJob?.cancel(); actionsJob = null
         botJob?.cancel(); botJob = null
+        presentationClearJob?.cancel(); presentationClearJob = null
         hostEngineState = null
+        lastSeenPresentationId = 0L
+        blockingPresentationUntilMs = 0L
         processedNonces.clear()
-        _uiState.update { it.copy(room = null, activeRoomCode = null, myPrivateHand = emptyList()) }
+        _uiState.update {
+            it.copy(
+                room = null,
+                activeRoomCode = null,
+                myPrivateHand = emptyList(),
+                activeSkillPresentation = null
+            )
+        }
     }
 
     override fun onCleared() {

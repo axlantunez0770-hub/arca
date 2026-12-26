@@ -417,20 +417,24 @@ fun SkillLibraryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (slot.isReserved) ObsidianElevated else theme.secondary.copy(alpha = 0.42f))
-                                    .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = skillIconFor(slot.symbolKey),
-                                    contentDescription = slot.name,
-                                    tint = if (slot.isReserved) accent else AntiqueGoldBright,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                            if (slot.skillId != null) {
+                                ArcanaSkillEmblem(skillId = slot.skillId, size = 44.dp)
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ObsidianElevated)
+                                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = skillIconFor(slot.symbolKey),
+                                        contentDescription = slot.name,
+                                        tint = accent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -585,38 +589,53 @@ fun RandomizationCeremonyScreen(
                     }
                 }
             } else if (currentSkill != null) {
-                // Silky continuous horizontal roulette carousel synced strictly 1:1 with debounced tick & lock audio
-                val allOfficialIds = remember { SkillId.entries.toList() }
-                val reelItems = remember(revealedCount, currentSkill.slotNumber) {
+                // True circular chain roulette: ZERO duplicate icons, seamless wrap from last -> first,
+                // unbiased landing position strictly matching the real random skill chosen by SkillSelectorEngine.
+                val ringData = remember(revealedCount, currentSkill.slotNumber) {
+                    val rng = kotlin.random.Random(System.nanoTime() xor (revealedCount * 7919L))
+                    val eligibleDistinct = uiState.skills
+                        .filter { !it.isReserved && it.enabled && it.skillId != null }
+                        .mapNotNull { it.skillId }
+                        .distinct()
+                    val pool = if (eligibleDistinct.size >= 8) eligibleDistinct else SkillId.entries.toList()
+                    val shuffledUnique = pool.shuffled(rng).toMutableList()
                     val targetId = currentSkill.skillId
-                    val spinCount = 14
-                    val list = MutableList(spinCount + 1) { idx ->
-                        val offset = (idx * 3 + revealedCount * 5) % allOfficialIds.size
-                        allOfficialIds[offset]
+                    if (targetId != null && targetId !in shuffledUnique) {
+                        shuffledUnique[rng.nextInt(shuffledUnique.size)] = targetId
                     }
-                    if (targetId != null) {
-                        list[spinCount] = targetId
-                    }
-                    list
+                    val targetIdx = if (targetId != null) {
+                        shuffledUnique.indexOf(targetId).coerceAtLeast(0)
+                    } else 0
+                    val ringSize = shuffledUnique.size.coerceAtLeast(1)
+                    val startIdx = rng.nextInt(ringSize)
+                    val forwardDist = (targetIdx - startIdx + ringSize) % ringSize
+                    // Always spin at least 1 full circular revolution + exact modular offset to land on targetIdx
+                    val totalSteps = ringSize + forwardDist + (if (forwardDist < ringSize / 2) ringSize else 0)
+                    Triple(shuffledUnique, startIdx, startIdx + totalSteps)
                 }
-                val targetSlot = reelItems.lastIndex
-                val scrollPos = remember(revealedCount, currentSkill.slotNumber) { Animatable(0f) }
+                val ringItems = ringData.first
+                val ringSize = ringItems.size.coerceAtLeast(1)
+                val startSlot = ringData.second
+                val endSlot = ringData.third
+                val winningIndexMod = ((endSlot % ringSize) + ringSize) % ringSize
+
+                val scrollPos = remember(revealedCount, currentSkill.slotNumber) { Animatable(startSlot.toFloat()) }
                 var rouletteSettled by remember(revealedCount, currentSkill.slotNumber) { mutableStateOf(false) }
                 var lockPulse by remember(revealedCount, currentSkill.slotNumber) { mutableIntStateOf(0) }
 
                 LaunchedEffect(revealedCount, currentSkill.slotNumber) {
                     rouletteSettled = false
-                    scrollPos.snapTo(0f)
-                    var lastTickedSlot = -1
+                    scrollPos.snapTo(startSlot.toFloat())
+                    var lastTickedSlot = startSlot - 1
                     scrollPos.animateTo(
-                        targetValue = targetSlot.toFloat(),
+                        targetValue = endSlot.toFloat(),
                         animationSpec = tween(
-                            durationMillis = 1150,
-                            easing = CubicBezierEasing(0.18f, 0.72f, 0.24f, 1.0f)
+                            durationMillis = 1280,
+                            easing = CubicBezierEasing(0.16f, 0.78f, 0.22f, 1.0f)
                         )
                     ) {
                         val crossed = kotlin.math.floor(value + 0.5f).toInt()
-                        if (crossed > lastTickedSlot && crossed < targetSlot) {
+                        if (crossed > lastTickedSlot && crossed < endSlot) {
                             lastTickedSlot = crossed
                             viewModel.audio.skillAudio.playRouletteTick(crossed)
                         }
@@ -639,7 +658,7 @@ fun RandomizationCeremonyScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Continuous scrolling emblem carousel viewport with center gold frame
+                        // Continuous circular chain emblem viewport (wraps seamlessly last -> first)
                         val itemStrideDp = 86.dp
                         Box(
                             modifier = Modifier
@@ -664,26 +683,27 @@ fun RandomizationCeremonyScreen(
                             )
                             val posPx = scrollPos.value
                             val centerSlot = kotlin.math.round(posPx).toInt()
-                            for (idx in (centerSlot - 2)..(centerSlot + 2)) {
-                                if (idx !in reelItems.indices) continue
-                                val dist = idx - posPx
+                            for (virtualIdx in (centerSlot - 2)..(centerSlot + 2)) {
+                                val modIdx = ((virtualIdx % ringSize) + ringSize) % ringSize
+                                val dist = virtualIdx - posPx
                                 val absDist = kotlin.math.abs(dist)
                                 val alphaVal = (1f - absDist * 0.42f).coerceIn(0f, 1f)
                                 val scaleVal = (1.04f - absDist * 0.22f).coerceIn(0.62f, 1.08f)
-                                val itemSkill = reelItems[idx]
+                                val itemSkill = ringItems[modIdx]
+                                val isWinnerAtRest = rouletteSettled && virtualIdx == endSlot && modIdx == winningIndexMod
                                 Box(
                                     modifier = Modifier.graphicsLayer {
                                         translationX = dist * itemStrideDp.toPx()
-                                        alpha = if (rouletteSettled && idx != targetSlot) 0.14f else alphaVal
-                                        scaleX = if (rouletteSettled && idx == targetSlot) 1.08f else scaleVal
-                                        scaleY = if (rouletteSettled && idx == targetSlot) 1.08f else scaleVal
+                                        alpha = if (rouletteSettled && !isWinnerAtRest) 0.14f else alphaVal
+                                        scaleX = if (isWinnerAtRest) 1.08f else scaleVal
+                                        scaleY = if (isWinnerAtRest) 1.08f else scaleVal
                                     },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     ArcanaSkillEmblem(
                                         skillId = itemSkill,
                                         size = 80.dp,
-                                        pulseTrigger = if (idx == targetSlot) lockPulse else 0
+                                        pulseTrigger = if (isWinnerAtRest) lockPulse else 0
                                     )
                                 }
                             }

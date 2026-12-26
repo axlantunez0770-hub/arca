@@ -29,6 +29,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.arcana.data.*
 import com.example.arcana.ui.components.ArcanaCardView
 import com.example.arcana.ui.components.ArcanaLockedCardBack
+import com.example.arcana.ui.components.ArcanaSkillEmblem
 import com.example.arcana.ui.components.BlackCardColorWheel
 import com.example.arcana.ui.components.ColorSearchWheel
 import com.example.arcana.ui.components.ForbiddenColorWheel
@@ -101,16 +102,20 @@ fun OnlineProcedureDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier.size(68.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    SkillThematicAnimation(skillId, modifier = Modifier.fillMaxSize())
-                    Icon(
-                        skillIconFor(meta?.symbolKey),
-                        contentDescription = proc.skillName,
-                        tint = AntiqueGoldBright,
-                        modifier = Modifier.size(28.dp)
-                    )
+                    if (skillId != null) {
+                        ArcanaSkillEmblem(skillId = skillId, size = 64.dp)
+                    } else {
+                        SkillThematicAnimation(skillId, modifier = Modifier.fillMaxSize())
+                        Icon(
+                            skillIconFor(meta?.symbolKey),
+                            contentDescription = proc.skillName,
+                            tint = AntiqueGoldBright,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
                 }
 
                 Text(
@@ -248,9 +253,12 @@ fun OnlineProcedureDialog(
                 } else {
                     Text(proc.statusMessage, color = ParchmentText, textAlign = TextAlign.Center, fontSize = 13.sp)
                     when (proc.type) {
-                        PendingProcedureType.CHOOSE_COLOR_WHEEL -> BlackCardColorWheel(onSelectColor = { c ->
-                            onSend(OnlineActionType.RESOLVE_COLOR_WHEEL, null, null, null, c, null, null)
-                        })
+                        PendingProcedureType.CHOOSE_COLOR_WHEEL -> BlackCardColorWheel(
+                            disabledColor = room.activeColor,
+                            onSelectColor = { c ->
+                                onSend(OnlineActionType.RESOLVE_COLOR_WHEEL, null, null, null, c, null, null)
+                            }
+                        )
                         PendingProcedureType.COLOR_PROHIBIDO -> ForbiddenColorWheel(onSelectColor = { c ->
                             onSend(OnlineActionType.RESOLVE_COLOR_PROHIBIDO, null, null, null, c, null, null)
                         })
@@ -630,6 +638,14 @@ fun OnlineProcedureDialog(
                                 }
                             } else {
                                 var give by remember(proc.id) { mutableStateOf(emptySet<String>()) }
+                                Text(
+                                    text = "«Puedes robar hasta 2 cartas, pero debes devolver la misma cantidad».",
+                                    color = AntiqueGoldBright,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(unlockedHand, key = { it.id }) { card ->
                                         ArcanaCardView(

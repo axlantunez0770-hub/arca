@@ -83,7 +83,10 @@ fun ArcanaTableView(
     activeInstantNotification: InstantSkillNotification? = null,
     skillAudio: ArcanaSkillAudio? = null,
     isSelectingTableTarget: Boolean = false,
+    tableTargetPromptText: String = "Elige a un jugador de la mesa para que busque un color",
+    allowSelfTableTarget: Boolean = true,
     onTableTargetClick: ((String) -> Unit)? = null,
+    activeOjoExchange: OjoDeSenuExchangeAnimState? = null,
     onEffectClick: ((ActiveEffect) -> Unit)? = null,
     drawPileCountOverride: Int? = null,
     hiddenHandCardIds: Set<String> = emptySet(),
@@ -425,12 +428,12 @@ fun ArcanaTableView(
             val pos = seatCoords[idx]
             val fanCenter = Offset(
                 x = pos.x + (tableCenter.x - pos.x) * fanPull,
-                y = pos.y + (tableCenter.y - pos.y) * fanPull + with(density) { 10.dp.toPx() }
+                y = pos.y + (tableCenter.y - pos.y) * fanPull
             )
+            // Orient fan strictly radially so its curved top faces its own seat owner for 2-8 players.
             val dx = tableCenter.x - pos.x
             val dy = tableCenter.y - pos.y
-            val rotDeg = (Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat() - 90f)
-                .coerceIn(-75f, 75f)
+            val rotDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat() - 90f
             val cardCount = seatCountsOverride?.get(p.id) ?: p.hand.size
             val lockedCount = activeEffectsSnapshot.lockedCountByPlayer[p.id] ?: 0
             Box(
@@ -445,7 +448,7 @@ fun ArcanaTableView(
                 OpponentCardFan(
                     cardCount = cardCount,
                     lockedCount = lockedCount,
-                    angleTowardCenterDeg = rotDeg * 0.48f,
+                    angleTowardCenterDeg = rotDeg,
                     cardW = oppCardW,
                     cardH = oppCardH
                 )
@@ -900,23 +903,24 @@ fun ArcanaTableView(
                                 isActive = isAnchorActive,
                                 activeAuraPulseProvider = activeAuraPulseProvider
                             )
-                            val heroBadgeClick = if (isSelectingTableTarget && onTableTargetClick != null) {
+                            val canPickSelf = isSelectingTableTarget && allowSelfTableTarget && onTableTargetClick != null
+                            val heroBadgeClick = if (canPickSelf) {
                                 Modifier.clickable { onTableTargetClick(anchorPlayer.id) }
                             } else Modifier
                             Box(
                                 modifier = Modifier
                                     .shadow(
-                                        elevation = if (isAnchorActive || isSelectingTableTarget) 8.dp else 4.dp,
+                                        elevation = if (isAnchorActive || canPickSelf) 8.dp else 4.dp,
                                         shape = RoundedCornerShape(10.dp),
-                                        ambientColor = if (isSelectingTableTarget) AntiqueGoldBright else if (isAnchorActive) Color.White else Color.Black,
-                                        spotColor = if (isSelectingTableTarget) AntiqueGoldBright else if (isAnchorActive) Color.White else Color.Black
+                                        ambientColor = if (canPickSelf) AntiqueGoldBright else if (isAnchorActive) Color.White else Color.Black,
+                                        spotColor = if (canPickSelf) AntiqueGoldBright else if (isAnchorActive) Color.White else Color.Black
                                     )
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xEB1A1320))
                                     .border(
-                                        width = if (isAnchorActive || isSelectingTableTarget) 2.dp else 1.2.dp,
+                                        width = if (isAnchorActive || canPickSelf) 2.dp else 1.2.dp,
                                         color = when {
-                                            isSelectingTableTarget -> AntiqueGoldBright
+                                            canPickSelf -> AntiqueGoldBright
                                             isAnchorActive -> Color.White
                                             viewerHasJinx -> Color(0xFF9C5EC4)
                                             else -> TavernSeatThemes.forRelativeSeat(0).glow
@@ -1075,7 +1079,7 @@ fun ArcanaTableView(
                     modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
                     Text(
-                        text = "Elige a un jugador de la mesa para que busque un color",
+                        text = tableTargetPromptText,
                         color = AntiqueGoldBright,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -1183,10 +1187,24 @@ fun ArcanaTableView(
             )
         }
 
-        // 9B. UNIFIED 3-SECOND CINEMATIC SKILL PRESENTATION (Blood Bond, Búsqueda Colorida lupa + all skills)
+        // 9B. UNIFIED CINEMATIC SKILL PRESENTATION (Blood Bond, Ojo de Senu eagle over real seats, Búsqueda Colorida)
         activeSkillPresentation?.let { presentation ->
             SkillPresentationOverlay(
                 presentation = presentation,
+                players = game.players,
+                seatCoords = seatCoords,
+                skillAudio = skillAudio,
+                reducedMotion = reducedMotion
+            )
+        }
+
+        // 9C. OJO DE SENU RETURN & DEPARTURE FLIGHT (Senu picks up returned face-down cards, delivers, and flies away)
+        activeOjoExchange?.let { exch ->
+            OjoDeSenuExchangeOverlay(
+                exchange = exch,
+                players = game.players,
+                seatCoords = seatCoords,
+                tableCenter = tableCenter,
                 skillAudio = skillAudio,
                 reducedMotion = reducedMotion
             )
@@ -1220,6 +1238,198 @@ fun ArcanaTableView(
                     Text("PASAR", color = Color(0xFFFDF6E8), fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OjoDeSenuExchangeOverlay(
+    exchange: OjoDeSenuExchangeAnimState,
+    players: List<Player>,
+    seatCoords: List<Offset>,
+    tableCenter: Offset,
+    skillAudio: ArcanaSkillAudio?,
+    reducedMotion: Boolean
+) {
+    val actIdx = players.indexOfFirst { it.id == exchange.activatorId }
+    val tgtIdx = players.indexOfFirst { it.id == exchange.targetId }
+    val actPos = seatCoords.getOrNull(actIdx) ?: return
+    val tgtPos = seatCoords.getOrNull(tgtIdx) ?: return
+
+    val progress = remember(exchange.id) { Animatable(0f) }
+    val count = exchange.exchangeCount.coerceIn(1, 2)
+    val dur = exchange.durationMs.toInt().coerceIn(900, 2400)
+    LaunchedEffect(exchange.id) {
+        if (skillAudio != null) {
+            skillAudio.playEagleLandAndGrab(eventKey = "senu_ex_grab_${exchange.id}")
+        }
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(durationMillis = dur, easing = androidx.compose.animation.core.LinearEasing))
+    }
+    LaunchedEffect(exchange.id, skillAudio) {
+        if (skillAudio != null) {
+            kotlinx.coroutines.delay((dur * 0.64f).toLong())
+            skillAudio.playEagleDeliverAndExit(eventKey = "senu_ex_exit_${exchange.id}")
+        }
+    }
+
+    val density = LocalDensity.current
+    val eagleSizeDp = 136.dp
+    val eagleSizePx = with(density) { eagleSizeDp.toPx() }
+    val cardW = 30.dp
+    val cardH = 44.dp
+    val halfW = with(density) { (cardW / 2).toPx() }
+    val halfH = with(density) { (cardH / 2).toPx() }
+    val trailPath = remember { androidx.compose.ui.graphics.Path() }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        val p = progress.value
+        val dx = tgtPos.x - actPos.x
+        val dy = tgtPos.y - actPos.y
+        val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+        val nx = -dy / len
+        val ny = dx / len
+        val mid = Offset((actPos.x + tgtPos.x) * 0.5f, (actPos.y + tgtPos.y) * 0.5f)
+        val arcLift = if (reducedMotion) 20f else 56f
+        val ctrlGive = Offset(mid.x - nx * arcLift, mid.y - ny * arcLift)
+        val ctrlSteal = Offset(mid.x + nx * arcLift, mid.y + ny * arcLift)
+
+        // Senu flight timeline: 0.00..0.18 swoop to activator -> 0.18..0.68 carry returned cards to rival -> 0.68..1.00 soar away skyward
+        val eaglePos: Offset
+        val holdingReturned: Boolean
+        val eagleScale: Float
+        val eagleAlpha: Float
+        val eagleFlip: Boolean
+        when {
+            p < 0.18f -> {
+                val t = senuSmoothStep(0f, 0.18f, p)
+                val start = Offset(actPos.x + (if (dx >= 0f) -60f else 60f), actPos.y - eagleSizePx * 0.85f)
+                eaglePos = Offset(start.x + (actPos.x - start.x) * t, start.y + (actPos.y - 26f - start.y) * t)
+                holdingReturned = t >= 0.72f
+                eagleScale = 0.86f + t * 0.12f
+                eagleAlpha = t
+                eagleFlip = dx >= 0f
+            }
+            p < 0.68f -> {
+                val t = senuSmoothStep(0.18f, 0.68f, p)
+                eaglePos = senuQuadBezier(Offset(actPos.x, actPos.y - 26f), Offset(ctrlGive.x, ctrlGive.y - 24f), Offset(tgtPos.x, tgtPos.y - 26f), t)
+                holdingReturned = t < 0.94f
+                eagleScale = 0.98f + sin(t * PI).toFloat() * 0.10f
+                eagleAlpha = 1f
+                eagleFlip = dx >= 0f
+            }
+            else -> {
+                val t = senuSmoothStep(0.68f, 1.0f, p)
+                val departEnd = Offset(tgtPos.x + (if (dx >= 0f) 140f else -140f), tgtPos.y - 290f)
+                eaglePos = senuQuadBezier(Offset(tgtPos.x, tgtPos.y - 26f), Offset((tgtPos.x + departEnd.x) * 0.5f, tgtPos.y - 120f), departEnd, t)
+                holdingReturned = false
+                eagleScale = 0.98f * (1f - t * 0.34f)
+                eagleAlpha = (1f - t).coerceIn(0f, 1f)
+                eagleFlip = dx >= 0f
+            }
+        }
+
+        // Subtle golden glide arc beneath cards + ground shadow under Senu
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val fadeAlpha = sin(p * PI).toFloat().coerceIn(0f, 1f)
+            trailPath.reset()
+            trailPath.moveTo(tgtPos.x, tgtPos.y)
+            trailPath.quadraticTo(ctrlSteal.x, ctrlSteal.y, actPos.x, actPos.y)
+            drawPath(
+                trailPath,
+                AntiqueGoldBright.copy(alpha = 0.42f * fadeAlpha),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
+            )
+            drawOval(
+                color = Color(0xFF030205).copy(alpha = 0.30f * eagleAlpha),
+                topLeft = Offset(eaglePos.x - 42f, eaglePos.y + 42f),
+                size = androidx.compose.ui.geometry.Size(84f, 22f)
+            )
+        }
+
+        // Stolen card backs glide cleanly from rival -> activator on upper arc (always face-down)
+        for (i in 0 until count) {
+            val lag = i * 0.12f
+            val u = ((p - lag) / (0.68f - lag * 0.5f)).coerceIn(0f, 1f)
+            val inv = 1f - u
+            val sx = inv * inv * tgtPos.x + 2f * inv * u * ctrlSteal.x + u * u * actPos.x
+            val sy = inv * inv * tgtPos.y + 2f * inv * u * ctrlSteal.y + u * u * actPos.y
+            ArcanaCardBack(
+                width = cardW,
+                height = cardH,
+                modifier = Modifier
+                    .offset { IntOffset((sx - halfW).roundToInt(), (sy - halfH).roundToInt()) }
+                    .graphicsLayer {
+                        rotationZ = -14f + 28f * u
+                        alpha = if (u <= 0.01f || u >= 0.99f) 0f else 1f
+                    }
+            )
+        }
+
+        // Returned card backs clutched beneath Senu's talons while carrying Activator -> Rival
+        if (holdingReturned) {
+            val talonY = eaglePos.y + eagleSizePx * 0.24f * eagleScale
+            for (i in 0 until count) {
+                val spreadX = if (count == 2) (i - 0.5f) * cardW.value * 1.45f else 0f
+                ArcanaCardBack(
+                    width = cardW,
+                    height = cardH,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (eaglePos.x + spreadX - halfW).roundToInt(),
+                                (talonY - halfH * 0.55f).roundToInt()
+                            )
+                        }
+                        .graphicsLayer {
+                            rotationZ = if (count == 2) (if (i == 0) -9f else 9f) else 0f
+                            scaleX = eagleScale * 0.92f
+                            scaleY = eagleScale * 0.92f
+                        }
+                )
+            }
+        }
+
+        // Same hand-drawn articulated Senu eagle sprite soaring off naturally at completion
+        SenuEagleSprite(
+            flapPhase = if (reducedMotion) 0.4f else p * 22f,
+            wingSpread = if (p > 0.68f) 1.08f else 1.02f,
+            flapAmplitude = if (reducedMotion) 0.25f else 1.0f,
+            alpha = eagleAlpha,
+            eyeGlow = 0.55f,
+            flipHorizontal = eagleFlip,
+            talonsClosed = if (holdingReturned) 1f else 0f,
+            modifier = Modifier
+                .size(eagleSizeDp)
+                .offset {
+                    IntOffset(
+                        (eaglePos.x - eagleSizePx * 0.5f).roundToInt(),
+                        (eaglePos.y - eagleSizePx * 0.5f).roundToInt()
+                    )
+                }
+                .graphicsLayer {
+                    scaleX = eagleScale
+                    scaleY = eagleScale
+                    rotationZ = if (p > 0.68f) (if (dx >= 0f) -12f else 12f) else 0f
+                }
+        )
+
+        // Compact floating pill
+        Surface(
+            color = Color(0xEB1C1208),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.4.dp, AntiqueGoldBright),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 64.dp)
+        ) {
+            Text(
+                text = "Ojo de Senu · $count ↔ $count",
+                color = AntiqueGoldBright,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
         }
     }
 }

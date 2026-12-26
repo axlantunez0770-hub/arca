@@ -167,6 +167,8 @@ fun OnlineModeScreen(
                     selfUid = user.uid,
                     myHand = state.myPrivateHand,
                     errorMessage = state.errorMessage,
+                    activeSkillPresentation = state.activeSkillPresentation,
+                    skillAudio = arcanaViewModel.audio.skillAudio,
                     onlineVm = onlineVm,
                     onLeave = { onlineVm.leaveCurrentRoom() }
                 )
@@ -571,6 +573,8 @@ private fun OnlineGameTableScreen(
     selfUid: String,
     myHand: List<ArcanaCard>,
     errorMessage: String?,
+    activeSkillPresentation: SkillPresentationState?,
+    skillAudio: com.example.arcana.audio.ArcanaSkillAudio?,
     onlineVm: OnlineViewModel,
     onLeave: () -> Unit
 ) {
@@ -632,6 +636,8 @@ private fun OnlineGameTableScreen(
         seatOfflineIds = offlineIds,
         bannerOverride = errorMessage ?: room.lastEffectBanner,
         bannerAccent = if (errorMessage != null) ArcaneCrimson else AntiqueGoldBright,
+        activeSkillPresentation = activeSkillPresentation,
+        skillAudio = skillAudio,
         onBack = onLeave,
         onPlayCards = { cardIds ->
             onlineVm.sendAction(OnlineActionType.PLAY_CARDS, cardIds = cardIds)

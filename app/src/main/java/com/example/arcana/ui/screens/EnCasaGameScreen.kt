@@ -234,7 +234,17 @@ fun EnCasaGameScreen(
         uiState.activeSkillPresentation == null &&
         uiState.activeColorSearch == null &&
         !uiState.isDrawSequenceActive &&
+        uiState.activeOjoExchange == null &&
         uiState.busquedaSelectedTargetId == null
+    val isOjoStep0TableSelect = game.phase == GamePhase.PROCEDURE_PAUSED &&
+        activeProc?.type == PendingProcedureType.OJO_DE_SENU &&
+        activeProc.step == 0 &&
+        !activeProc.revealReady &&
+        procResponder?.type == PlayerType.HUMAN &&
+        uiState.activeSkillPresentation == null &&
+        uiState.activeColorSearch == null &&
+        !uiState.isDrawSequenceActive &&
+        uiState.activeOjoExchange == null
 
     // Shared Dark-Fantasy Tabletop (identical to Online Mode!)
     ArcanaTableView(
@@ -328,8 +338,18 @@ fun EnCasaGameScreen(
         activeSkillPresentation = uiState.activeSkillPresentation,
         activeInstantNotification = uiState.activeInstantNotification,
         skillAudio = viewModel.audio.skillAudio,
-        isSelectingTableTarget = isBusquedaStep1TableSelect,
-        onTableTargetClick = { targetId -> viewModel.selectBusquedaTarget(targetId) },
+        isSelectingTableTarget = isBusquedaStep1TableSelect || isOjoStep0TableSelect,
+        tableTargetPromptText = if (isOjoStep0TableSelect) {
+            "Toca a un rival en la mesa para usar Ojo de Senu"
+        } else {
+            "Elige a un jugador de la mesa para que busque un color"
+        },
+        allowSelfTableTarget = !isOjoStep0TableSelect,
+        onTableTargetClick = { targetId ->
+            if (isOjoStep0TableSelect) viewModel.selectOjoTarget(targetId)
+            else viewModel.selectBusquedaTarget(targetId)
+        },
+        activeOjoExchange = uiState.activeOjoExchange,
         onEffectClick = { eff ->
             val mappedSkill = when (eff.type) {
                 ActiveEffectType.VINCULO_DE_SANGRE -> SkillId.VINCULO_DE_SANGRE
@@ -348,7 +368,7 @@ fun EnCasaGameScreen(
         },
         drawPileCountOverride = uiState.drawPileCountOverride,
         hiddenHandCardIds = uiState.hiddenHandCardIds,
-        isInteractionLocked = uiState.isDrawSequenceActive || uiState.activeSkillPresentation != null,
+        isInteractionLocked = uiState.isDrawSequenceActive || uiState.activeSkillPresentation?.skillId == SkillId.OJO_DE_SENU,
         activeNotification = uiState.activeNotification,
         hudMessageMs = uiState.gameSettings.hudMessageMs,
         isBotThinking = uiState.isBotThinking,
@@ -358,16 +378,19 @@ fun EnCasaGameScreen(
     )
 
     // Mandatory Procedure Overlay:
-    // - Hidden during 3s pre-HUD skill presentation (EXCEPT EL_ULTIMO, whose button must be live & fair immediately!)
-    // - Hidden during Step 3 search or card-by-card penalty animation
-    // - Hidden during Búsqueda Colorida Step 1 so the player taps characters directly on the live 3D table!
+    // - Hidden during active Ojo de Senu eagle scout or Búsqueda Colorida search/step-1 table select
+    // - EL_ULTIMO ¡UNO! button is ALWAYS live & fair immediately!
+    // - Decorative post-commit overlays (Blood Bond, Dome, activeOjoExchange) do NOT block decisions!
     val isUnoRaceProc = game.pendingProcedure?.type == PendingProcedureType.EL_ULTIMO
     if (game.phase == GamePhase.PROCEDURE_PAUSED &&
         game.pendingProcedure != null &&
-        (isUnoRaceProc || uiState.activeSkillPresentation == null) &&
-        uiState.activeColorSearch == null &&
-        !uiState.isDrawSequenceActive &&
-        !isBusquedaStep1TableSelect
+        (isUnoRaceProc || (
+            uiState.activeSkillPresentation == null &&
+                uiState.activeColorSearch == null &&
+                !uiState.isDrawSequenceActive
+            )) &&
+        !isBusquedaStep1TableSelect &&
+        !isOjoStep0TableSelect
     ) {
         EnCasaProcedureDialog(
             game = game,
@@ -378,26 +401,57 @@ fun EnCasaGameScreen(
         )
     }
 
-    // Beggar Curse Transfer Dialog
+    // Beggar Curse Transfer / Deck-Draw Dialog
     if (showBeggarPicker && currentPlayer != null) {
-        val donors = game.players.filter { p -> p.id != currentPlayer.id && p.hand.any { !game.isCardLocked(it.id) } }
+        val donors = ArcanaGameEngine.beggarEligibleDonors(game, currentPlayer.id)
+        val canDrawFromDeck = ArcanaGameEngine.canBeggarDrawFromDeck(game, currentPlayer.id)
+        val atCap = currentPlayer.hand.size >= 4
         AlertDialog(
             onDismissRequest = { showBeggarPicker = false },
             containerColor = ObsidianElevated,
             title = { Text("Maldición del Mendigo", color = ArcaneAmber) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("No puedes robar normalmente del mazo. Elige qué jugador entrega 1 carta:", color = ParchmentText, fontSize = 13.sp)
-                    donors.forEach { d ->
-                        Button(
-                            onClick = {
-                                val givenCard = d.hand.lastOrNull { !game.isCardLocked(it.id) } ?: return@Button
-                                viewModel.resolveBeggarTransfer(d.id, givenCard.id)
-                                showBeggarPicker = false
+                    if (atCap) {
+                        Text(
+                            "Ya tienes 4 cartas (límite máximo de Maldición del Mendigo). No puedes recibir más cartas.",
+                            color = ArcaneCrimson,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        Text(
+                            if (canDrawFromDeck) {
+                                "Los demás jugadores tienen 1 carta o no pueden entregar. Puedes robar del mazo (máx. 4 cartas) o pedir a un rival:"
+                            } else {
+                                "Elige qué jugador entrega 1 carta (límite máximo: 4 cartas en mano):"
                             },
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            Text("${d.name} (${d.hand.size} cartas)")
+                            color = ParchmentText,
+                            fontSize = 13.sp
+                        )
+                        if (canDrawFromDeck) {
+                            Button(
+                                onClick = {
+                                    viewModel.beggarDrawFromDeck(1)
+                                    showBeggarPicker = false
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("beggar_draw_deck_button")
+                            ) {
+                                Text("ROBAR DEL MAZO (${currentPlayer.hand.size}/4)", fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                        donors.forEach { d ->
+                            Button(
+                                onClick = {
+                                    val givenCard = d.hand.lastOrNull { !game.isCardLocked(it.id) } ?: return@Button
+                                    viewModel.resolveBeggarTransfer(d.id, givenCard.id)
+                                    showBeggarPicker = false
+                                },
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Text("${d.name} (${d.hand.size} cartas)")
+                            }
                         }
                     }
                 }

@@ -77,6 +77,7 @@ fun ArcanaPrismColorSelector(
     modifier: Modifier = Modifier,
     size: Dp = 236.dp,
     initialSelected: CardColor? = null,
+    disabledColor: CardColor? = null,
     isForbiddenMode: Boolean = false,
     showTransformingCard: Boolean = false,
     confirmDelayMs: Long = 520L,
@@ -155,7 +156,7 @@ fun ArcanaPrismColorSelector(
                         "Prisma mágico selector de color"
                     }
                 }
-                .pointerInput(confirming) {
+                .pointerInput(confirming, disabledColor) {
                     if (confirming) return@pointerInput
                     detectTapGestures { offset ->
                         val cx = this.size.width / 2f
@@ -171,6 +172,7 @@ fun ArcanaPrismColorSelector(
                             deg < 90f -> CardColor.AMARILLO
                             else -> CardColor.VERDE
                         }
+                        if (picked == disabledColor) return@detectTapGestures
                         if (chosenColor != picked || confirmDelayMs > 0L) {
                             chosenColor = picked
                             if (confirmDelayMs > 0L) {
@@ -241,11 +243,16 @@ fun ArcanaPrismColorSelector(
 
                 // 4 beveled crystal prism facets
                 segments.forEach { (color, startDeg, _) ->
-                    val isSel = sel == color
+                    val isDisabled = color == disabledColor
+                    val isSel = sel == color && !isDisabled
                     val hasSelection = sel != null
-                    val baseBg = cardColorPair(color).first
-                    val accent = cardColorAccent(color)
-                    val dimFactor = if (hasSelection && !isSel) 1f - 0.62f * flood else 1f
+                    val baseBg = if (isDisabled) Color(0xFF28242E) else cardColorPair(color).first
+                    val accent = if (isDisabled) Color(0xFF5D5766) else cardColorAccent(color)
+                    val dimFactor = when {
+                        isDisabled -> 0.42f
+                        hasSelection && !isSel -> 1f - 0.62f * flood
+                        else -> 1f
+                    }
                     val drawStart = startDeg + 4.5f
                     val drawSweep = 81f
                     val segOuterR = if (isSel) outerR * (1.0f + 0.05f * flood) else outerR * (1f - 0.03f * flood)
@@ -308,27 +315,43 @@ fun ArcanaPrismColorSelector(
                         style = Stroke(width = 3.2f, cap = StrokeCap.Round)
                     )
 
-                    // Forbidden X glyph if Color Prohibido mode
-                    if (isForbiddenMode && (isSel || !hasSelection)) {
+                    // Forbidden X glyph if Color Prohibido mode or disabled current active color
+                    if (isDisabled || (isForbiddenMode && (isSel || !hasSelection))) {
                         val iconPos = Offset(
                             cx + cos(midRad).toFloat() * (innerR + ringStroke * 0.52f),
                             cy + sin(midRad).toFloat() * (innerR + ringStroke * 0.52f)
                         )
-                        val xr = ringStroke * 0.14f
-                        drawLine(
-                            color = Color.White.copy(alpha = if (isSel) 0.92f else 0.28f),
-                            start = Offset(iconPos.x - xr, iconPos.y - xr),
-                            end = Offset(iconPos.x + xr, iconPos.y + xr),
-                            strokeWidth = if (isSel) 4f else 2f,
-                            cap = StrokeCap.Round
-                        )
-                        drawLine(
-                            color = Color.White.copy(alpha = if (isSel) 0.92f else 0.28f),
-                            start = Offset(iconPos.x + xr, iconPos.y - xr),
-                            end = Offset(iconPos.x - xr, iconPos.y + xr),
-                            strokeWidth = if (isSel) 4f else 2f,
-                            cap = StrokeCap.Round
-                        )
+                        val xr = ringStroke * 0.16f
+                        if (isDisabled) {
+                            drawCircle(
+                                color = Color(0xFFCAC2D4).copy(alpha = 0.72f),
+                                radius = xr * 1.35f,
+                                center = iconPos,
+                                style = Stroke(width = 3.2f)
+                            )
+                            drawLine(
+                                color = Color(0xFFCAC2D4).copy(alpha = 0.72f),
+                                start = Offset(iconPos.x - xr * 0.95f, iconPos.y + xr * 0.95f),
+                                end = Offset(iconPos.x + xr * 0.95f, iconPos.y - xr * 0.95f),
+                                strokeWidth = 3.2f,
+                                cap = StrokeCap.Round
+                            )
+                        } else {
+                            drawLine(
+                                color = Color.White.copy(alpha = if (isSel) 0.92f else 0.28f),
+                                start = Offset(iconPos.x - xr, iconPos.y - xr),
+                                end = Offset(iconPos.x + xr, iconPos.y + xr),
+                                strokeWidth = if (isSel) 4f else 2f,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = Color.White.copy(alpha = if (isSel) 0.92f else 0.28f),
+                                start = Offset(iconPos.x + xr, iconPos.y - xr),
+                                end = Offset(iconPos.x - xr, iconPos.y + xr),
+                                strokeWidth = if (isSel) 4f else 2f,
+                                cap = StrokeCap.Round
+                            )
+                        }
                     }
                 }
 
@@ -421,22 +444,37 @@ fun ArcanaPrismColorSelector(
 
         // Minimal, crisp color-label legend directly beneath the floating prism (no rectangular buttons!)
         Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             listOf(CardColor.ROJO, CardColor.AZUL, CardColor.VERDE, CardColor.AMARILLO).forEach { c ->
-                val active = chosenColor == c
+                val isDisabled = c == disabledColor
+                val active = chosenColor == c && !isDisabled
                 Surface(
-                    color = if (active) cardColorPair(c).first else Color(0xAA17111F),
+                    color = when {
+                        isDisabled -> Color(0x881A1720)
+                        active -> cardColorPair(c).first
+                        else -> Color(0xAA17111F)
+                    },
                     shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.graphicsLayer { alpha = if (chosenColor == null || active) 1f else 0.42f }
+                    modifier = Modifier.graphicsLayer {
+                        alpha = when {
+                            isDisabled -> 0.45f
+                            chosenColor == null || active -> 1f
+                            else -> 0.42f
+                        }
+                    }
                 ) {
                     Text(
-                        text = c.label,
-                        color = if (active) Color.White else ParchmentText.copy(alpha = 0.85f),
+                        text = if (isDisabled) "${c.label} ✕" else c.label,
+                        color = when {
+                            isDisabled -> MutedAsh
+                            active -> Color.White
+                            else -> ParchmentText.copy(alpha = 0.85f)
+                        },
                         fontSize = 10.sp,
                         fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }

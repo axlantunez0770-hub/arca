@@ -103,15 +103,24 @@ class ArcanaAudio(context: Context) {
     }
 
     private fun preloadMediaPlayer(sfx: ArcanaSfx, resId: Int) {
+        var player: MediaPlayer? = null
         runCatching {
-            val mp = MediaPlayer.create(appContext, resId) ?: return
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            mediaPlayers[sfx] = mp
+            val afd = appContext.resources.openRawResourceFd(resId) ?: return
+            afd.use {
+                val mp = MediaPlayer()
+                player = mp
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                mp.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+                mp.prepare()
+                mediaPlayers[sfx] = mp
+            }
+        }.onFailure {
+            runCatching { player?.release() }
         }
     }
 

@@ -73,7 +73,9 @@ object DeckFactory {
             val deckPos = idx + 1 // 1..16
             val slot = slotsMap[slotNum]
                 ?: throw IllegalArgumentException("Habilidad inválida en posición $slotNum")
+            val isColorProhibido = slot.skillId == SkillId.COLOR_PROHIBIDO
             val assignedColor = when {
+                isColorProhibido -> CardColor.NEGRO // Siempre carta negra de +2 (no cambio de color)
                 deckPos == 15 -> CardColor.AZUL
                 deckPos == 16 -> CardColor.NEGRO
                 deckPos % 2 == 1 -> CardColor.NEGRO // Impares (1,3,5,7,9,11,13): fondo negro con 4 colores al centro
@@ -81,7 +83,7 @@ object DeckFactory {
                     2 -> CardColor.ROJO
                     4 -> CardColor.VERDE
                     6 -> CardColor.ROJO
-                    8 -> CardColor.VERDE
+                    8 -> CardColor.NEGRO
                     10 -> CardColor.AMARILLO
                     12 -> CardColor.AZUL
                     14 -> CardColor.AMARILLO
@@ -95,7 +97,7 @@ object DeckFactory {
                     color = assignedColor,
                     skillSlotNumber = slot.slotNumber,
                     skillName = slot.name,
-                    hasColorChange = deckPos == 16 || slot.hasColorChange,
+                    hasColorChange = !isColorProhibido && (deckPos == 16 || slot.hasColorChange),
                     specialDeckIndex = deckPos
                 )
             )

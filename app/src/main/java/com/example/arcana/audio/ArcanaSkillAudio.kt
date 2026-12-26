@@ -553,6 +553,65 @@ class ArcanaSkillAudio(
         playGenericSkillPresentation(skillId, eventKey = null)
     }
 
+    // ---------------- OJO DE SENU — VUELO DEL ÁGUILA ----------------
+
+    /** Entrada aérea suave cuando Senu aparece sobre la mesa. */
+    fun playEagleAppear(eventKey: String? = null) {
+        if (!canPlay("senu_appear", 420L, eventKey)) return
+        val vol = effectiveVolume(0.28f)
+        if (vol <= 0f) return
+        playEagleWingBurst(durationMs = 460, volume = vol, flaps = 2, pitchFactor = 1.08f, rising = true)
+    }
+
+    /** Aleteo aireado sincronizado con el vuelo de Senu entre asientos. */
+    fun playEagleWingWhoosh(eventKey: String? = null) {
+        if (!canPlay("senu_wing", 300L, eventKey)) return
+        val vol = effectiveVolume(0.30f)
+        if (vol <= 0f) return
+        playEagleWingBurst(durationMs = 520, volume = vol, flaps = 3, pitchFactor = 0.96f, rising = false)
+    }
+
+    /**
+     * Chillido reconocible de águila (barrido descendente con vibrato orgánico y
+     * ligera aspereza de ave rapaz), controlado para no sonar estridente ni repetitivo.
+     */
+    fun playEagleRaptorCall(eventKey: String? = null) {
+        if (!canPlay("senu_call", 900L, eventKey)) return
+        val vol = effectiveVolume(0.27f)
+        if (vol <= 0f) return
+        playEagleScreech(volume = vol)
+    }
+
+    /** Descenso, aterrizaje y sujeción firme de 2 cartas en las garras de Senu. */
+    fun playEagleLandAndGrab(eventKey: String? = null) {
+        if (!canPlay("senu_grab", 320L, eventKey)) return
+        val vol = effectiveVolume(0.34f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(175.0, 82.0, 140, 0, harmonic = 0.28f, gain = 0.48f, softWave = true),
+                ToneSpec(580.0, 410.0, 72, 105, harmonic = 0.20f, gain = 0.56f),
+                ToneSpec(690.0, 470.0, 68, 175, harmonic = 0.18f, gain = 0.52f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Depósito de cartas, despegue y aleteo final mientras Senu se aleja. */
+    fun playEagleDeliverAndExit(eventKey: String? = null) {
+        if (!canPlay("senu_exit", 420L, eventKey)) return
+        val vol = effectiveVolume(0.30f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(520.0, 650.0, 105, 0, harmonic = 0.16f, gain = 0.42f, softWave = true),
+                ToneSpec(430.0, 520.0, 90, 85, harmonic = 0.14f, gain = 0.34f, softWave = true)
+            ),
+            volume = vol
+        )
+        playEagleWingBurst(durationMs = 680, volume = vol * 0.9f, flaps = 3, pitchFactor = 0.88f, rising = false, delayMs = 95L)
+    }
+
     // ---------------- SELECTOR CIRCULAR & ESTÁNDAR DE HABILIDADES ----------------
 
     /** Selección directa sobre la rueda circular / prisma de 4 colores. */
@@ -797,6 +856,153 @@ class ArcanaSkillAudio(
                 runCatching { track.release() }
             }
         }
+    }
+
+    /**
+     * Síntesis PCM dedicada para el chillido de águila:
+     * contorno en 2 fases (ataque agudo y caída tensa con vibrato rápido y soplo filtrado).
+     */
+    private fun playEagleScreech(volume: Float) {
+        scope.launch {
+            runCatching {
+                val totalMs = 740
+                val totalSamples = ((sampleRate * totalMs) / 1000).coerceIn(1024, sampleRate * 2)
+                val mix = FloatArray(totalSamples)
+                val rng = kotlin.random.Random(System.nanoTime())
+                var phase = 0.0
+                var lp1 = 0f
+                var lp2 = 0f
+
+                for (i in 0 until totalSamples) {
+                    val t = i.toFloat() / sampleRate.toFloat()
+                    val u = i.toFloat() / totalSamples.toFloat()
+                    // Classic eagle screech contour: sharp upward hook -> high piercing plateau -> descending cry
+                    val baseFreq = when {
+                        u < 0.10f -> 2050.0 + (2880.0 - 2050.0) * (u / 0.10f)
+                        u < 0.36f -> 2880.0 - (2880.0 - 2480.0) * ((u - 0.10f) / 0.26f)
+                        else -> 2480.0 - (2480.0 - 1290.0) * ((u - 0.36f) / 0.64f)
+                    }
+                    // Organic syrinx vibrato + subtle pitch rasp
+                    val vibrato = sin(2.0 * PI * 31.0 * t) * (36.0 + 26.0 * u)
+                    val flutter = sin(2.0 * PI * 112.0 * t) * 14.0
+                    val freq = (baseFreq + vibrato + flutter).coerceAtLeast(800.0)
+                    phase += (2.0 * PI * freq) / sampleRate
+
+                    // Asymmetric envelope with quick attack and smooth tail so it never clips
+                    val env = when {
+                        u < 0.07f -> u / 0.07f
+                        u < 0.28f -> 0.92f + 0.08f * sin(PI * ((u - 0.07f) / 0.21f)).toFloat()
+                        else -> exp((-2.7 * ((u - 0.28f) / 0.72f)).toDouble()).toFloat() * 0.95f
+                    }
+
+                    // Filtered breath noise blended lightly for authentic raptor rasp
+                    val white = rng.nextFloat() * 2f - 1f
+                    lp1 += 0.24f * (white - lp1)
+                    lp2 += 0.07f * (lp1 - lp2)
+                    val bandAir = (lp1 - lp2) * 0.42f
+
+                    // Warmer harmonic weighting (avoid harsh square-like piercing)
+                    val voice = (
+                        sin(phase) * 0.62 +
+                            sin(phase * 2.0) * 0.22 +
+                            sin(phase * 3.0) * 0.07
+                        ).toFloat()
+                    mix[i] = (voice + bandAir * 0.35f) * env
+                }
+
+                // Gentle low-pass smoothing to tame digital edge
+                var prev = 0f
+                for (i in mix.indices) {
+                    prev += 0.46f * (mix[i] - prev)
+                    mix[i] = prev
+                }
+                playNormalizedMix(mix, volume, totalMs)
+            }
+        }
+    }
+
+    /** Ráfaga aireada de aleteos de ave grande (ruido filtrado modulado por pulso de ala). */
+    private fun playEagleWingBurst(
+        durationMs: Int,
+        volume: Float,
+        flaps: Int,
+        pitchFactor: Float,
+        rising: Boolean,
+        delayMs: Long = 0L
+    ) {
+        scope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            runCatching {
+                val totalSamples = ((sampleRate * durationMs) / 1000).coerceIn(512, sampleRate * 2)
+                val mix = FloatArray(totalSamples)
+                val rng = kotlin.random.Random(System.nanoTime())
+                var lpA = 0f
+                var lpB = 0f
+                var subPhase = 0.0
+
+                for (i in 0 until totalSamples) {
+                    val u = i.toFloat() / totalSamples.toFloat()
+                    val overallEnv = if (rising) {
+                        (u * 1.4f).coerceAtMost(1f) * (1f - ((u - 0.72f).coerceAtLeast(0f) / 0.28f)).coerceIn(0f, 1f)
+                    } else {
+                        (1f - (u * 0.62f)).coerceIn(0.2f, 1f) * sin(PI * u).toFloat().coerceAtLeast(0f)
+                    }
+                    // Repeated wingbeat envelope
+                    val beatPhase = (u * flaps) % 1f
+                    val beatEnv = sin(PI * beatPhase).toFloat().let { it * it }
+                    val alphaHi = (0.14f + 0.14f * beatEnv) * pitchFactor.coerceIn(0.6f, 1.4f)
+                    val white = rng.nextFloat() * 2f - 1f
+                    lpA += alphaHi.coerceIn(0.05f, 0.45f) * (white - lpA)
+                    lpB += 0.03f * (lpA - lpB)
+                    val whoosh = (lpA - lpB) * 1.65f
+
+                    val thumpFreq = (95.0 + 42.0 * beatEnv) * pitchFactor
+                    subPhase += (2.0 * PI * thumpFreq) / sampleRate
+                    val airThump = sin(subPhase).toFloat() * 0.18f * beatEnv
+
+                    mix[i] = (whoosh + airThump) * beatEnv * overallEnv
+                }
+                playNormalizedMix(mix, volume, durationMs)
+            }
+        }
+    }
+
+    private suspend fun playNormalizedMix(mix: FloatArray, volume: Float, totalMs: Int) {
+        var peak = 0.001f
+        for (s in mix) {
+            val a = kotlin.math.abs(s)
+            if (a > peak) peak = a
+        }
+        val norm = (0.70f / maxOf(0.85f, peak)) * volume
+        val pcm = ShortArray(mix.size) { i ->
+            (mix[i] * norm * Short.MAX_VALUE).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(pcm.size * 2)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+
+        activeTracks += track
+        track.write(pcm, 0, pcm.size)
+        track.play()
+        delay(totalMs.toLong() + 120L)
+        activeTracks -= track
+        runCatching { track.stop() }
+        runCatching { track.release() }
     }
 
     fun stopAll() {

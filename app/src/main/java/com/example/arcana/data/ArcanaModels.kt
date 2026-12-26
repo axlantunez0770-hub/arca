@@ -139,6 +139,10 @@ data class ArcanaCard(
     val showsPlusTwoSymbol: Boolean
         get() = kind == CardKind.SPECIAL
 
+    /** True only for the black +2 card that also triggers color change (cannot be used to win). */
+    val isBlackColorChangePlusTwo: Boolean
+        get() = kind == CardKind.SPECIAL && color == CardColor.NEGRO && hasColorChange && showsPlusTwoSymbol
+
     fun displayTitle(): String = when (kind) {
         CardKind.NUMERIC -> number?.toString() ?: "?"
         CardKind.SKIP -> "Ø"
@@ -483,25 +487,25 @@ data class SkillOverride(
 @JsonClass(generateAdapter = true)
 data class GameSettings(
     // 10 independent configurable timing sliders (milliseconds)
-    val cardAnimMs: Long = 520L,
-    val dealCardMs: Long = 260L,
-    val botDelayMs: Long = 1350L,
-    val hudMessageMs: Long = 5000L,
-    val skillIntroMs: Long = 2200L,
-    val penaltyAnimMs: Long = 780L,
-    val colorChangeMs: Long = 950L,
-    val skipTurnMs: Long = 1100L,
-    val drawCardMs: Long = 480L,
-    val specialSkillAnimMs: Long = 1500L,
+    val cardAnimMs: Long = 360L,
+    val dealCardMs: Long = 200L,
+    val botDelayMs: Long = 650L,
+    val hudMessageMs: Long = 3800L,
+    val skillIntroMs: Long = 1600L,
+    val penaltyAnimMs: Long = 440L,
+    val colorChangeMs: Long = 620L,
+    val skipTurnMs: Long = 700L,
+    val drawCardMs: Long = 300L,
+    val specialSkillAnimMs: Long = 1100L,
     // Audio settings
     val masterVolume: Float = 1.0f,
     val sfxVolume: Float = 0.85f,
     val musicVolume: Float = 0.45f,
     val muted: Boolean = false,
     // Per-difficulty bot thinking delays (independent from visual animation durations)
-    val botEasyDelayMs: Long = 450L,
-    val botMediumDelayMs: Long = 600L,
-    val botExpertDelayMs: Long = 750L,
+    val botEasyDelayMs: Long = 300L,
+    val botMediumDelayMs: Long = 360L,
+    val botExpertDelayMs: Long = 420L,
     // Independent toggle for visual animations (never tied to audio mute)
     val animationsEnabled: Boolean = true,
     // Accessibility reduced-motion toggle (softens transitions/particles without removing clarity)
@@ -634,8 +638,70 @@ data class SkillPresentationState(
     val colorParam: CardColor? = null,
     val variantColor: CardColor? = null,
     val headlineText: String,
-    val durationMs: Long = 3000L
+    val durationMs: Long = 3000L,
+    val playbackState: AnimationPlaybackState = AnimationPlaybackState.BLOCKING
 )
+
+/**
+ * Evento público autoritativo de presentación compartido entre todos los clientes
+ * (En Casa y Online). NUNCA incluye manos privadas ni valores ocultos.
+ */
+data class SharedPresentationEvent(
+    val id: Long = 0L,
+    val skillId: SkillId = SkillId.VINCULO_DE_SANGRE,
+    val activatorId: String = "",
+    val activatorName: String = "",
+    val targetId: String? = null,
+    val targetName: String? = null,
+    val colorParam: CardColor? = null,
+    val headlineText: String = "",
+    val durationMs: Long = 3000L,
+    val playbackState: AnimationPlaybackState = AnimationPlaybackState.BLOCKING,
+    val issuedAtMs: Long = 0L
+) {
+    fun toMap(): Map<String, Any?> = mapOf(
+        "id" to id,
+        "skillId" to skillId.name,
+        "activatorId" to activatorId,
+        "activatorName" to activatorName,
+        "targetId" to targetId,
+        "targetName" to targetName,
+        "colorParam" to colorParam?.name,
+        "headlineText" to headlineText,
+        "durationMs" to durationMs,
+        "playbackState" to playbackState.name,
+        "issuedAtMs" to issuedAtMs
+    )
+
+    companion object {
+        fun fromMap(raw: Any?): SharedPresentationEvent? {
+            val map = raw as? Map<*, *> ?: return null
+            val id = (map["id"] as? Number)?.toLong() ?: return null
+            if (id <= 0L) return null
+            val skillId = (map["skillId"] as? String)
+                ?.let { runCatching { SkillId.valueOf(it) }.getOrNull() }
+                ?: return null
+            val color = (map["colorParam"] as? String)
+                ?.let { runCatching { CardColor.valueOf(it) }.getOrNull() }
+            val playback = (map["playbackState"] as? String)
+                ?.let { runCatching { AnimationPlaybackState.valueOf(it) }.getOrNull() }
+                ?: AnimationPlaybackState.BLOCKING
+            return SharedPresentationEvent(
+                id = id,
+                skillId = skillId,
+                activatorId = map["activatorId"] as? String ?: "",
+                activatorName = map["activatorName"] as? String ?: "",
+                targetId = map["targetId"] as? String,
+                targetName = map["targetName"] as? String,
+                colorParam = color,
+                headlineText = map["headlineText"] as? String ?: "",
+                durationMs = (map["durationMs"] as? Number)?.toLong()?.coerceIn(1000L, 4500L) ?: 3000L,
+                playbackState = playback,
+                issuedAtMs = (map["issuedAtMs"] as? Number)?.toLong() ?: 0L
+            )
+        }
+    }
+}
 
 /**
  * Notificación superior breve (3 segundos) para habilidades instantáneas.
@@ -654,3 +720,33 @@ data class InstantSkillNotification(
     val colorParam: CardColor? = null,
     val durationMs: Long = 3000L
 )
+
+/**
+ * Estado visual transitorio para la animación direccional de intercambio al confirmar Ojo de Senu.
+ * Solo transporta la cantidad y metadatos de asientos; no revela cartas ajenas al rival.
+ */
+data class OjoDeSenuExchangeAnimState(
+    val id: Long,
+    val activatorId: String,
+    val activatorName: String,
+    val targetId: String,
+    val targetName: String,
+    val exchangeCount: Int,
+    val durationMs: Long = 1350L
+)
+
+/**
+ * Estado global explícito de reproducción de animaciones para sincronizar jugadores humanos y bots
+ * sin depender de retrasos arbitrarios.
+ */
+enum class AnimationPlaybackState {
+    /** No hay animaciones activas. */
+    FINISHED,
+    /** Efecto meramente decorativo que NO bloquea el turno ni a los bots. */
+    DECORATIVE,
+    /** Ventana interactiva que espera decisión (ej. Ojo de Senu HUD, ¡UNO!, rueda de color). */
+    DECISION_REQUIRED,
+    /** Presentación o secuencia de robo que bloquea acciones hasta concluir. */
+    BLOCKING
+}
+
