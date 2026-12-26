@@ -1,0 +1,815 @@
+package com.example.arcana.audio
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import com.example.arcana.data.AudioSettings
+import com.example.arcana.data.CardColor
+import com.example.arcana.data.EffectCategory
+import com.example.arcana.data.SkillId
+import com.example.arcana.data.SkillLibrary
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.sin
+
+/**
+ * Sistema estándar de composición sonora temática para habilidades de ARCANA.
+ * - Genera efectos ligeros en tiempo real con síntesis PCM (sin depender de archivos externos
+ *   ni fallos de carga), con envolventes suaves, armónicos sutiles y volumen equilibrado.
+ * - Evita duplicados por evento (eventKey) y superposiciones estridentes.
+ * - Respeta estrictamente el silencio y volumen maestro/SFX de ARCANA.
+ * - Sirve como base común para Vínculo de Sangre, Búsqueda Colorida y todas las próximas habilidades.
+ */
+class ArcanaSkillAudio(
+    private val settingsProvider: () -> AudioSettings
+) {
+    private val sampleRate = 22050
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lastCueMs = ConcurrentHashMap<String, Long>()
+    private val playedEventKeys = ConcurrentHashMap<String, Long>()
+    private val activeTracks = ConcurrentHashMap.newKeySet<AudioTrack>()
+
+    @Volatile
+    private var lastGlobalCueMs: Long = 0L
+
+    private fun effectiveVolume(gain: Float = 1f): Float {
+        val s = settingsProvider()
+        if (s.muted || s.sfxVolume <= 0.01f || s.masterVolume <= 0.01f) return 0f
+        return (s.masterVolume.coerceIn(0f, 1f) * s.sfxVolume.coerceIn(0f, 1f) * gain).coerceIn(0f, 0.85f)
+    }
+
+    private fun canPlay(cueKey: String, minCooldownMs: Long, eventKey: String? = null): Boolean {
+        val now = System.currentTimeMillis()
+        // Prevent playing the exact same logical event twice within 4 seconds
+        if (eventKey != null) {
+            val prevEvt = playedEventKeys[eventKey]
+            if (prevEvt != null && now - prevEvt < 4000L) return false
+            playedEventKeys[eventKey] = now
+            // Occasional prune to keep memory tiny
+            if (playedEventKeys.size > 96) {
+                playedEventKeys.entries.removeIf { now - it.value > 10_000L }
+            }
+        }
+        val prevCue = lastCueMs[cueKey] ?: 0L
+        if (now - prevCue < minCooldownMs) return false
+        lastCueMs[cueKey] = now
+        lastGlobalCueMs = now
+        return true
+    }
+
+    // ---------------- BÚSQUEDA COLORIDA ----------------
+
+    /** 1. Aparición mágica de la lupa encantada. */
+    fun playLensAppear(eventKey: String? = null) {
+        if (!canPlay("lens_appear", 350L, eventKey)) return
+        val vol = effectiveVolume(0.42f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 587.33, freqEnd = 783.99, durationMs = 210, delayMs = 0, harmonic = 0.28f, gain = 0.72f),
+                ToneSpec(freqStart = 880.0, freqEnd = 1174.66, durationMs = 260, delayMs = 85, harmonic = 0.22f, gain = 0.55f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 2. Sonido sutil de búsqueda y exploración mientras se desliza la lupa. */
+    fun playLensSearchSweep(step: Int = 0, eventKey: String? = null) {
+        if (!canPlay("lens_sweep_$step", 160L, eventKey)) return
+        val vol = effectiveVolume(0.24f)
+        if (vol <= 0f) return
+        val base = 360.0 + (step % 4) * 55.0
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = base, freqEnd = base * 1.28, durationMs = 155, delayMs = 0, harmonic = 0.16f, gain = 0.65f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 3. Matiz sonoro único para cada uno de los 4 colores oficiales al pasar por la lente. */
+    fun playColorScanTone(color: CardColor, eventKey: String? = null) {
+        if (!canPlay("color_scan_${color.name}", 120L, eventKey)) return
+        val vol = effectiveVolume(0.32f)
+        if (vol <= 0f) return
+        val (f1, f2, harm) = when (color) {
+            CardColor.ROJO -> Triple(440.0, 523.25, 0.34f)      // Warm resonant brass-like A4->C5
+            CardColor.AZUL -> Triple(587.33, 698.46, 0.18f)     // Glassy cool bell D5->F5
+            CardColor.VERDE -> Triple(523.25, 659.25, 0.24f)    // Airy emerald chime C5->E5
+            CardColor.AMARILLO -> Triple(739.99, 880.0, 0.20f)  // Sparkling bright F#5->A5
+            CardColor.NEGRO -> Triple(293.66, 329.63, 0.30f)
+        }
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = f1, freqEnd = f2, durationMs = 190, delayMs = 0, harmonic = harm, gain = 0.7f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 4. Transformación especial cuando la lupa se vuelve dorada. */
+    fun playGoldenLensTransform(variantColor: CardColor = CardColor.AMARILLO, eventKey: String? = null) {
+        if (!canPlay("lens_golden", 400L, eventKey)) return
+        val vol = effectiveVolume(0.46f)
+        if (vol <= 0f) return
+        val shift = when (variantColor) {
+            CardColor.ROJO -> 0.94
+            CardColor.AZUL -> 1.00
+            CardColor.VERDE -> 1.06
+            CardColor.AMARILLO -> 1.12
+            CardColor.NEGRO -> 1.00
+        }
+        playNotes(
+            notes = listOf(
+                ToneSpec(523.25 * shift, 523.25 * shift, 280, 0, harmonic = 0.30f, gain = 0.55f),
+                ToneSpec(659.25 * shift, 659.25 * shift, 310, 65, harmonic = 0.28f, gain = 0.62f),
+                ToneSpec(783.99 * shift, 783.99 * shift, 340, 130, harmonic = 0.26f, gain = 0.68f),
+                ToneSpec(1046.50 * shift, 1080.0 * shift, 440, 195, harmonic = 0.22f, gain = 0.62f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 5. Confirmación mágica cuando se encuentra el color solicitado. */
+    fun playColorFoundConfirm(color: CardColor, eventKey: String? = null) {
+        if (!canPlay("color_found", 350L, eventKey)) return
+        val vol = effectiveVolume(0.48f)
+        if (vol <= 0f) return
+        val root = when (color) {
+            CardColor.ROJO -> 440.0
+            CardColor.AZUL -> 493.88
+            CardColor.VERDE -> 523.25
+            CardColor.AMARILLO -> 587.33
+            CardColor.NEGRO -> 392.0
+        }
+        playNotes(
+            notes = listOf(
+                ToneSpec(root, root, 420, 0, harmonic = 0.25f, gain = 0.65f),
+                ToneSpec(root * 1.25, root * 1.25, 420, 45, harmonic = 0.20f, gain = 0.58f),
+                ToneSpec(root * 1.50, root * 1.50, 480, 90, harmonic = 0.18f, gain = 0.55f),
+                ToneSpec(root * 2.00, root * 2.00, 520, 135, harmonic = 0.12f, gain = 0.42f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 6. Sonido variado por cada carta robada durante la Búsqueda Colorida. */
+    fun playSearchDrawCard(stepIndex: Int, matched: Boolean = false) {
+        if (!canPlay("search_draw", 90L)) return
+        val vol = effectiveVolume(if (matched) 0.40f else 0.26f)
+        if (vol <= 0f) return
+        val pitchOffset = (stepIndex % 6) * 28.0
+        val start = (if (matched) 580.0 else 330.0) + pitchOffset
+        playNotes(
+            notes = listOf(
+                ToneSpec(start, start * (if (matched) 1.45 else 1.18), 115, 0, harmonic = 0.22f, gain = 0.62f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    // ---------------- VÍNCULO DE SANGRE ----------------
+
+    /** 1. Invocación inicial grave y ritual de Vínculo de Sangre. */
+    fun playBloodInvocation(eventKey: String? = null) {
+        if (!canPlay("blood_invoke", 500L, eventKey)) return
+        val vol = effectiveVolume(0.46f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(110.0, 98.0, 520, 0, harmonic = 0.42f, gain = 0.72f, softWave = true),
+                ToneSpec(164.81, 146.83, 460, 70, harmonic = 0.35f, gain = 0.52f, softWave = true),
+                ToneSpec(220.0, 196.0, 380, 140, harmonic = 0.24f, gain = 0.35f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 2. Energía sanguínea recorriendo el lazo hacia el objetivo. */
+    fun playBloodLasso(eventKey: String? = null) {
+        if (!canPlay("blood_lasso", 500L, eventKey)) return
+        val vol = effectiveVolume(0.38f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(155.0, 310.0, 390, 0, harmonic = 0.38f, gain = 0.65f, softWave = true),
+                ToneSpec(232.0, 195.0, 320, 140, harmonic = 0.30f, gain = 0.45f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 3. Impacto / conexión cuando el lazo enlaza al personaje afectado. */
+    fun playBloodConnection(eventKey: String? = null) {
+        if (!canPlay("blood_connect", 500L, eventKey)) return
+        val vol = effectiveVolume(0.50f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                // Subtle heartbeat double-thud + crimson seal ring
+                ToneSpec(98.0, 58.0, 190, 0, harmonic = 0.30f, gain = 0.85f, softWave = true),
+                ToneSpec(116.0, 62.0, 240, 135, harmonic = 0.30f, gain = 0.72f, softWave = true),
+                ToneSpec(293.66, 220.0, 420, 120, harmonic = 0.26f, gain = 0.45f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 4. Pulso sutil ocasional mientras la vena está activa (limitado para no saturar). */
+    fun playBloodVeinPulse() {
+        if (!canPlay("blood_vein_pulse", 5800L)) return
+        val vol = effectiveVolume(0.16f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(82.41, 56.0, 160, 0, harmonic = 0.18f, gain = 0.70f, softWave = true),
+                ToneSpec(92.50, 58.0, 190, 155, harmonic = 0.18f, gain = 0.50f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    // ---------------- PIERDE TURNO (4 FASES) ----------------
+
+    fun playSkipCharge(eventKey: String? = null) {
+        if (!canPlay("skip_charge", 350L, eventKey)) return
+        val vol = effectiveVolume(0.36f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(138.59, 98.0, 420, 0, harmonic = 0.40f, gain = 0.72f, softWave = true),
+                ToneSpec(207.65, 130.81, 380, 55, harmonic = 0.28f, gain = 0.46f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playSkipImpact(eventKey: String? = null) {
+        if (!canPlay("skip_impact", 350L, eventKey)) return
+        val vol = effectiveVolume(0.54f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(120.0, 44.0, 260, 0, harmonic = 0.36f, gain = 0.92f, softWave = true),
+                ToneSpec(293.66, 110.0, 210, 0, harmonic = 0.45f, gain = 0.62f),
+                ToneSpec(174.61, 82.41, 300, 35, harmonic = 0.32f, gain = 0.48f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playSkipConfirm(eventKey: String? = null) {
+        if (!canPlay("skip_confirm", 350L, eventKey)) return
+        val vol = effectiveVolume(0.34f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(261.63, 220.0, 210, 0, harmonic = 0.26f, gain = 0.58f),
+                ToneSpec(196.0, 146.83, 290, 95, harmonic = 0.28f, gain = 0.56f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playSkipDissipate(eventKey: String? = null) {
+        if (!canPlay("skip_dissipate", 350L, eventKey)) return
+        val vol = effectiveVolume(0.24f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(329.63, 196.0, 340, 0, harmonic = 0.14f, gain = 0.48f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    // ---------------- REVERSA (3 FASES MODERADAS) ----------------
+
+    fun playReverseAppear(eventKey: String? = null) {
+        if (!canPlay("rev_appear", 350L, eventKey)) return
+        val vol = effectiveVolume(0.24f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(220.0, 329.63, 150, 0, harmonic = 0.18f, gain = 0.55f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playReverseCharge(color: CardColor? = null, eventKey: String? = null) {
+        if (!canPlay("rev_charge", 350L, eventKey)) return
+        val vol = effectiveVolume(0.24f)
+        if (vol <= 0f) return
+        val root = when (color) {
+            CardColor.ROJO -> 329.63
+            CardColor.AZUL -> 392.0
+            CardColor.VERDE -> 440.0
+            CardColor.AMARILLO -> 493.88
+            else -> 349.23
+        }
+        playNotes(
+            notes = listOf(
+                ToneSpec(root * 0.85, root * 1.15, 190, 0, harmonic = 0.18f, gain = 0.52f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playReverseSpin(eventKey: String? = null) {
+        if (!canPlay("rev_spin", 350L, eventKey)) return
+        val vol = effectiveVolume(0.28f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(440.0, 293.66, 170, 0, harmonic = 0.18f, gain = 0.55f, softWave = true),
+                ToneSpec(329.63, 523.25, 180, 140, harmonic = 0.16f, gain = 0.50f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playReverseConfirm(color: CardColor? = null, eventKey: String? = null) {
+        if (!canPlay("rev_confirm", 350L, eventKey)) return
+        val vol = effectiveVolume(0.28f)
+        if (vol <= 0f) return
+        val root = when (color) {
+            CardColor.ROJO -> 440.0
+            CardColor.AZUL -> 493.88
+            CardColor.VERDE -> 523.25
+            CardColor.AMARILLO -> 587.33
+            else -> 440.0
+        }
+        playNotes(
+            notes = listOf(
+                ToneSpec(root, root, 160, 0, harmonic = 0.18f, gain = 0.56f, softWave = true),
+                ToneSpec(root * 1.5, root * 1.5, 200, 70, harmonic = 0.14f, gain = 0.44f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    // ---------------- PRISMA 3D DE CAMBIO DE COLOR (5 FASES) ----------------
+
+    fun playPrismAppear(eventKey: String? = null) {
+        if (!canPlay("prism_appear", 350L, eventKey)) return
+        val vol = effectiveVolume(0.32f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(523.25, 659.25, 220, 0, harmonic = 0.24f, gain = 0.55f),
+                ToneSpec(783.99, 1046.5, 280, 65, harmonic = 0.18f, gain = 0.46f)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playPrismRotate() {
+        if (!canPlay("prism_rotate", 220L)) return
+        val vol = effectiveVolume(0.20f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(659.25, 783.99, 120, 0, harmonic = 0.18f, gain = 0.48f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playPrismSelect(color: CardColor) {
+        if (!canPlay("prism_select", 90L)) return
+        val vol = effectiveVolume(0.38f)
+        if (vol <= 0f) return
+        val freq = when (color) {
+            CardColor.ROJO -> 440.0
+            CardColor.AZUL -> 523.25
+            CardColor.VERDE -> 587.33
+            CardColor.AMARILLO -> 659.25
+            CardColor.NEGRO -> 329.63
+        }
+        playNotes(
+            notes = listOf(
+                ToneSpec(freq, freq * 1.15, 165, 0, harmonic = 0.26f, gain = 0.72f),
+                ToneSpec(freq * 1.5, freq * 1.5, 220, 45, harmonic = 0.18f, gain = 0.48f)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playPrismTransform(color: CardColor) {
+        if (!canPlay("prism_transform", 200L)) return
+        val vol = effectiveVolume(0.42f)
+        if (vol <= 0f) return
+        val root = when (color) {
+            CardColor.ROJO -> 392.0
+            CardColor.AZUL -> 440.0
+            CardColor.VERDE -> 493.88
+            CardColor.AMARILLO -> 554.37
+            CardColor.NEGRO -> 293.66
+        }
+        playNotes(
+            notes = listOf(
+                ToneSpec(root, root * 1.5, 260, 0, harmonic = 0.30f, gain = 0.65f, softWave = true),
+                ToneSpec(root * 1.25, root * 2.0, 290, 60, harmonic = 0.22f, gain = 0.52f)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playPrismConfirm(color: CardColor) {
+        playColorWheelConfirm(color)
+    }
+
+    // ---------------- ROTACIÓN DE MAZOS (5 FASES) ----------------
+
+    fun playRotationActivate(eventKey: String? = null) {
+        if (!canPlay("rot_activate", 400L, eventKey)) return
+        val vol = effectiveVolume(0.42f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(261.63, 392.0, 280, 0, harmonic = 0.28f, gain = 0.62f, softWave = true),
+                ToneSpec(392.0, 523.25, 310, 80, harmonic = 0.24f, gain = 0.56f)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playRotationLift(eventKey: String? = null) {
+        if (!canPlay("rot_lift", 400L, eventKey)) return
+        val vol = effectiveVolume(0.36f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(349.23, 587.33, 240, 0, harmonic = 0.20f, gain = 0.58f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playRotationWhoosh(step: Int = 0) {
+        if (!canPlay("rot_whoosh_$step", 140L)) return
+        val vol = effectiveVolume(0.30f)
+        if (vol <= 0f) return
+        val base = 290.0 + (step % 5) * 42.0
+        playNotes(
+            notes = listOf(
+                ToneSpec(base, base * 1.48, 175, 0, harmonic = 0.26f, gain = 0.58f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playRotationArrive(eventKey: String? = null) {
+        if (!canPlay("rot_arrive", 350L, eventKey)) return
+        val vol = effectiveVolume(0.36f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(523.25, 392.0, 170, 0, harmonic = 0.22f, gain = 0.60f),
+                ToneSpec(659.25, 523.25, 190, 55, harmonic = 0.18f, gain = 0.48f)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playRotationConfirm(eventKey: String? = null) {
+        if (!canPlay("rot_confirm", 400L, eventKey)) return
+        val vol = effectiveVolume(0.46f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(440.0, 440.0, 260, 0, harmonic = 0.24f, gain = 0.62f),
+                ToneSpec(554.37, 554.37, 300, 55, harmonic = 0.20f, gain = 0.58f),
+                ToneSpec(659.25, 659.25, 360, 110, harmonic = 0.18f, gain = 0.56f),
+                ToneSpec(880.0, 880.0, 400, 165, harmonic = 0.14f, gain = 0.44f)
+            ),
+            volume = vol
+        )
+    }
+
+    // ---------------- DOMO, CADENAS & RULETA DE HABILIDADES ----------------
+
+    fun playDomeActivate(eventKey: String? = null) {
+        if (!canPlay("dome_activate", 500L, eventKey)) return
+        val vol = effectiveVolume(0.44f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(329.63, 659.25, 340, 0, harmonic = 0.22f, gain = 0.62f, softWave = true),
+                ToneSpec(493.88, 987.77, 380, 90, harmonic = 0.20f, gain = 0.54f),
+                ToneSpec(659.25, 659.25, 420, 190, harmonic = 0.18f, gain = 0.46f)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playChainsLockSequence(eventKey: String? = null) {
+        if (!canPlay("chains_lock", 500L, eventKey)) return
+        val vol = effectiveVolume(0.44f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(246.94, 146.83, 120, 0, harmonic = 0.44f, gain = 0.72f),
+                ToneSpec(277.18, 164.81, 130, 130, harmonic = 0.44f, gain = 0.75f),
+                ToneSpec(220.0, 110.0, 260, 265, harmonic = 0.48f, gain = 0.82f)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playRouletteTick(step: Int) {
+        if (!canPlay("roulette_tick", 95L)) return
+        val vol = effectiveVolume(0.20f)
+        if (vol <= 0f) return
+        val freq = 540.0 + (step % 5) * 44.0
+        playNotes(
+            notes = listOf(ToneSpec(freq, freq * 0.92, 36, 0, harmonic = 0.12f, gain = 0.58f, softWave = true)),
+            volume = vol
+        )
+    }
+
+    fun playRouletteLock(eventKey: String? = null) {
+        if (!canPlay("roulette_lock", 260L, eventKey)) return
+        val vol = effectiveVolume(0.32f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(587.33, 587.33, 140, 0, harmonic = 0.18f, gain = 0.58f, softWave = true),
+                ToneSpec(880.0, 880.0, 210, 75, harmonic = 0.16f, gain = 0.52f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playSkillPreviewTap(skillId: SkillId) {
+        playGenericSkillPresentation(skillId, eventKey = null)
+    }
+
+    // ---------------- SELECTOR CIRCULAR & ESTÁNDAR DE HABILIDADES ----------------
+
+    /** Selección directa sobre la rueda circular / prisma de 4 colores. */
+    fun playColorWheelSelect(color: CardColor) {
+        playPrismSelect(color)
+    }
+
+    /** Confirmación al elegir un color en la rueda circular / prisma. */
+    fun playColorWheelConfirm(color: CardColor) {
+        if (!canPlay("wheel_confirm", 180L)) return
+        val vol = effectiveVolume(0.44f)
+        if (vol <= 0f) return
+        val root = when (color) {
+            CardColor.ROJO -> 440.0
+            CardColor.AZUL -> 493.88
+            CardColor.VERDE -> 523.25
+            CardColor.AMARILLO -> 587.33
+            CardColor.NEGRO -> 392.0
+        }
+        playNotes(
+            notes = listOf(
+                ToneSpec(root, root, 230, 0, harmonic = 0.24f, gain = 0.65f),
+                ToneSpec(root * 1.5, root * 1.5, 310, 60, harmonic = 0.20f, gain = 0.55f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Sonido breve de resolución para notificaciones superiores de habilidades instantáneas. */
+    fun playInstantSkillResolution(skillId: SkillId, eventKey: String? = null) {
+        if (!canPlay("instant_resolve_${skillId.name}", 400L, eventKey)) return
+        val vol = effectiveVolume(0.36f)
+        if (vol <= 0f) return
+        val root = when (skillId) {
+            SkillId.BUSQUEDA_COLORIDA -> 659.25
+            SkillId.DIVIDE_Y_VENCERAS -> 523.25
+            SkillId.ROTACION_DE_MAZOS -> 493.88
+            SkillId.EQUILIBRIO_PERFECTO -> 587.33
+            SkillId.CADENAS_PERPETUAS -> 293.66
+            else -> 554.37
+        }
+        playNotes(
+            notes = listOf(
+                ToneSpec(root, root, 180, 0, harmonic = 0.22f, gain = 0.58f),
+                ToneSpec(root * 1.25, root * 1.33, 240, 80, harmonic = 0.16f, gain = 0.50f)
+            ),
+            volume = vol
+        )
+    }
+
+    /**
+     * Composición sonora diferenciada por identidad para las 23 habilidades de ARCANA.
+     */
+    fun playGenericSkillPresentation(skillId: SkillId, eventKey: String? = null) {
+        if (!canPlay("generic_pres_${skillId.name}", 320L, eventKey)) return
+        val vol = effectiveVolume(0.40f)
+        if (vol <= 0f) return
+        val notes = when (skillId) {
+            SkillId.VINCULO_DE_SANGRE -> listOf(
+                ToneSpec(110.0, 98.0, 380, 0, harmonic = 0.42f, gain = 0.72f, softWave = true),
+                ToneSpec(164.81, 146.83, 340, 70, harmonic = 0.34f, gain = 0.52f, softWave = true)
+            )
+            SkillId.BUSQUEDA_COLORIDA -> listOf(
+                ToneSpec(587.33, 783.99, 200, 0, harmonic = 0.26f, gain = 0.65f),
+                ToneSpec(880.0, 1174.66, 260, 85, harmonic = 0.20f, gain = 0.54f)
+            )
+            SkillId.ROTACION_DE_MAZOS -> listOf(
+                ToneSpec(329.63, 493.88, 220, 0, harmonic = 0.24f, gain = 0.58f, softWave = true),
+                ToneSpec(493.88, 659.25, 250, 100, harmonic = 0.22f, gain = 0.55f, softWave = true),
+                ToneSpec(659.25, 392.0, 220, 200, harmonic = 0.18f, gain = 0.45f, softWave = true)
+            )
+            SkillId.DIVIDE_Y_VENCERAS -> listOf(
+                ToneSpec(523.25, 261.63, 190, 0, harmonic = 0.30f, gain = 0.65f),
+                ToneSpec(659.25, 329.63, 210, 90, harmonic = 0.24f, gain = 0.52f)
+            )
+            SkillId.OJO_DE_SENU -> listOf(
+                ToneSpec(698.46, 783.99, 280, 0, harmonic = 0.18f, gain = 0.55f, softWave = true),
+                ToneSpec(1046.5, 987.77, 360, 95, harmonic = 0.14f, gain = 0.45f, softWave = true)
+            )
+            SkillId.BAJO_CERO -> listOf(
+                ToneSpec(880.0, 1318.5, 240, 0, harmonic = 0.14f, gain = 0.52f),
+                ToneSpec(1174.66, 1567.98, 310, 80, harmonic = 0.12f, gain = 0.46f)
+            )
+            SkillId.MALA_SELECCION -> listOf(
+                ToneSpec(311.13, 261.63, 220, 0, harmonic = 0.34f, gain = 0.60f),
+                ToneSpec(233.08, 185.0, 280, 110, harmonic = 0.30f, gain = 0.50f, softWave = true)
+            )
+            SkillId.COLOR_PROHIBIDO -> listOf(
+                ToneSpec(246.94, 246.94, 180, 0, harmonic = 0.38f, gain = 0.65f),
+                ToneSpec(185.0, 146.83, 300, 120, harmonic = 0.32f, gain = 0.58f)
+            )
+            SkillId.MEZCLA_IMPERFECTA -> listOf(
+                ToneSpec(392.0, 523.25, 130, 0, harmonic = 0.22f, gain = 0.54f),
+                ToneSpec(493.88, 349.23, 130, 75, harmonic = 0.22f, gain = 0.52f),
+                ToneSpec(587.33, 440.0, 180, 150, harmonic = 0.20f, gain = 0.48f)
+            )
+            SkillId.DALTONISMO_GLOBAL -> listOf(
+                ToneSpec(440.0, 466.16, 280, 0, harmonic = 0.20f, gain = 0.50f, softWave = true),
+                ToneSpec(659.25, 622.25, 320, 90, harmonic = 0.16f, gain = 0.45f, softWave = true)
+            )
+            SkillId.MALDICION_DEL_MENDIGO -> listOf(
+                ToneSpec(220.0, 196.0, 280, 0, harmonic = 0.36f, gain = 0.58f, softWave = true),
+                ToneSpec(174.61, 130.81, 340, 120, harmonic = 0.34f, gain = 0.54f, softWave = true)
+            )
+            SkillId.RULETA_RUSA -> listOf(
+                ToneSpec(523.25, 392.0, 70, 0, harmonic = 0.40f, gain = 0.64f),
+                ToneSpec(440.0, 329.63, 70, 95, harmonic = 0.40f, gain = 0.64f),
+                ToneSpec(146.83, 82.41, 240, 200, harmonic = 0.32f, gain = 0.72f)
+            )
+            SkillId.EL_ULTIMO -> listOf(
+                ToneSpec(587.33, 880.0, 150, 0, harmonic = 0.26f, gain = 0.66f),
+                ToneSpec(783.99, 1046.5, 220, 95, harmonic = 0.24f, gain = 0.66f)
+            )
+            SkillId.QUIEN_DA_MAS -> listOf(
+                ToneSpec(349.23, 523.25, 160, 0, harmonic = 0.26f, gain = 0.58f),
+                ToneSpec(440.0, 659.25, 180, 80, harmonic = 0.24f, gain = 0.58f),
+                ToneSpec(587.33, 783.99, 260, 165, harmonic = 0.22f, gain = 0.60f)
+            )
+            SkillId.LA_ULTIMA_MENTIRA -> listOf(
+                ToneSpec(329.63, 311.13, 250, 0, harmonic = 0.28f, gain = 0.55f, softWave = true),
+                ToneSpec(466.16, 440.0, 290, 110, harmonic = 0.22f, gain = 0.48f, softWave = true)
+            )
+            SkillId.JUICIO_FINAL -> listOf(
+                ToneSpec(146.83, 146.83, 420, 0, harmonic = 0.40f, gain = 0.75f, softWave = true),
+                ToneSpec(220.0, 220.0, 420, 80, harmonic = 0.34f, gain = 0.58f),
+                ToneSpec(293.66, 261.63, 460, 160, harmonic = 0.28f, gain = 0.52f)
+            )
+            SkillId.DOMO_IMPENETRABLE -> listOf(
+                ToneSpec(329.63, 659.25, 300, 0, harmonic = 0.22f, gain = 0.62f, softWave = true),
+                ToneSpec(493.88, 987.77, 360, 85, harmonic = 0.20f, gain = 0.54f)
+            )
+            SkillId.GOLPE_EN_CADENA -> listOf(
+                ToneSpec(220.0, 146.83, 160, 0, harmonic = 0.38f, gain = 0.70f),
+                ToneSpec(261.63, 174.61, 160, 95, harmonic = 0.38f, gain = 0.72f),
+                ToneSpec(329.63, 196.0, 220, 190, harmonic = 0.40f, gain = 0.76f)
+            )
+            SkillId.EL_MAS_AMADO -> listOf(
+                ToneSpec(523.25, 659.25, 260, 0, harmonic = 0.20f, gain = 0.56f),
+                ToneSpec(659.25, 783.99, 280, 90, harmonic = 0.18f, gain = 0.54f),
+                ToneSpec(783.99, 1046.5, 360, 180, harmonic = 0.16f, gain = 0.52f)
+            )
+            SkillId.MALA_FORTUNA -> listOf(
+                ToneSpec(233.08, 174.61, 280, 0, harmonic = 0.36f, gain = 0.64f, softWave = true),
+                ToneSpec(185.0, 123.47, 360, 125, harmonic = 0.34f, gain = 0.58f, softWave = true)
+            )
+            SkillId.CADENAS_PERPETUAS -> listOf(
+                ToneSpec(246.94, 146.83, 120, 0, harmonic = 0.44f, gain = 0.70f),
+                ToneSpec(220.0, 110.0, 240, 125, harmonic = 0.46f, gain = 0.76f)
+            )
+            SkillId.EQUILIBRIO_PERFECTO -> listOf(
+                ToneSpec(440.0, 440.0, 240, 0, harmonic = 0.22f, gain = 0.56f),
+                ToneSpec(554.37, 554.37, 260, 75, harmonic = 0.18f, gain = 0.52f),
+                ToneSpec(659.25, 659.25, 320, 150, harmonic = 0.16f, gain = 0.48f)
+            )
+            SkillId.EPIDEMIA -> listOf(
+                ToneSpec(174.61, 155.56, 300, 0, harmonic = 0.38f, gain = 0.60f, softWave = true),
+                ToneSpec(233.08, 185.0, 340, 110, harmonic = 0.34f, gain = 0.52f, softWave = true)
+            )
+        }
+        playNotes(notes = notes, volume = vol)
+    }
+
+    // ---------------- SYNTHESIS ENGINE ----------------
+
+    private data class ToneSpec(
+        val freqStart: Double,
+        val freqEnd: Double,
+        val durationMs: Int,
+        val delayMs: Int = 0,
+        val harmonic: Float = 0.20f,
+        val gain: Float = 0.6f,
+        val softWave: Boolean = false
+    )
+
+    private fun playNotes(notes: List<ToneSpec>, volume: Float) {
+        if (notes.isEmpty() || volume <= 0f) return
+        scope.launch {
+            runCatching {
+                val totalMs = notes.maxOf { it.delayMs + it.durationMs } + 30
+                val totalSamples = ((sampleRate * totalMs) / 1000).coerceIn(256, sampleRate * 2)
+                val mix = FloatArray(totalSamples)
+
+                for (n in notes) {
+                    val startSample = (sampleRate * n.delayMs) / 1000
+                    val count = (sampleRate * n.durationMs) / 1000
+                    if (count <= 0) continue
+                    var phase = 0.0
+                    val attack = (count * (if (n.softWave) 0.16f else 0.05f)).coerceAtLeast(12f)
+                    for (i in 0 until count) {
+                        val idx = startSample + i
+                        if (idx >= totalSamples) break
+                        val u = i.toFloat() / count.toFloat()
+                        val env = if (i < attack) {
+                            i / attack
+                        } else {
+                            val d = (i - attack) / (count - attack).coerceAtLeast(1f)
+                            exp((-d * (if (n.softWave) 2.9 else 4.2)).toDouble()).toFloat()
+                        }
+                        val freq = n.freqStart + (n.freqEnd - n.freqStart) * u
+                        phase += (2.0 * PI * freq) / sampleRate
+                        val fundamental = sin(phase)
+                        val overtone = sin(phase * 2.0) * n.harmonic + sin(phase * 3.0) * (n.harmonic * 0.25f)
+                        mix[idx] += ((fundamental + overtone).toFloat() * env * n.gain)
+                    }
+                }
+
+                // Soft peak normalization so chords never clip or sound strident
+                var peak = 0.001f
+                for (s in mix) {
+                    val a = kotlin.math.abs(s)
+                    if (a > peak) peak = a
+                }
+                val norm = (0.72f / maxOf(1.0f, peak)) * volume
+                val pcm = ShortArray(totalSamples) { i ->
+                    (mix[i] * norm * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+
+                activeTracks += track
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                delay(totalMs.toLong() + 120L)
+                activeTracks -= track
+                runCatching { track.stop() }
+                runCatching { track.release() }
+            }
+        }
+    }
+
+    fun stopAll() {
+        val snapshot = activeTracks.toList()
+        activeTracks.clear()
+        snapshot.forEach { t ->
+            runCatching { t.stop() }
+            runCatching { t.release() }
+        }
+    }
+
+    fun release() {
+        stopAll()
+        scope.cancel()
+    }
+}

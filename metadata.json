@@ -1,0 +1,8 @@
+{
+  "name": "Remix ARCANA",
+  "description": "Juego de cartas y asistente de fantasía oscura para partidas en casa, online y mesa física.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

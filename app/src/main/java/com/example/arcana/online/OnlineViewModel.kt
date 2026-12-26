@@ -1,0 +1,494 @@
+package com.example.arcana.online
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.arcana.audio.ArcanaAudio
+import com.example.arcana.audio.ArcanaSfx
+import com.example.arcana.data.*
+import com.example.arcana.engine.ArcanaBotEngine
+import com.example.arcana.engine.ArcanaGameEngine
+import com.example.arcana.engine.SkillSelectorEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+
+data class OnlineUiState(
+    val displayName: String = "",
+    val avatarColorIndex: Int = 0,
+    val maxPlayersToCreate: Int = 8,
+    val joinCodeInput: String = "",
+    val activeRoomCode: String? = null,
+    val room: OnlineRoomSnapshot? = null,
+    val myPrivateHand: List<ArcanaCard> = emptyList(),
+    val myActiveRooms: List<OnlineRoomSnapshot> = emptyList(),
+    val isBusy: Boolean = false,
+    val errorMessage: String? = null,
+    val infoMessage: String? = null,
+    val isConnected: Boolean = true
+)
+
+class OnlineViewModel(
+    context: Context,
+    val selfUid: String,
+    initialName: String,
+    private val audio: ArcanaAudio
+) : ViewModel() {
+
+    private val repo = FirestoreOnlineRepository(context)
+    private val _uiState = MutableStateFlow(
+        OnlineUiState(displayName = initialName.ifBlank { ArcanaNames.randomUnique(emptyList()) }.take(24))
+    )
+    val uiState: StateFlow<OnlineUiState> = _uiState.asStateFlow()
+
+    private var roomJob: Job? = null
+    private var handJob: Job? = null
+    private var actionsJob: Job? = null
+    private var botJob: Job? = null
+    private var hostEngineState: EnCasaGameState? = null
+    private val processedNonces = mutableSetOf<String>()
+
+    init {
+        viewModelScope.launch {
+            repo.observeMyActiveRooms()
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<com.google.firebase.firestore.FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    _uiState.update { it.copy(errorMessage = fsErr?.localizedMessage ?: "Error al buscar salas activas.") }
+                }
+                .collect { rooms ->
+                    _uiState.update { it.copy(myActiveRooms = rooms) }
+                }
+        }
+    }
+
+    fun updateDisplayName(name: String) {
+        _uiState.update { it.copy(displayName = name.take(24), errorMessage = null) }
+    }
+
+    fun updateAvatarColor(index: Int) {
+        _uiState.update { it.copy(avatarColorIndex = index.coerceIn(0, 7)) }
+    }
+
+    fun updateMaxPlayers(max: Int) {
+        _uiState.update { it.copy(maxPlayersToCreate = max.coerceIn(2, 8)) }
+    }
+
+    fun updateJoinCode(raw: String) {
+        val digits = raw.filter { it.isDigit() }.take(5)
+        _uiState.update { it.copy(joinCodeInput = digits, errorMessage = null) }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun clearInfo() {
+        _uiState.update { it.copy(infoMessage = null) }
+    }
+
+    fun createRoom() {
+        val st = _uiState.value
+        val name = st.displayName.trim().ifBlank { "Anfitrión" }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repo.upsertUserProfile(name, st.avatarColorIndex)
+            repo.createRoom(name, st.maxPlayersToCreate, st.avatarColorIndex)
+                .onSuccess { code ->
+                    audio.play(ArcanaSfx.CONFIRM)
+                    _uiState.update { it.copy(isBusy = false, infoMessage = "Sala $code creada. Comparte el código.") }
+                    attachRoom(code)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.localizedMessage ?: "No se pudo crear la sala.") }
+                }
+        }
+    }
+
+    fun joinRoom(overrideCode: String? = null) {
+        val st = _uiState.value
+        val code = (overrideCode ?: st.joinCodeInput).trim()
+        val name = st.displayName.trim().ifBlank { "Jugador" }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repo.upsertUserProfile(name, st.avatarColorIndex)
+            repo.joinRoom(code, name, st.avatarColorIndex)
+                .onSuccess { joinedCode ->
+                    audio.play(ArcanaSfx.CONFIRM)
+                    _uiState.update { it.copy(isBusy = false, joinCodeInput = "", infoMessage = "Conectado a la sala $joinedCode.") }
+                    attachRoom(joinedCode)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.localizedMessage ?: "No se pudo entrar a la sala.") }
+                }
+        }
+    }
+
+    fun leaveCurrentRoom() {
+        val room = _uiState.value.room ?: run {
+            detachRoom()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            repo.leaveOrCloseRoom(room)
+            detachRoom()
+            _uiState.update { it.copy(isBusy = false, infoMessage = "Saliste de la sala.") }
+        }
+    }
+
+    fun addBot(difficulty: BotDifficulty) {
+        val room = _uiState.value.room ?: return
+        viewModelScope.launch {
+            repo.addBotSeat(room, difficulty)
+                .onSuccess { audio.play(ArcanaSfx.SELECT) }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun removeBot(botId: String) {
+        val room = _uiState.value.room ?: return
+        viewModelScope.launch {
+            repo.removeBotSeat(room, botId)
+                .onSuccess { audio.play(ArcanaSfx.DISCARD) }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun startOnlineMatch(manualEndTurn: Boolean = false) {
+        val room = _uiState.value.room ?: return
+        if (room.hostUid != selfUid) return
+        if (room.players.size < 2) {
+            _uiState.update { it.copy(errorMessage = "Se necesitan al menos 2 jugadores (humanos o bots).") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            val (pickedSkills, _) = SkillSelectorEngine.drawRandom16(SkillLibrary.officialSlots(), emptySet())
+            val players = room.players.map { seat ->
+                Player(
+                    id = seat.id,
+                    name = seat.name,
+                    type = if (seat.isBot) PlayerType.BOT else PlayerType.HUMAN,
+                    difficulty = seat.difficulty,
+                    isConnected = seat.connected
+                )
+            }
+            val started = ArcanaGameEngine.startNewGame(
+                playersInput = players,
+                selectedSkillSlots = pickedSkills,
+                startingPlayerIndex = 0,
+                direction = TurnDirection.CLOCKWISE,
+                manualEndTurnMode = manualEndTurn
+            ).copy(
+                phase = GamePhase.PLAYING,
+                handRevealedForCurrentPlayer = true
+            )
+            hostEngineState = started
+            processedNonces.clear()
+            repo.commitEngineState(room, started, lastActionId = "start")
+                .onSuccess {
+                    audio.play(ArcanaSfx.SHUFFLE)
+                    _uiState.update { it.copy(isBusy = false, infoMessage = "¡Partida iniciada! ${DeckFactory.CARDS_PER_PLAYER} cartas repartidas.") }
+                    scheduleHostBotsIfNeeded()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.localizedMessage ?: "No se pudo iniciar la partida.") }
+                }
+        }
+    }
+
+    fun attachRoom(roomCode: String) {
+        detachRoom()
+        _uiState.update { it.copy(activeRoomCode = roomCode, errorMessage = null) }
+
+        roomJob = viewModelScope.launch {
+            repo.observeRoom(roomCode)
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<com.google.firebase.firestore.FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    _uiState.update { it.copy(isConnected = false, errorMessage = fsErr?.localizedMessage ?: "Conexión interrumpida.") }
+                }
+                .collect { snap ->
+                    if (snap == null) {
+                        _uiState.update { it.copy(room = null, activeRoomCode = null, infoMessage = "La sala fue cerrada.") }
+                        detachRoom()
+                        return@collect
+                    }
+                    val wasHost = _uiState.value.room?.hostUid == selfUid
+                    val isHostNow = snap.hostUid == selfUid
+                    _uiState.update { it.copy(room = snap, isConnected = true) }
+
+                    // Host coordinator listener (also handles seamless host transfer!)
+                    if (isHostNow && (!wasHost || actionsJob == null)) {
+                        attachHostCoordinator(snap)
+                    } else if (!isHostNow && actionsJob != null) {
+                        actionsJob?.cancel()
+                        actionsJob = null
+                    }
+                }
+        }
+
+        handJob = viewModelScope.launch {
+            repo.observeMyPrivateHand(roomCode)
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<com.google.firebase.firestore.FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                }
+                .collect { cards ->
+                    _uiState.update { it.copy(myPrivateHand = cards) }
+                }
+        }
+    }
+
+    private fun attachHostCoordinator(room: OnlineRoomSnapshot) {
+        actionsJob?.cancel()
+        viewModelScope.launch {
+            if (hostEngineState == null && room.status == OnlineRoomStatus.PLAYING) {
+                repo.loadHostEngineState(room.roomCode).onSuccess { loaded ->
+                    hostEngineState = loaded
+                    scheduleHostBotsIfNeeded()
+                }
+            }
+        }
+        actionsJob = viewModelScope.launch {
+            repo.observePendingActions(room.roomCode)
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<com.google.firebase.firestore.FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                }
+                .collect { pending ->
+                    for (cmd in pending) {
+                        processActionAsHost(cmd)
+                    }
+                }
+        }
+    }
+
+    private suspend fun processActionAsHost(cmd: OnlineActionCommand) {
+        val room = _uiState.value.room ?: return
+        if (room.hostUid != selfUid) return
+        if (cmd.clientNonce in processedNonces) {
+            repo.markActionStatus(room.roomCode, cmd.id, "PROCESSED")
+            return
+        }
+        val curr = hostEngineState ?: run {
+            repo.loadHostEngineState(room.roomCode).getOrNull()?.also { hostEngineState = it }
+        } ?: return
+
+        val actorSeat = room.players.find { it.uid == cmd.actorUid } ?: run {
+            repo.markActionStatus(room.roomCode, cmd.id, "REJECTED", "Jugador no pertenece a la sala.")
+            return
+        }
+
+        val isTurnOwner = curr.currentPlayer?.id == actorSeat.id
+        val proc = curr.pendingProcedure
+        val isResponder = proc != null && (
+            proc.currentResponderId == actorSeat.id ||
+                (proc.revealReady && proc.activatorPlayerId == actorSeat.id) ||
+                (proc.type == PendingProcedureType.CHOOSE_COLOR_WHEEL && proc.activatorPlayerId == actorSeat.id)
+            )
+
+        val nextState = when (cmd.actionType) {
+            OnlineActionType.PLAY_CARDS -> if (isTurnOwner) ArcanaGameEngine.playCards(curr, cmd.cardIds.orEmpty()) else curr
+            OnlineActionType.NORMAL_DRAW -> if (isTurnOwner) ArcanaGameEngine.normalDraw(curr, 1) else curr
+            OnlineActionType.END_TURN -> if (isTurnOwner) ArcanaGameEngine.passOrEndTurn(curr) else curr
+            OnlineActionType.BEGGAR_TRANSFER -> if (isTurnOwner && cmd.targetId != null && cmd.cardIds?.firstOrNull() != null) {
+                ArcanaGameEngine.beggarReceiveCard(curr, cmd.targetId, cmd.cardIds.first())
+            } else curr
+            OnlineActionType.RESOLVE_COLOR_WHEEL -> if (isResponder && cmd.color != null) ArcanaGameEngine.resolveColorWheel(curr, cmd.color) else curr
+            OnlineActionType.RESOLVE_VINCULO -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveVinculoDeSangre(curr, cmd.targetId) else curr
+            OnlineActionType.RESOLVE_BUSQUEDA -> if (isResponder && cmd.color != null && cmd.targetId != null) ArcanaGameEngine.resolveBusquedaColorida(curr, cmd.color, cmd.targetId) else curr
+            OnlineActionType.RESOLVE_ROTACION -> if (isResponder && cmd.direction != null) ArcanaGameEngine.resolveRotacionDeMazos(curr, cmd.direction) else curr
+            OnlineActionType.RESOLVE_DIVIDE -> if (isResponder) ArcanaGameEngine.resolveDivideYVenceras(curr, cmd.cardIds.orEmpty()) else curr
+            OnlineActionType.SELECT_OJO_TARGET -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.selectOjoDeSenuTarget(curr, cmd.targetId) else curr
+            OnlineActionType.RESOLVE_OJO_EXCHANGE -> if (isResponder) {
+                ArcanaGameEngine.resolveOjoDeSenuExchange(curr, listOfNotNull(cmd.targetId), cmd.cardIds.orEmpty())
+            } else curr
+            OnlineActionType.RESOLVE_BAJO_CERO -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveBajoCero(curr, cmd.targetId) else curr
+            OnlineActionType.SUBMIT_MALA_SELECCION_COLOR -> if (isResponder && cmd.color != null) ArcanaGameEngine.submitMalaSeleccionActivatorColor(curr, cmd.color) else curr
+            OnlineActionType.SUBMIT_MALA_SELECCION_CARD -> if (isResponder) ArcanaGameEngine.submitMalaSeleccionCard(curr, actorSeat.id, cmd.cardIds?.firstOrNull() ?: "NONE") else curr
+            OnlineActionType.RESOLVE_COLOR_PROHIBIDO -> if (isResponder && cmd.color != null) ArcanaGameEngine.resolveColorProhibido(curr, cmd.color) else curr
+            OnlineActionType.RESOLVE_MEZCLA -> if (isResponder) ArcanaGameEngine.resolveMezclaImperfecta(curr, actorSeat.id, cmd.cardIds.orEmpty()) else curr
+            OnlineActionType.RESOLVE_MENDIGO -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveMaldicionDelMendigo(curr, cmd.targetId) else curr
+            OnlineActionType.SET_ROULETTE_STARTER -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.setRouletteStarter(curr, cmd.targetId) else curr
+            OnlineActionType.FIRE_ROULETTE -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.fireRoulette(curr, cmd.targetId) else curr
+            OnlineActionType.RESOLVE_EL_ULTIMO -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveElUltimo(curr, cmd.targetId, cmd.secondTargetId) else curr
+            OnlineActionType.SUBMIT_QUIEN_DA_MAS -> if (isResponder) ArcanaGameEngine.submitQuienDaMas(curr, actorSeat.id, cmd.cardIds.orEmpty()) else curr
+            OnlineActionType.SUBMIT_MENTIRA_SETUP -> if (isResponder && cmd.targetId != null && cmd.color != null) ArcanaGameEngine.submitMentiraSetup(curr, cmd.targetId, cmd.color) else curr
+            OnlineActionType.SUBMIT_MENTIRA_CLAIM -> if (isResponder && cmd.flag != null) ArcanaGameEngine.submitMentiraClaim(curr, cmd.flag) else curr
+            OnlineActionType.RESOLVE_MENTIRA -> if (isResponder && cmd.flag != null) ArcanaGameEngine.resolveLaUltimaMentira(curr, cmd.flag) else curr
+            OnlineActionType.SELECT_JUICIO_PLAYERS -> if (isResponder && cmd.targetId != null && cmd.secondTargetId != null) ArcanaGameEngine.selectJuicioPlayers(curr, cmd.targetId, cmd.secondTargetId) else curr
+            OnlineActionType.SUBMIT_JUICIO_CHOICE -> if (isResponder && cmd.flag != null) ArcanaGameEngine.submitJuicioChoice(curr, actorSeat.id, cmd.flag) else curr
+            OnlineActionType.RESOLVE_DOMO -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveDomoImpenetrable(curr, cmd.targetId) else curr
+            OnlineActionType.START_GOLPE_CADENA -> if (isResponder && cmd.direction != null) ArcanaGameEngine.startGolpeEnCadena(curr, cmd.direction) else curr
+            OnlineActionType.STEP_GOLPE_CADENA -> if (isResponder && cmd.flag != null) ArcanaGameEngine.stepGolpeEnCadena(curr, cmd.flag) else curr
+            OnlineActionType.SUBMIT_EL_MAS_AMADO_VOTE -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.submitElMasAmadoVote(curr, actorSeat.id, cmd.targetId) else curr
+            OnlineActionType.RESOLVE_MALA_FORTUNA -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveMalaFortuna(curr, cmd.targetId) else curr
+            OnlineActionType.SELECT_CADENAS_TARGET -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.selectCadenasTarget(curr, cmd.targetId) else curr
+            OnlineActionType.RESOLVE_CADENAS_LOCK -> if (isResponder) ArcanaGameEngine.resolveCadenasPerpetuasLockCards(curr, cmd.cardIds.orEmpty()) else curr
+            OnlineActionType.SUBMIT_EQUILIBRIO_CHOICE -> if (isResponder) ArcanaGameEngine.submitEquilibrioPerfectoChoice(curr, actorSeat.id, cmd.cardIds.orEmpty()) else curr
+            OnlineActionType.ACK_PROCEDURE_REVEAL -> if (isResponder) ArcanaGameEngine.acknowledgeProcedureReveal(curr) else curr
+            OnlineActionType.REGISTER_UNO_RESPONSE -> if (proc != null && proc.type == PendingProcedureType.EL_ULTIMO) {
+                ArcanaGameEngine.registerUnoResponse(curr, actorSeat.id)
+            } else curr
+        }
+
+        processedNonces.add(cmd.clientNonce)
+        if (nextState == curr) {
+            repo.markActionStatus(room.roomCode, cmd.id, "REJECTED", nextState.lastEffectBanner ?: "Acción inválida.")
+        } else {
+            // Auto-skip device pass veil in Online mode (each player has their own device!)
+            val normalized = if (nextState.phase == GamePhase.AWAITING_PASS_DEVICE) {
+                nextState.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
+            } else nextState
+            hostEngineState = normalized
+            repo.commitEngineState(room, normalized, lastActionId = cmd.id)
+            repo.markActionStatus(room.roomCode, cmd.id, "PROCESSED")
+            audio.play(if (normalized.phase == GamePhase.FINISHED) ArcanaSfx.VICTORY else ArcanaSfx.PLAY_CARD)
+            scheduleHostBotsIfNeeded()
+        }
+    }
+
+    private fun scheduleHostBotsIfNeeded() {
+        if (botJob?.isActive == true) return
+        botJob = viewModelScope.launch {
+            var safety = 0
+            while (safety++ < 64) {
+                val room = _uiState.value.room ?: break
+                if (room.hostUid != selfUid || room.status != OnlineRoomStatus.PLAYING) break
+                val g = hostEngineState ?: break
+                if (g.phase == GamePhase.FINISHED) break
+
+                if (g.phase == GamePhase.PROCEDURE_PAUSED) {
+                    val proc = g.pendingProcedure ?: break
+                    if (proc.type == PendingProcedureType.EL_ULTIMO && proc.unoRaceActive && !proc.revealReady) {
+                        val eligible = proc.unoEligiblePlayerIds.ifEmpty {
+                            g.players.filter { it.id != proc.activatorPlayerId }.map { it.id }
+                        }
+                        val nextBot = eligible.firstOrNull { pid ->
+                            pid !in proc.unoResponseOrder && g.players.find { it.id == pid }?.type == PlayerType.BOT
+                        }
+                        if (nextBot != null) {
+                            val diff = g.players.find { it.id == nextBot }?.difficulty ?: BotDifficulty.MEDIO
+                            val waitMs = when (diff) {
+                                BotDifficulty.FACIL -> 750L
+                                BotDifficulty.MEDIO -> 550L
+                                BotDifficulty.EXPERTO -> 350L
+                            }
+                            delay(waitMs)
+                            val latest = hostEngineState ?: break
+                            val updated = ArcanaGameEngine.registerUnoResponse(latest, nextBot)
+                            if (updated != latest) {
+                                hostEngineState = updated
+                                repo.commitEngineState(_uiState.value.room ?: break, updated)
+                                continue
+                            }
+                        }
+                        break
+                    }
+                    val responder = if (proc.revealReady) {
+                        g.players.find { it.id == proc.activatorPlayerId }
+                    } else {
+                        g.players.find { it.id == proc.currentResponderId }
+                    }
+                    if (responder?.type == PlayerType.BOT) {
+                        val waitMs = when (responder.difficulty) {
+                            BotDifficulty.FACIL -> 450L
+                            BotDifficulty.MEDIO -> 600L
+                            BotDifficulty.EXPERTO -> 750L
+                        }
+                        delay(waitMs)
+                        val latest = hostEngineState ?: break
+                        val latestProc = latest.pendingProcedure ?: continue
+                        if (latestProc.id != proc.id || latestProc.step != proc.step) continue
+                        var next = ArcanaBotEngine.resolveBotProcedureStep(latest)
+                        if (next == latest) {
+                            next = ArcanaGameEngine.acknowledgeProcedureReveal(
+                                latest.copy(pendingProcedure = latestProc.copy(revealReady = true))
+                            )
+                        }
+                        if (next == latest) break
+                        val norm = if (next.phase == GamePhase.AWAITING_PASS_DEVICE) {
+                            next.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
+                        } else next
+                        hostEngineState = norm
+                        repo.commitEngineState(_uiState.value.room ?: break, norm)
+                        continue
+                    }
+                    break
+                }
+
+                val active = g.currentPlayer
+                if (g.phase == GamePhase.PLAYING && active?.type == PlayerType.BOT) {
+                    val waitMs = when (active.difficulty) {
+                        BotDifficulty.FACIL -> 450L
+                        BotDifficulty.MEDIO -> 600L
+                        BotDifficulty.EXPERTO -> 750L
+                    }
+                    delay(waitMs)
+                    val latest = hostEngineState ?: break
+                    if (latest.phase != GamePhase.PLAYING || latest.currentPlayer?.id != active.id) continue
+                    var next = ArcanaBotEngine.performBotTurn(latest)
+                    if (next == latest) {
+                        next = ArcanaGameEngine.passOrEndTurn(latest, forceSystemSkip = true)
+                    }
+                    if (next == latest) break
+                    val norm = if (next.phase == GamePhase.AWAITING_PASS_DEVICE) {
+                        next.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
+                    } else next
+                    hostEngineState = norm
+                    repo.commitEngineState(_uiState.value.room ?: break, norm)
+                    continue
+                }
+                break
+            }
+        }
+    }
+
+    // ---------------- PUBLIC ACTION SENDERS ----------------
+
+    fun sendAction(
+        type: OnlineActionType,
+        cardIds: List<String>? = null,
+        targetId: String? = null,
+        secondTargetId: String? = null,
+        color: CardColor? = null,
+        direction: TurnDirection? = null,
+        flag: Boolean? = null
+    ) {
+        val room = _uiState.value.room ?: return
+        viewModelScope.launch {
+            audio.play(ArcanaSfx.SELECT)
+            repo.submitAction(room, type, cardIds, targetId, secondTargetId, color, direction, flag)
+                .onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.localizedMessage ?: "No se pudo enviar la acción.") }
+                }
+        }
+    }
+
+    private fun detachRoom() {
+        roomJob?.cancel(); roomJob = null
+        handJob?.cancel(); handJob = null
+        actionsJob?.cancel(); actionsJob = null
+        botJob?.cancel(); botJob = null
+        hostEngineState = null
+        processedNonces.clear()
+        _uiState.update { it.copy(room = null, activeRoomCode = null, myPrivateHand = emptyList()) }
+    }
+
+    override fun onCleared() {
+        detachRoom()
+        super.onCleared()
+    }
+}

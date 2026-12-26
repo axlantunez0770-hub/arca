@@ -1,0 +1,1005 @@
+ACTUALIZACIÓN GENERAL DE ARCANA: CORRECCIONES, INTERACCIONES, REDISEÑO VISUAL Y ANIMACIONES
+
+Necesito que trabajes sobre el proyecto existente de ARCANA. No quiero una aplicación nueva, una maqueta ni una reconstrucción que elimine lo que ya funciona. Inspecciona el código actual, identifica los problemas y modifica directamente la implementación real.
+
+Esta actualización tiene varias prioridades. No te limites a cambiar textos o elementos visuales: corrige la lógica, la experiencia de uso, las animaciones y el comportamiento real de cada apartado.
+
+---
+
+1. CORRECCIÓN DE «EL MÁS AMADO»
+
+Modifica la lógica de la habilidad El Más Amado para que respete exactamente estas reglas:
+
+1. El jugador que obtiene más votos recibe 3 cartas por cada jugador que participa en la partida, no 4.
+2. Las cartas deben salir exclusivamente del bulto o mazo central de robo. Está prohibido tomar cartas de las manos de los participantes.
+3. Ningún participante pierde cartas de su mano por esta habilidad.
+4. La cantidad total que recibe el ganador equivale a 3 multiplicado por el número de participantes.
+
+Ejemplos:
+
+- 2 jugadores: 6 cartas.
+- 4 jugadores: 12 cartas.
+- 6 jugadores: 18 cartas.
+- 8 jugadores: 24 cartas.
+
+5. Si exactamente dos jugadores empatan con la mayor cantidad de votos, las cartas correspondientes se dividen entre ambos, conservando la regla de empate existente.
+6. Si hay un empate de tres o más jugadores con la mayor cantidad de votos, mantener el resultado pendiente de resolución. No inventar una regla nueva.
+7. Antes de ejecutar la transferencia, comprobar las cartas disponibles en el bulto. No crear cartas, duplicarlas ni tomar cartas de las manos para completar la cantidad.
+8. Actualizar correctamente el inventario, las manos y el historial.
+
+Animación de la habilidad:
+
+Todos los jugadores deben tener una representación visual de su voto mediante un corazón mágico. Cada corazón debe salir de la posición del jugador y desplazarse hacia el jugador elegido, sin revelar los votos antes de tiempo.
+
+Cuando todos hayan votado:
+
+- Los corazones convergen y se revelan simultáneamente.
+- El ganador queda rodeado por una manifestación de energía carmesí y dorada.
+- Los corazones se transforman en energía que viaja hacia el bulto central.
+- Las cartas salen físicamente del mazo y vuelan hacia el ganador.
+- Si hay dos ganadores, la animación debe repartir las cartas entre ambos de manera clara.
+
+Debe sentirse como una elección colectiva y una recompensa mágica, no como una simple suma de votos.
+
+---
+
+2. ELIMINAR REGISTROS DEL HISTORIAL MEDIANTE PULSACIÓN PROLONGADA
+
+Corrige el funcionamiento del historial en las secciones CONTINUAR PARTIDA y SOLO HERRAMIENTA.
+
+Actualmente, la opción de eliminar o reiniciar registros mediante una pulsación prolongada está fallando. Implementa y verifica el comportamiento real.
+
+Funcionamiento requerido
+
+1. Al mantener presionado un registro del historial, activar el modo de eliminación.
+2. La pulsación prolongada debe tener una duración adecuada y funcionar correctamente en pantallas táctiles y dispositivos compatibles.
+3. Mostrar una confirmación antes de ejecutar la acción:
+
+«¿ESTÁS SEGURO DE QUE QUIERES ELIMINAR ESTE REGISTRO?»
+
+Botones:
+
+- CANCELAR.
+- ELIMINAR.
+
+4. Si el usuario confirma, eliminar permanentemente únicamente el registro seleccionado y actualizar inmediatamente la lista.
+5. Si cancela, conservar el registro intacto.
+6. Evitar que una pulsación prolongada abra accidentalmente la partida, active botones internos o ejecute otras acciones.
+7. No eliminar otros registros por error.
+8. Si existen datos de una partida activa o guardada, no modificarlos al eliminar un registro diferente.
+9. Aplicar el mismo comportamiento en CONTINUAR PARTIDA y en el historial de SOLO HERRAMIENTA.
+
+Corrección técnica y pruebas
+
+- Revisar los eventos de pulsación prolongada y sus temporizadores.
+- Corregir conflictos entre toque normal, desplazamiento de la lista y pulsación prolongada.
+- Evitar que soltar el dedo antes del tiempo requerido active la eliminación.
+- Garantizar que funcione en Android y PC con los controles correspondientes.
+- Verificar que los registros eliminados no reaparezcan al cerrar y abrir la aplicación.
+- Comprobar que cancelar, eliminar un registro y eliminar registros consecutivos funcionen correctamente.
+
+La eliminación debe persistir realmente en el almacenamiento. No basta con ocultar visualmente un registro.
+
+---
+
+3. CORREGIR LA POSICIÓN DE LOS ICONOS DE LAS HABILIDADES
+
+Actualmente, los iconos de algunas habilidades están mal posicionados y llegan a tapar el nombre o el centro del diseño de la habilidad.
+
+Corrige su distribución:
+
+- Reubica los iconos ligeramente hacia arriba para liberar el nombre y el centro visual de cada habilidad.
+- Después de moverlos, ajusta su posición ligeramente hacia abajo si quedan demasiado elevados.
+- El resultado final debe tener una alineación visual equilibrada, sin superponerse con títulos, descripciones, ilustraciones ni otros elementos.
+- Conserva el tamaño y las proporciones originales de cada símbolo.
+- No deformes, recortes ni estires los iconos.
+- Comprueba el resultado en pantallas pequeñas, grandes y diferentes relaciones de aspecto.
+
+No apliques una posición fija que solo funcione en un dispositivo. Utiliza una distribución adaptable.
+
+---
+
+4. SONIDO PERSONALIZADO DE LAS HABILIDADES
+
+Voy a proporcionarte un archivo de sonido que quiero utilizar para las habilidades.
+
+Debes preparar la implementación para utilizar el archivo de audio que yo proporcionaré, no sustituirlo por sonidos generados ni elegir otro sonido por tu cuenta.
+
+Requisitos:
+
+1. Integrar el archivo que proporcione en el sistema de audio de ARCANA.
+2. Reproducirlo en el momento adecuado de la activación de las habilidades.
+3. Sincronizarlo con el inicio de la animación correspondiente.
+4. Evitar que se reproduzca varias veces por un mismo evento.
+5. No modificar el archivo original de forma que cambie su identidad sonora.
+6. Mantener controles de volumen y silencio.
+7. Precargar el audio para evitar retrasos.
+8. No utilizar enlaces remotos que puedan dejar de funcionar.
+
+Si todavía no he proporcionado el archivo, deja preparada la integración y solicita el recurso. No inventes un sonido provisional que luego se confunda con el definitivo.
+
+---
+
+5. MEJORAR LA ANIMACIÓN DE REPARTIR CARTAS
+
+La animación actual de reparto necesita mucho más trabajo. Quiero una secuencia elaborada, fluida y convincente.
+
+No quiero que las cartas aparezcan directamente en las manos de los jugadores ni que simplemente se desvanezcan.
+
+Secuencia visual
+
+1. El mazo central debe reaccionar antes de comenzar el reparto.
+2. Las cartas superiores deben separarse ligeramente y mostrar movimiento natural.
+3. Cada carta debe salir individualmente del mazo.
+4. Debe desplazarse por una trayectoria curva hacia el jugador correspondiente.
+5. Durante el recorrido debe tener una rotación sutil y una sensación de profundidad.
+6. Al llegar, debe aterrizar sobre la mano del jugador con una pequeña animación de asentamiento.
+7. La mano debe reorganizarse progresivamente para acomodar las cartas.
+8. El mazo debe reaccionar visualmente a medida que disminuye su cantidad.
+9. El reparto debe respetar el orden de los jugadores.
+10. La animación debe finalizar exactamente cuando se hayan repartido las cartas correspondientes.
+
+Reglas obligatorias
+
+- Cada jugador recibe exactamente 9 cartas durante la preparación.
+- El reparto visual debe estar conectado con el reparto real del motor del juego.
+- No crear cartas adicionales ni duplicar cartas.
+- No permitir que la animación termine antes de que el reparto real esté completo.
+- El botón para omitir la animación, si existe, no debe modificar el resultado.
+
+Quiero que el reparto tenga una sensación física: cartas que vuelan, giran, aterrizan y se acomodan. Debe parecer una verdadera distribución de una baraja mágica.
+
+---
+
+6. IGUALAR VISUALMENTE EL MODO ONLINE CON EL MODO EN CASA
+
+Esta es una de las prioridades más importantes.
+
+El modo Online funciona, pero visualmente parece una de las primeras versiones de ARCANA. No tiene el mismo acabado que el modo En Casa.
+
+No quiero dos interfaces diferentes para una misma partida.
+
+El modo Online debe tener exactamente la misma identidad visual, distribución, calidad y experiencia de juego que En Casa.
+
+Elementos que deben coincidir
+
+- Mesa redonda y perspectiva visual.
+- Distribución de los jugadores alrededor de la mesa.
+- Avatares y siluetas.
+- Indicadores de turno.
+- Cartas en la mano del jugador.
+- Curvatura y perspectiva de las cartas.
+- Mazo central.
+- Flechas de dirección.
+- Últimas tres cartas jugadas.
+- Paneles y notificaciones.
+- Animaciones de cartas.
+- Animaciones de habilidades.
+- Efectos visuales persistentes.
+- Tipografías, colores, sombras y botones.
+- Transiciones y efectos de sonido.
+- HUD y notificaciones de los jugadores.
+
+Arquitectura
+
+No quiero que mantengas dos interfaces independientes que luego deban actualizarse por separado.
+
+Reutiliza los mismos componentes visuales y la misma lógica de presentación para ambos modos.
+
+La diferencia debe estar en la fuente de los datos y en la sincronización:
+
+- En Casa utiliza el estado local de la partida.
+- Online utiliza el estado sincronizado del servidor.
+
+La apariencia, los componentes y las animaciones deben ser los mismos.
+
+Requisitos online
+
+No rompas las funciones online que ya están funcionando.
+
+Conserva:
+
+- Creación y unión a salas.
+- Código de sala.
+- Sincronización de jugadores.
+- Sincronización de turnos y dirección.
+- Cartas y acciones.
+- Habilidades.
+- Votaciones.
+- Castigos y efectos.
+- Historial.
+- Reconexión y recuperación de partida.
+
+Las cartas privadas deben seguir siendo visibles únicamente para su propietario o para el jugador autorizado.
+
+IMPORTANTE: No simules que el modo online está sincronizado si no lo está. La actualización visual no debe comprometer la lógica del servidor ni la privacidad.
+
+---
+
+7. RECONSTRUIR LA EXPERIENCIA DE SOLO HERRAMIENTA
+
+El apartado SOLO HERRAMIENTA actualmente es poco funcional. La selección y configuración de jugadores resulta confusa y no sigue un flujo natural.
+
+Quiero simplificarlo y hacerlo mucho más intuitivo.
+
+Nuevo flujo obligatorio
+
+PASO 1: CANTIDAD DE JUGADORES
+
+Preguntar primero:
+
+«¿CUÁNTOS JUGADORES PARTICIPARÁN?»
+
+Permitir seleccionar entre 2 y 8 jugadores.
+
+No mostrar todavía una selección complicada de jugadores o habilidades.
+
+PASO 2: MÉTODO DE SELECCIÓN DE HABILIDADES
+
+Después de seleccionar la cantidad de jugadores, preguntar:
+
+«¿CÓMO QUIERES ELEGIR LAS HABILIDADES?»
+
+Ofrecer dos opciones:
+
+- ALEATORIAS: el sistema selecciona automáticamente las habilidades habilitadas y disponibles.
+- ESCOGIDAS: el usuario selecciona manualmente las habilidades que desea utilizar.
+
+Respetar el sistema de selección de habilidades existente, sin crear uno paralelo ni eliminar funciones anteriores.
+
+PASO 3: CONFIRMACIÓN
+
+Mostrar un resumen de la configuración:
+
+- Cantidad de jugadores.
+- Método de selección.
+- Habilidades seleccionadas o resultado aleatorio.
+
+Permitir confirmar y regresar a corregir la configuración.
+
+PASO 4: INICIO DE LA HERRAMIENTA
+
+Después de confirmar, mostrar la pantalla de preparación y realizar la presentación de las habilidades seleccionadas.
+
+IMPORTANTE: Las habilidades deben aparecer con las mismas animaciones de presentación que en el modo En Casa. No quiero una versión simplificada o distinta en Solo Herramienta.
+
+Funcionalidad de Solo Herramienta
+
+Debe seguir siendo una herramienta para administrar una partida física.
+
+No debe simular ni repartir manos digitales.
+
+Debe permitir:
+
+- Administrar jugadores y su orden.
+- Cambiar la dirección.
+- Controlar el turno actual.
+- Registrar cartas y cantidades cuando una habilidad lo requiera.
+- Activar habilidades.
+- Seleccionar objetivos.
+- Registrar decisiones y votaciones.
+- Controlar castigos y beneficios.
+- Administrar contadores y efectos persistentes.
+- Consultar el historial.
+- Deshacer acciones cuando corresponda.
+- Terminar y guardar la partida.
+
+Al activar una habilidad, debe comenzar un procedimiento funcional. No basta con mostrar su nombre o una animación.
+
+Debe pedir las decisiones necesarias, identificar a los participantes, registrar sus respuestas, resolver la habilidad y actualizar el estado de la herramienta.
+
+La herramienta debe compartir las reglas y procedimientos del motor de ARCANA siempre que corresponda, sin duplicar la lógica.
+
+---
+
+8. MEJORAR LA INTERACCIÓN DIRECTA CON LAS CARTAS Y LOS MAZOS
+
+Quiero eliminar los dos botones inferiores que actualmente se utilizan para jugar cartas y robar cartas. En su lugar, las acciones deben realizarse directamente tocando las cartas y los mazos sobre la mesa.
+
+La mesa debe sentirse como una verdadera partida de cartas física: el jugador selecciona sus cartas y después toca el lugar donde quiere ejecutar la acción.
+
+A. Seleccionar cartas de la mano
+
+- El jugador debe poder tocar una carta de su mano para seleccionarla.
+- La carta seleccionada debe elevarse ligeramente respecto a las demás, con una animación clara.
+- Si se vuelve a tocar una carta seleccionada, debe deseleccionarse.
+- Permitir seleccionar varias cartas cuando las reglas permitan jugar varias cartas numéricas compatibles.
+- La selección debe distinguirse claramente de las cartas no seleccionadas.
+- No modificar ni retirar las cartas reales de la mano hasta que la acción sea validada y confirmada por el motor de reglas.
+
+B. Jugar las cartas seleccionadas tocando el montón de descarte
+
+Una vez seleccionadas las cartas que se desean jugar, el usuario debe tocar directamente el montón donde se colocan las cartas jugadas o descarte.
+
+Al tocar ese montón:
+
+1. Comprobar qué cartas están seleccionadas.
+2. Validar que se puedan jugar en ese momento.
+3. Comprobar compatibilidad de color, número, restricciones y efectos activos.
+4. Si la jugada es válida, ejecutar la acción real.
+5. Animar las cartas seleccionadas saliendo de la mano y viajando hacia el montón de descarte.
+6. Actualizar la mano, el montón, el turno y el historial.
+7. Si la jugada no es válida, conservar las cartas en la mano, cancelar la selección o indicar claramente el motivo del rechazo.
+
+Reglas que deben respetarse:
+
+- Las cartas numéricas solo pueden jugarse en combinaciones compatibles con las reglas actuales.
+- No permitir encadenar cartas especiales si las reglas lo prohíben.
+- La última carta necesaria para ganar debe jugarse individualmente.
+- No permitir que una selección visual se convierta en una jugada si el motor de reglas la rechaza.
+- No retirar cartas antes de validar la acción.
+- Si una carta especial necesita decisiones adicionales, abrir su procedimiento correspondiente después de validar la jugada.
+
+C. Robar cartas tocando el bulto central de robo
+
+Para robar, el jugador debe tocar directamente el bulto central de robo, no un botón inferior.
+
+Al tocarlo:
+
+1. Comprobar que el jugador puede robar en ese momento.
+2. Ejecutar el robo real desde el mazo.
+3. Mostrar una carta saliendo físicamente del bulto y viajando hacia la mano del jugador.
+4. Añadir la carta a su mano únicamente cuando la acción haya sido confirmada por el motor de reglas.
+5. Actualizar la cantidad del mazo y la mano del jugador.
+6. Mantener sincronizada la animación con el resultado real.
+
+Si la regla permite robar varias cartas dentro de un mismo procedimiento, cada carta debe salir individualmente y respetar el límite o cantidad que corresponda.
+
+No confundir el montón de descarte con el bulto de robo: son dos zonas diferentes y cada una debe ejecutar exclusivamente su acción correspondiente.
+
+D. Eliminar los dos botones inferiores
+
+Retirar de la interfaz los dos botones inferiores actuales que permiten:
+
+- Jugar las cartas seleccionadas.
+- Robar cartas.
+
+Estas acciones deben ejecutarse exclusivamente mediante la interacción directa con las cartas y los respectivos montones de la mesa.
+
+No quiero conservar botones duplicados, ocultos o redundantes que sigan realizando las mismas acciones.
+
+La zona inferior debe quedar más limpia y permitir que la mano del jugador tenga mayor protagonismo.
+
+E. Botón de pasar: símbolo rojo de perder turno
+
+El botón de pasar debe dejar de aparecer permanentemente en la parte inferior.
+
+Quiero que aparezca únicamente cuando el jugador tenga permitido pasar, como un símbolo rojo de perder turno, ubicado en el lado derecho de la pantalla.
+
+Diseño:
+
+- Utilizar un símbolo inspirado en la carta roja de perder turno de ARCANA.
+- Debe ser reconocible inmediatamente como la acción de pasar.
+- Debe tener un aspecto mágico, oscuro y coherente con la identidad visual de la aplicación.
+- Puede aparecer mediante una pequeña animación de entrada, como si surgiera desde el borde derecho.
+- Mantener un tamaño suficiente para tocarlo cómodamente en Android.
+- Mostrar una indicación breve al mantenerlo presionado o al seleccionarlo, si hace falta aclarar su función.
+- No debe tapar las cartas, los jugadores ni información importante.
+
+Condición de aparición:
+
+El botón debe mostrarse solamente cuando el motor de reglas determine que pasar es una acción válida en ese momento.
+
+Por ejemplo, debe respetar la regla vigente que impide terminar un turno sin haber jugado al menos una carta válida o haber completado el procedimiento de robo de cuatro cartas.
+
+No permitir pasar antes de cumplir las condiciones correspondientes.
+
+Al tocar el símbolo:
+
+1. Validar nuevamente que pasar esté permitido.
+2. Ejecutar el cambio de turno real.
+3. Mostrar una animación breve de la carta roja de perder turno.
+4. Actualizar el jugador activo, la dirección si corresponde y el historial.
+5. Ocultar el botón inmediatamente después de ejecutar la acción.
+
+Si pasar no está permitido, el símbolo no debe aparecer. No debe existir una forma alternativa de ejecutar un pase inválido.
+
+F. Adaptación y pruebas de interacción
+
+- Los objetivos táctiles deben coincidir con las posiciones visuales.
+- Evitar que tocar una carta provoque accidentalmente una acción sobre el montón cercano.
+- Evitar que un toque en el montón de robo se interprete como una jugada.
+- Diferenciar claramente selección de carta, jugada, robo y pase.
+- Mantener controles equivalentes en PC mediante clic y selección.
+- Adaptar las posiciones a diferentes tamaños de pantalla.
+- En Online, ejecutar y validar las acciones en el servidor, respetando la sincronización y la privacidad.
+- En En Casa, respetar el sistema de privacidad y cambio de jugador autorizado.
+- En Solo Herramienta, no mostrar ni simular manos digitales: esta interacción corresponde a los modos de juego con cartas digitales.
+
+Resultado esperado: el jugador selecciona sus cartas directamente, toca el montón de descarte para jugarlas o toca el bulto de robo para tomar cartas. El botón rojo de pasar aparece a la derecha solamente cuando la acción está permitida. La interfaz debe sentirse más natural, limpia e inmersiva.
+
+---
+
+9. REDISEÑO PROFUNDO DE LAS ANIMACIONES DE LAS HABILIDADES
+
+Esta sección es especialmente importante.
+
+Las animaciones actuales no tienen suficiente personalidad. No quiero que todas las habilidades sean representadas con círculos, cuadros, partículas o figuras geométricas girando alrededor de la pantalla.
+
+Cada habilidad debe tener una representación visual propia, inspirada en su nombre, su significado y su efecto real.
+
+Quiero animaciones de fantasía oscura, con ilustración, movimiento, profundidad, iluminación, texturas, símbolos y transiciones elaboradas.
+
+No quiero una animación genérica a la que simplemente se le cambia el color.
+
+Dirección artística general
+
+Utiliza una estética de fantasía oscura y magia:
+
+- Fondos profundos y atmosféricos.
+- Iluminación volumétrica.
+- Energía mágica con movimiento orgánico.
+- Texturas de humo, piedra, metal, fuego, hielo, raíces, sangre y pergamino cuando correspondan.
+- Símbolos mágicos con diseños propios.
+- Animaciones con profundidad y perspectiva.
+- Colores intensos, pero controlados.
+- Efectos de impacto y transiciones cinematográficas.
+- Composición centrada en el símbolo y la acción principal.
+
+Cada animación debe tener tres momentos:
+
+1. Invocación: presentación visual de la habilidad.
+2. Ejecución: representación de lo que realmente sucede en el juego.
+3. Resolución: mostrar claramente el resultado y los jugadores afectados.
+
+Las animaciones deben estar sincronizadas con el motor de reglas. No deben mostrar un resultado antes de que el sistema lo haya determinado.
+
+Diseño individual de las habilidades
+
+1. VÍNCULO DE SANGRE
+
+Dos manos emergen desde lados opuestos de la pantalla y se agarran firmemente.
+
+Cuando se unen, aparecen venas rojas brillantes que comienzan a extenderse desde una mano hacia la otra, formando un vínculo orgánico de sangre y energía.
+
+El vínculo debe tener pulsaciones, como si transportara sangre entre ambos jugadores.
+
+Cuando el jugador vinculado deba recibir cartas por un robo del activador, las venas deben iluminarse y transportar esa energía hacia él.
+
+La animación debe transmitir una conexión inevitable entre dos participantes.
+
+2. BÚSQUEDA COLORIDA
+
+Aparece una lupa mágica grande, con un cristal que refleja los cuatro colores de ARCANA.
+
+La lupa se desplaza sobre el bulto central de cartas y examina visualmente sus bordes y símbolos.
+
+El color seleccionado debe iluminar el cristal de la lupa.
+
+Las cartas del mazo deben reaccionar al paso de la lupa hasta que se localiza la carta correspondiente.
+
+Cuando se encuentra, la carta sale del bulto, queda suspendida y se dirige hacia el jugador seleccionado.
+
+Si no existe una carta del color solicitado, la lupa debe apagarse y la animación debe mostrar que la búsqueda ha fallado, dando paso al procedimiento alternativo definido por las reglas.
+
+3. ROTACIÓN DE MAZOS
+
+Los jugadores deben estar representados alrededor de la mesa.
+
+Una corriente de energía recorre la mesa en la dirección elegida.
+
+Las manos completas de los jugadores se elevan ligeramente y se desplazan simultáneamente hacia el siguiente participante.
+
+Utilizar trayectorias curvas, movimiento sincronizado y efectos de transferencia.
+
+No mover solamente iconos o círculos: debe quedar claro que las manos completas están intercambiándose.
+
+4. DIVIDE Y VENCERÁS
+
+Las cartas del activador se extienden frente a él.
+
+Las cartas elegidas quedan iluminadas y comienzan a separarse del resto.
+
+Una grieta o portal oscuro se abre sobre el bulto central.
+
+Las cartas seleccionadas viajan hacia el portal y desaparecen en el fondo del mazo.
+
+Las cartas que conserva el jugador permanecen claramente visibles.
+
+5. OJO DE SENU
+
+Un ojo antiguo y mágico aparece en el centro, con un iris brillante y detalles de estilo egipcio y arcano.
+
+El ojo gira y fija su mirada sobre el jugador objetivo.
+
+Un destello revela temporalmente la mano únicamente al jugador autorizado.
+
+Las cartas seleccionadas se desplazan hacia el activador y las cartas entregadas a cambio viajan en dirección contraria.
+
+Debe quedar claro quién observa, quién entrega y quién recibe.
+
+La animación no debe revelar información privada a otros participantes.
+
+6. BAJO CERO
+
+Una corriente de frío recorre la mesa hasta alcanzar al jugador afectado.
+
+El suelo y su espacio visual comienzan a congelarse.
+
+Se forman capas de escarcha sobre su avatar y cristales de hielo alrededor de su posición.
+
+El jugador queda visualmente encerrado en una prisión de hielo.
+
+Cada turno perdido debe producir una reacción en el hielo y actualizar el contador.
+
+Al terminar el efecto, la prisión se agrieta y se rompe en fragmentos que desaparecen.
+
+7. MALA SELECCIÓN
+
+Aparecen cuatro emblemas, cada uno representando uno de los colores.
+
+El activador selecciona uno en secreto.
+
+Los demás jugadores reciben una representación privada de sus opciones.
+
+Sus elecciones deben mostrarse como pequeñas cartas o símbolos ocultos que convergen hacia el centro.
+
+Cuando todos hayan elegido, se produce una revelación simultánea.
+
+El color elegido por el activador se manifiesta con una explosión luminosa.
+
+Los jugadores que coinciden quedan protegidos por un aura del color correspondiente. Los demás reciben una manifestación oscura que representa el castigo.
+
+8. COLOR PROHIBIDO
+
+El color seleccionado aparece como un gran símbolo luminoso.
+
+Una cadena metálica o sello mágico se cierra alrededor de ese símbolo.
+
+Después, el símbolo queda encerrado en una barrera arcana que representa la prohibición.
+
+Cuando un jugador intenta utilizar ese color, la barrera debe reaccionar visualmente y bloquear la acción.
+
+Al finalizar el efecto, las cadenas se rompen y el color vuelve a quedar disponible.
+
+Interacción especial para elegir el color prohibido:
+
+Cuando el activador utilice esta habilidad, mostrar una rueda mágica circular grande, dividida claramente en cuatro secciones:
+
+- Rojo.
+- Azul.
+- Verde.
+- Amarillo.
+
+Cada sección debe tener su color correspondiente, un símbolo identificativo y una apariencia mágica propia.
+
+El usuario debe tocar directamente la sección del color que desea prohibir. No quiero botones adicionales debajo del círculo ni una lista externa para seleccionar el color.
+
+Animación de selección y desaparición:
+
+1. El círculo aparece completo, con los cuatro colores iluminados.
+2. Al tocar uno de ellos, la sección seleccionada reacciona inmediatamente con un destello.
+3. El color seleccionado comienza a desvanecerse mediante una animación elaborada: su superficie se agrieta, pierde luminosidad y se desintegra en fragmentos de energía.
+4. Los fragmentos son absorbidos por un sello oscuro o una grieta mágica.
+5. La sección seleccionada queda oscura, vacía o sellada, mientras los otros tres colores permanecen visibles e intactos.
+6. El círculo debe conservar su forma y mostrar claramente cuál es el color prohibido.
+7. Finalmente, el color seleccionado queda representado mediante un sello o cadena mágica que comunica su prohibición.
+
+Interacción y funcionamiento:
+
+- Cada una de las cuatro secciones debe ser táctilmente seleccionable.
+- El área de toque debe coincidir correctamente con la sección visual.
+- Evitar que tocar el centro o los límites provoque selecciones incorrectas.
+- Permitir cambiar la selección antes de confirmar, si todavía no se ha activado la habilidad.
+- Una vez confirmada, registrar el color elegido y aplicar la prohibición real mediante el motor de reglas.
+- No confundir la desaparición visual del color con la eliminación de cartas ni modificar el inventario.
+
+El resultado debe parecer que el activador ha arrancado literalmente uno de los cuatro colores de la rueda mágica y lo ha sellado mediante un hechizo. La animación debe ser espectacular, pero la selección debe seguir siendo rápida, intuitiva y precisa.
+
+9. MEZCLA IMPERFECTA
+
+Las manos de los jugadores se elevan sobre la mesa.
+
+Todas las cartas salen de sus manos y viajan hacia el centro siguiendo trayectorias distintas.
+
+Se forma una gran acumulación de cartas que se mezcla físicamente, con giros, superposición y movimiento natural.
+
+Después, el activador comienza a repartirlas nuevamente.
+
+La animación debe reflejar el reparto equitativo y mostrar claramente las cartas sobrantes cuando existan.
+
+No alterar la cantidad total de cartas.
+
+10. DALTONISMO GLOBAL
+
+Una explosión de energía multicolor se expande desde el centro de la mesa.
+
+Los cuatro colores se mezclan y recorren a todos los jugadores.
+
+Cada participante queda rodeado por un aura multicolor.
+
+Durante el efecto, los símbolos de color de las cartas deben perder visualmente su restricción habitual o mostrar una conexión entre todos los colores.
+
+Cuando el efecto termina, las auras se disuelven y los colores recuperan su separación.
+
+11. MALDICIÓN DEL MENDIGO
+
+Una sombra oscura se aproxima al jugador afectado.
+
+Aparece una mano extendida, acompañada de una energía sombría y un símbolo de maldición.
+
+Los demás jugadores deben entregar sus cartas conforme al procedimiento de la habilidad.
+
+Cada transferencia debe mostrarse mediante cartas que viajan físicamente hacia el jugador afectado.
+
+La maldición debe permanecer representada sobre el jugador durante su duración.
+
+12. RULETA RUSA
+
+Mostrar una ruleta de ocho cámaras con una estética mecánica oscura.
+
+La ruleta debe tener profundidad, metal, desgaste y mecanismos visibles.
+
+Una única cámara contiene la bala, pero su posición debe permanecer oculta.
+
+El jugador seleccionado debe poder elegir entre DISPARARME y DISPARAR A OTRO.
+
+La ruleta gira con una animación mecánica convincente y se detiene en una cámara.
+
+El resultado debe permanecer oculto hasta el momento del disparo.
+
+Si está vacía, mostrar una reacción distinta a la de un impacto.
+
+Si contiene la bala, producir un efecto visual intenso y aplicar el castigo correspondiente.
+
+13. EL ÚLTIMO
+
+Mostrar un símbolo de alerta UNO que se ilumina sobre la mesa.
+
+Los jugadores deben quedar representados como participantes de una competencia.
+
+El registro de quién fue el último debe reflejarse visualmente mediante una marca o sello.
+
+La penalización debe mostrarse sobre el jugador correspondiente.
+
+No simular que la aplicación escucha o detecta automáticamente quién gritó UNO. El registro continúa siendo manual.
+
+14. QUIÉN DA MÁS
+
+Los jugadores muestran sus cartas seleccionadas de forma privada.
+
+Las cartas viajan hacia una zona central y quedan ocultas hasta que todos hayan participado.
+
+Después se revelan simultáneamente.
+
+Los valores numéricos aparecen sobre cada conjunto y se suman mediante una animación clara.
+
+El resultado debe destacar al jugador con la suma más alta, respetando el descuento de 1 del activador.
+
+Los jugadores empatados deben recibir el tratamiento correspondiente.
+
+No permitir que la habilidad declare un ganador mientras las cartas están entregadas temporalmente.
+
+15. LA ÚLTIMA MENTIRA
+
+El activador y el jugador elegido deben aparecer enfrentados.
+
+Entre ellos debe mostrarse un símbolo de interrogación o un pergamino mágico.
+
+El jugador elegido realiza su respuesta de manera privada.
+
+Después, el activador debe decidir si cree que dice la verdad o miente.
+
+La revelación debe mostrar la respuesta y la decisión del activador.
+
+Finalmente, una animación distinta debe representar el castigo correspondiente.
+
+16. JUICIO FINAL
+
+Dos jugadores aparecen frente a frente en una especie de tribunal arcano.
+
+Cada uno recibe un panel privado con dos decisiones.
+
+Las elecciones deben permanecer ocultas.
+
+Cuando ambos hayan respondido, los paneles se cierran y se revelan simultáneamente.
+
+Mostrar el resultado mediante dos símbolos enfrentados y aplicar el castigo correspondiente a cada uno.
+
+17. DOMO IMPENETRABLE
+
+Una gran esfera mágica transparente se forma alrededor del jugador protegido.
+
+La superficie debe tener reflejos, energía y una textura de cristal arcano.
+
+Cuando llega un ataque o castigo negativo, debe verse cómo el proyectil o energía impacta contra el domo y rebota o se desintegra.
+
+Los efectos positivos deben poder atravesar la barrera y beneficiar al jugador.
+
+El domo debe permanecer visible durante toda su duración.
+
+Al terminar, la esfera se fragmenta en partículas de luz y desaparece.
+
+18. GOLPE EN CADENA
+
+Una onda de energía comienza en el activador y recorre a los jugadores en la dirección seleccionada.
+
+Cada jugador debe recibir una presentación clara de su decisión: aceptar o pasar.
+
+Cuando alguien pasa, la onda continúa hacia el siguiente jugador y aumenta su intensidad.
+
+La energía debe acumularse visualmente con cada pase.
+
+Cuando alguien acepta, la onda alcanza su punto máximo y se propaga hacia todos los jugadores que pasaron y hacia el último que aceptó.
+
+Todos deben recibir la cantidad final que aceptó el último jugador, conforme a la regla original.
+
+19. EL MÁS AMADO
+
+Todos los jugadores deben estar representados con claridad alrededor de la mesa.
+
+Cada uno envía un corazón mágico hacia el participante que ha elegido.
+
+Los corazones deben permanecer ocultos hasta que todos hayan votado.
+
+Después, se revelan simultáneamente y viajan hacia sus destinatarios.
+
+El jugador más votado queda iluminado por una energía carmesí y dorada.
+
+A continuación, las cartas salen del bulto central y viajan hacia el ganador o ganadores.
+
+Recuerda: son 3 cartas por cada participante, no 4, y nunca se toman de las manos de los jugadores.
+
+20. MALA FORTUNA
+
+Una nube oscura y sobrenatural se forma sobre el jugador seleccionado.
+
+La nube debe tener movimiento propio, relámpagos discretos y una energía sombría que lo siga durante toda la duración.
+
+Cuando le corresponda recibir un efecto negativo de esta habilidad, la nube debe reaccionar y manifestarlo visualmente.
+
+El contador debe permanecer visible.
+
+Si Domo Impenetrable bloquea un efecto negativo, mostrar cómo el efecto impacta contra el domo y no alcanza al jugador.
+
+Mala Fortuna debe permanecer como un efecto independiente de Bajo Cero. No debe representarse como una congelación.
+
+---
+
+10. PANEL CIRCULAR PARA ELEGIR EL COLOR DE LAS CARTAS NEGRAS
+
+Además de la selección de color de Color Prohibido, quiero que el cambio de color de las cartas negras tenga una interacción visual propia.
+
+Cuando un jugador utilice una carta negra que permita elegir el color activo, debe aparecer un panel circular mágico con los cuatro colores:
+
+- Rojo.
+- Azul.
+- Verde.
+- Amarillo.
+
+Selección directa
+
+- Mostrar los cuatro colores distribuidos en cuatro secciones claramente diferenciadas dentro de un círculo.
+- El jugador debe tocar directamente la sección del color que quiere establecer.
+- No colocar cuatro botones separados debajo del círculo.
+- Cada sección debe tener un área táctil precisa, proporcional a su espacio visual.
+- Mostrar una reacción visual inmediata al tocar una sección.
+- Permitir cambiar la elección antes de confirmarla, si el procedimiento todavía no ha finalizado.
+
+Transformación de la carta negra
+
+Una vez seleccionado el color:
+
+1. El segmento elegido se ilumina y libera una corriente de energía hacia la carta negra que se acaba de jugar.
+2. La energía viaja desde el panel circular hasta la carta, con una trayectoria visible y fluida.
+3. La carta negra comienza a reaccionar: su superficie oscura recibe grietas luminosas, partículas y líneas de energía del color elegido.
+4. El color seleccionado se extiende progresivamente por el diseño de la carta.
+5. La carta termina transformándose visualmente en una carta del color elegido, conservando su símbolo, número o identidad especial original.
+6. El borde, los detalles, el fondo y los elementos gráficos de la carta deben adoptar el color elegido de forma coherente.
+7. La transformación debe finalizar con un destello o pulso de energía que confirme el nuevo color activo.
+
+Importante:
+
+- No cambiar la identidad ni el efecto de la carta. Solo debe cambiar su color activo y su representación visual según las reglas.
+- No convertir una carta negra en una carta numérica ni alterar su tipo.
+- El motor de reglas debe registrar el color elegido, no solamente la interfaz.
+- El color activo debe actualizarse para todos los participantes en Online.
+- La animación debe representar el resultado real y no adelantarse a la confirmación del servidor.
+- Si la carta negra tiene un efecto adicional, resolver ese efecto según sus reglas específicas. No asumir que todas las cartas negras tienen el mismo efecto.
+- No aplicar cambio de color a cartas que no tengan esa propiedad.
+
+La diferencia visual debe ser evidente: en Color Prohibido el color elegido desaparece de la rueda; en el cambio de color una energía del color elegido transforma la carta negra. No reutilizar la misma animación para ambas acciones.
+
+---
+
+11. REDISEÑO ARTÍSTICO GENERAL: UNA ESTÉTICA MÁS ADULTA, OSCURA Y DETALLADA
+
+Quiero cambiar de manera importante la dirección visual de ARCANA.
+
+Actualmente, algunos elementos se sienten demasiado infantiles, simples o genéricos. Quiero que el diseño tenga una apariencia más madura, elaborada, oscura y sofisticada.
+
+No quiero limitarme a oscurecer los colores o poner sombras. Necesito un rediseño visual coherente que afecte a toda la identidad de la partida.
+
+A. Tablero y mesa
+
+La mesa debe convertirse en el elemento central de la experiencia.
+
+- Diseñar una mesa redonda con apariencia de objeto físico antiguo, no un círculo plano.
+- Incorporar materiales como madera oscura, piedra pulida, metal envejecido y grabados arcanos.
+- Añadir detalles ornamentales en los bordes, símbolos discretos, relieves y divisiones decorativas.
+- Darle profundidad real mediante perspectiva, volumen, sombras de contacto y reflejos controlados.
+- El centro de la mesa debe tener un diseño propio, como un sello arcano, un grabado mágico o una composición geométrica elaborada.
+- El mazo de robo y el montón de descarte deben estar integrados físicamente en la superficie.
+- Las zonas de los jugadores deben sentirse conectadas con la mesa y no como paneles flotantes sin relación con ella.
+
+Quiero una mesa que parezca pertenecer a un juego de cartas de fantasía oscura de alta calidad.
+
+No quiero sobrecargar el centro hasta dificultar la lectura de las cartas o las acciones.
+
+B. Diseño de las cartas
+
+Las cartas deben dejar de parecer simples rectángulos planos con números grandes.
+
+Quiero un diseño más trabajado:
+
+- Bordes con ornamentación propia.
+- Marcos elaborados con detalles metálicos o grabados.
+- Texturas sutiles en los fondos.
+- Símbolos y números con personalidad.
+- Contraste fuerte entre el fondo y la información importante.
+- Relieves, brillos y sombras que den sensación de material físico.
+- Variaciones visuales entre cartas numéricas, cartas de acción y cartas especiales.
+- Una identidad coherente entre las cuatro familias de color.
+- Las cartas negras deben tener una estética especial y reconocible.
+
+Los colores rojo, azul, verde y amarillo deben seguir siendo identificables inmediatamente. No sacrificar la lectura por aplicar filtros oscuros.
+
+Las cartas negras deben conservar su identidad oscura, con sus símbolos y detalles multicolor cuando corresponda.
+
+La ornamentación no debe interferir con el número, símbolo, color ni legibilidad de una carta. El diseño debe sentirse premium, no recargado sin propósito.
+
+C. Tipografía
+
+Cambiar la tipografía actual por una combinación más sofisticada y adulta.
+
+Quiero:
+
+- Una tipografía principal con personalidad, elegante y ligeramente medieval o fantástica para títulos y nombres de habilidades.
+- Una tipografía secundaria limpia y muy legible para descripciones, instrucciones, números, contadores y datos de partida.
+- Jerarquía visual clara entre títulos, subtítulos y textos.
+- Letras con presencia, sin parecer caricaturescas.
+- Espaciado y alineación cuidados.
+- Buena legibilidad en Android y PC.
+
+Evitar fuentes excesivamente decorativas para textos largos. La fantasía debe estar en los títulos y detalles, no dificultar la lectura de las reglas.
+
+D. Iluminación y atmósfera
+
+La iluminación debe ser mucho más elaborada.
+
+- Utilizar iluminación ambiental oscura y controlada.
+- Incorporar luces volumétricas y reflejos sutiles sobre la mesa y las cartas.
+- Dar profundidad a los objetos mediante sombras coherentes.
+- Crear puntos de luz en el centro de la mesa y alrededor de los elementos mágicos.
+- Usar iluminación de acento según el color activo o la habilidad.
+- Los jugadores activos pueden recibir una iluminación especial que los destaque sin ocultar información.
+- Las cartas seleccionadas deben proyectar una luz sutil.
+- Las habilidades deben tener iluminación propia según su naturaleza.
+
+Evitar el exceso de neón, los brillos exagerados y los destellos constantes. Quiero una atmósfera cinematográfica, no una interfaz llena de luces artificiales.
+
+E. Paneles, botones e indicadores
+
+Rediseñar los elementos de interfaz para que pertenezcan al mismo universo visual:
+
+- Paneles con apariencia de metal, piedra, cuero o pergamino oscuro.
+- Bordes ornamentados.
+- Botones con profundidad y respuesta física al presionarlos.
+- Indicadores de turno integrados con el diseño de la mesa.
+- Contadores elegantes y fáciles de leer.
+- Iconos detallados y consistentes.
+- Notificaciones con jerarquía visual clara.
+- Transiciones suaves y elegantes.
+
+No quiero que los paneles parezcan ventanas genéricas de una aplicación administrativa.
+
+F. Jugadores y avatares
+
+Mejorar la representación de los participantes alrededor de la mesa.
+
+- Dar más personalidad a los espacios de jugador.
+- Integrar los avatares con la composición del tablero.
+- Mejorar los indicadores del jugador activo.
+- Utilizar marcos, emblemas o placas con una estética acorde al universo de ARCANA.
+- Mantener nombres y cantidades de cartas claramente legibles.
+- No convertir los avatares en ilustraciones infantiles o caricaturas genéricas.
+
+G. Coherencia visual en toda la aplicación
+
+Este rediseño no debe limitarse a la mesa de juego.
+
+Aplicar la misma dirección artística a:
+
+- Menú principal.
+- Selección de habilidades.
+- Preparación de partida.
+- Presentación de las 16 habilidades.
+- En Casa.
+- Online.
+- Solo Herramienta.
+- Historial.
+- Continuar Partida.
+- Paneles de configuración.
+- Ventanas de confirmación.
+- Pantallas de resultados.
+
+Todos estos apartados deben sentirse como partes de una misma aplicación y del mismo universo visual.
+
+H. Equilibrio entre detalle y rendimiento
+
+No quiero un diseño que se vea espectacular en una captura, pero que sea incómodo de utilizar o funcione mal en teléfonos.
+
+- Mantener una buena tasa de fotogramas.
+- Optimizar texturas, sombras y efectos.
+- Evitar efectos innecesarios en elementos que no están interactuando.
+- Adaptar el nivel de detalle a la capacidad del dispositivo.
+- Respetar el espacio disponible para las cartas y los controles.
+- Priorizar la legibilidad y la respuesta táctil.
+
+Resultado artístico esperado: ARCANA debe parecer un juego de cartas de fantasía oscura, maduro y premium. Quiero un tablero elaborado, cartas con personalidad, tipografía elegante, iluminación cinematográfica y una atmósfera envolvente. No quiero que parezca un juego infantil ni una interfaz genérica con filtros oscuros.
+
+---
+
+12. CALIDAD, CONSISTENCIA Y PRUEBAS DE LAS ANIMACIONES
+
+Todas las animaciones deben cumplir lo siguiente:
+
+- Tener una duración suficiente para comprender lo que ocurre.
+- No tapar nombres, cartas, botones ni información importante.
+- Utilizar los colores y símbolos propios de cada habilidad.
+- Tener una secuencia coherente con las reglas reales.
+- No mostrar decisiones antes de que se hayan tomado.
+- No revelar información privada.
+- No modificar el estado del juego por motivos visuales.
+- Poder ejecutarse correctamente en pantallas pequeñas y grandes.
+- Mantener un rendimiento fluido.
+- No utilizar partículas o elementos decorativos como sustituto de una animación real.
+
+No quiero que las 20 habilidades se sientan como variaciones de una misma plantilla. Cada una debe tener una composición y una identidad visual reconocible.
+
+Las animaciones deben estar integradas en el juego real, no ser videos o escenas desconectadas de las acciones que ocurren.
+
+---
+
+13. PRUEBAS FINALES OBLIGATORIAS
+
+Antes de dar por terminada esta actualización, prueba realmente los siguientes puntos:
+
+1. El Más Amado entrega 3 cartas por participante desde el bulto, nunca desde las manos.
+2. Los empates de El Más Amado respetan las reglas establecidas.
+3. La eliminación por pulsación prolongada funciona en Continuar Partida y Solo Herramienta.
+4. Los registros eliminados no reaparecen al reiniciar la aplicación.
+5. Los iconos no tapan nombres ni ilustraciones.
+6. El sonido personalizado se reproduce correctamente cuando se proporcione el archivo.
+7. El reparto de cartas muestra exactamente las cartas que realmente se distribuyen.
+8. Online y En Casa presentan la misma interfaz y las mismas animaciones.
+9. Las funciones de sincronización y privacidad online siguen funcionando.
+10. Solo Herramienta permite configurar primero la cantidad de jugadores y después elegir habilidades aleatorias o manuales.
+11. Las presentaciones de habilidades en Solo Herramienta utilizan las mismas animaciones que En Casa.
+12. Las 20 habilidades tienen animaciones propias y sus efectos visuales coinciden con sus reglas.
+13. Se pueden seleccionar y deseleccionar cartas tocándolas directamente.
+14. Tocar el montón de descarte juega únicamente las cartas seleccionadas y válidas.
+15. Tocar el bulto de robo ejecuta un robo real y actualiza correctamente el inventario.
+16. Los dos botones inferiores de jugar y robar han sido eliminados sin dejar acciones duplicadas.
+17. El símbolo rojo de pasar aparece a la derecha solamente cuando el motor de reglas permite pasar.
+18. No se puede ejecutar un pase inválido mediante ningún otro control.
+19. Las interacciones directas funcionan en Android y PC.
+20. Las interacciones online mantienen la validación del servidor y la privacidad de las cartas.
+21. Color Prohibido permite seleccionar directamente una sección de la rueda circular y muestra la desaparición visual del color elegido.
+22. Las cartas negras que permiten cambiar el color muestran la rueda circular de cuatro colores.
+23. Al elegir un color, la carta negra se transforma visualmente en ese color sin perder su identidad ni su efecto.
+24. El color activo se actualiza realmente en el motor de reglas y se sincroniza en Online.
+25. La rueda de Color Prohibido y la rueda de cambio de color tienen comportamientos y animaciones diferentes.
+26. El nuevo diseño del tablero, las cartas, la tipografía y la iluminación tiene una apariencia más adulta, elaborada y coherente.
+27. El rediseño no perjudica la legibilidad, la respuesta táctil ni el rendimiento.
+28. La misma identidad visual se aplica a En Casa, Online y los demás apartados de ARCANA.
+
+INSTRUCCIÓN FINAL
+
+No marques una tarea como completada únicamente porque hayas cambiado su apariencia.
+
+Inspecciona los componentes, el motor de reglas, el almacenamiento, los procedimientos y la sincronización. Reutiliza lo que ya funciona, corrige lo que falla y prueba los cambios.
+
+Si alguna función necesita un recurso que todavía no he proporcionado, como el archivo de sonido, deja esa integración preparada y explícame qué falta.
+
+Mi prioridad es que ARCANA se sienta como un juego de cartas de fantasía oscura completo, maduro y de alta calidad, no como una aplicación administrativa con animaciones genéricas. Quiero una experiencia visual épica, detallada, coherente y funcional, tanto en En Casa como en Online y Solo Herramienta.

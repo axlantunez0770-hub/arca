@@ -1,0 +1,787 @@
+package com.example.arcana.online
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.arcana.data.*
+import com.example.arcana.ui.components.ArcanaCardView
+import com.example.arcana.ui.components.ArcanaLockedCardBack
+import com.example.arcana.ui.components.BlackCardColorWheel
+import com.example.arcana.ui.components.ColorSearchWheel
+import com.example.arcana.ui.components.ForbiddenColorWheel
+import com.example.arcana.ui.components.SkillThematicAnimation
+import com.example.arcana.ui.components.TavernMiniAvatar
+import com.example.arcana.ui.components.TavernSeatThemes
+import com.example.arcana.ui.components.skillIconFor
+import com.example.arcana.ui.components.skillVisualTheme
+import com.example.ui.theme.*
+
+@Composable
+fun OnlineProcedureDialog(
+    room: OnlineRoomSnapshot,
+    selfUid: String,
+    myHand: List<ArcanaCard>,
+    onSend: (
+        OnlineActionType,
+        cardIds: List<String>?,
+        targetId: String?,
+        secondTargetId: String?,
+        color: CardColor?,
+        direction: TurnDirection?,
+        flag: Boolean?
+    ) -> Unit
+) {
+    val proc = room.pendingProcedurePublic ?: return
+    val selfSeat = room.players.find { it.uid == selfUid } ?: return
+    val responder = room.players.find { it.id == proc.currentResponderId }
+    val others = room.players.filter { it.id != selfSeat.id }
+    val skillId = proc.skillSlotNumber?.let { SkillId.fromSlot(it) }
+    val theme = skillVisualTheme(skillId)
+    val meta = proc.skillSlotNumber?.let { SkillLibrary.bySlot(it) }
+    val lockedIds = remember(room.lockedCards) { room.lockedCards.map { it.cardId }.toSet() }
+    val unlockedHand = remember(myHand, lockedIds) { myHand.filterNot { it.id in lockedIds } }
+
+    val isEligibleUno = proc.type == PendingProcedureType.EL_ULTIMO &&
+        !proc.revealReady &&
+        proc.unoRaceActive &&
+        selfSeat.id != proc.activatorPlayerId &&
+        (proc.unoEligiblePlayerIds.isEmpty() || selfSeat.id in proc.unoEligiblePlayerIds)
+
+    val isMyTurn = if (proc.revealReady) {
+        proc.activatorPlayerId == selfSeat.id
+    } else {
+        proc.currentResponderId == selfSeat.id ||
+            isEligibleUno ||
+            (proc.type == PendingProcedureType.CHOOSE_COLOR_WHEEL && proc.activatorPlayerId == selfSeat.id)
+    }
+
+    var showInstructions by remember(proc.id) { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .padding(horizontal = 16.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = ObsidianElevated,
+            border = BorderStroke(1.5.dp, theme.primary)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(64.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SkillThematicAnimation(skillId, modifier = Modifier.fillMaxSize())
+                    Icon(
+                        skillIconFor(meta?.symbolKey),
+                        contentDescription = proc.skillName,
+                        tint = AntiqueGoldBright,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Text(
+                    proc.skillName.uppercase(),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = AntiqueGoldBright,
+                    textAlign = TextAlign.Center
+                )
+                if (skillId != null && meta != null && meta.durationLabel.contains("turno", ignoreCase = true)) {
+                    val mode = SkillLibrary.durationModeFor(skillId)
+                    val modeLabel = if (mode == DurationMode.SEQUENTIAL) "DURACIÓN SECUENCIAL (SEC.)" else "DURACIÓN UNITARIA (UNIT.)"
+                    Surface(
+                        color = theme.primary.copy(alpha = 0.2f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, theme.primary.copy(alpha = 0.65f))
+                    ) {
+                        Text(
+                            modeLabel,
+                            color = AntiqueGoldBright,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                if (meta != null) {
+                    TextButton(onClick = { showInstructions = !showInstructions }) {
+                        Icon(
+                            if (showInstructions) Icons.Rounded.ExpandLess else Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = ArcaneShield,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (showInstructions) "OCULTAR INSTRUCCIONES" else "VER INSTRUCCIONES",
+                            color = ArcaneShield,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    AnimatedVisibility(visible = showInstructions) {
+                        Surface(
+                            color = ObsidianSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ObsidianCardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                meta.description,
+                                color = ParchmentText,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Private voting / submission progress bar (never exposes choices)
+                if (proc.totalRequired > 0 && !proc.revealReady && proc.type in setOf(
+                        PendingProcedureType.MALA_SELECCION,
+                        PendingProcedureType.QUIEN_DA_MAS,
+                        PendingProcedureType.EL_MAS_AMADO,
+                        PendingProcedureType.EQUILIBRIO_PERFECTO
+                    )
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("PROGRESO PRIVADO", color = MutedAsh, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("${proc.submittedCount} / ${proc.totalRequired}", color = AntiqueGoldBright, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        LinearProgressIndicator(
+                            progress = { (proc.submittedCount.toFloat() / proc.totalRequired.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+                            color = theme.primary,
+                            trackColor = ObsidianSurface
+                        )
+                    }
+                }
+
+                if (proc.actionLog.isNotEmpty()) {
+                    Surface(
+                        color = ObsidianNight.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, ObsidianCardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            proc.actionLog.takeLast(4).forEach { line ->
+                                Text("• $line", color = ParchmentText.copy(alpha = 0.9f), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                if (proc.revealReady) {
+                    Surface(
+                        color = ObsidianSurface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            proc.revealSummary.ifBlank { proc.statusMessage },
+                            color = ParchmentText,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                    if (isMyTurn) {
+                        Button(
+                            onClick = { onSend(OnlineActionType.ACK_PROCEDURE_REVEAL, null, null, null, null, null, null) },
+                            colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("CONTINUAR PARTIDA", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Text("Esperando al activador para continuar…", color = MutedAsh, fontSize = 12.sp)
+                    }
+                } else if (!isMyTurn) {
+                    Text(
+                        proc.statusMessage.ifBlank { "Esperando a ${responder?.name ?: "otro jugador"}…" },
+                        color = MutedAsh,
+                        textAlign = TextAlign.Center,
+                        fontSize = 13.sp
+                    )
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(0.6f).height(4.dp).clip(RoundedCornerShape(4.dp)),
+                        color = theme.primary,
+                        trackColor = ObsidianSurface
+                    )
+                } else {
+                    Text(proc.statusMessage, color = ParchmentText, textAlign = TextAlign.Center, fontSize = 13.sp)
+                    when (proc.type) {
+                        PendingProcedureType.CHOOSE_COLOR_WHEEL -> BlackCardColorWheel(onSelectColor = { c ->
+                            onSend(OnlineActionType.RESOLVE_COLOR_WHEEL, null, null, null, c, null, null)
+                        })
+                        PendingProcedureType.COLOR_PROHIBIDO -> ForbiddenColorWheel(onSelectColor = { c ->
+                            onSend(OnlineActionType.RESOLVE_COLOR_PROHIBIDO, null, null, null, c, null, null)
+                        })
+                        PendingProcedureType.VINCULO_DE_SANGRE -> PlayerPickerList(others) { id ->
+                            onSend(OnlineActionType.RESOLVE_VINCULO, null, id, null, null, null, null)
+                        }
+                        PendingProcedureType.BAJO_CERO -> PlayerPickerList(others) { id ->
+                            onSend(OnlineActionType.RESOLVE_BAJO_CERO, null, id, null, null, null, null)
+                        }
+                        PendingProcedureType.MALDICION_DEL_MENDIGO -> PlayerPickerList(others) { id ->
+                            onSend(OnlineActionType.RESOLVE_MENDIGO, null, id, null, null, null, null)
+                        }
+                        PendingProcedureType.DOMO_IMPENETRABLE -> Button(
+                            onClick = { onSend(OnlineActionType.RESOLVE_DOMO, null, proc.activatorPlayerId, null, null, null, null) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ArcaneShield, contentColor = ObsidianNight),
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) { Text("ACTIVAR DOMO EN MÍ", fontWeight = FontWeight.Bold) }
+                        PendingProcedureType.MALA_FORTUNA -> PlayerPickerList(others) { id ->
+                            onSend(OnlineActionType.RESOLVE_MALA_FORTUNA, null, id, null, null, null, null)
+                        }
+                        PendingProcedureType.EL_ULTIMO -> {
+                            val eligibleIds = proc.unoEligiblePlayerIds.ifEmpty {
+                                room.players.filter { it.id != proc.activatorPlayerId }.map { it.id }
+                            }
+                            val alreadyResponded = selfSeat.id in proc.unoResponseOrder
+                            val activatorName = room.players.find { it.id == proc.activatorPlayerId }?.name ?: "Activador"
+                            Text(
+                                "Activador excluido: $activatorName",
+                                color = ArcaneShield,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Button(
+                                onClick = { onSend(OnlineActionType.REGISTER_UNO_RESPONSE, null, selfSeat.id, null, null, null, null) },
+                                enabled = selfSeat.id in eligibleIds && !alreadyResponded,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (alreadyResponded) ArcaneShield else ArcaneCrimson,
+                                    contentColor = ParchmentText
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.size(136.dp)
+                            ) {
+                                Text(
+                                    if (alreadyResponded) "¡LISTO!" else "¡UNO!",
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                eligibleIds.forEach { eid ->
+                                    val seat = room.players.find { it.id == eid }
+                                    val orderIdx = proc.unoResponseOrder.indexOf(eid)
+                                    Surface(
+                                        color = ObsidianSurface,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, if (orderIdx >= 0) ArcaneShield else ObsidianCardBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(seat?.name ?: eid, color = ParchmentText, fontSize = 12.sp)
+                                            Text(
+                                                if (orderIdx >= 0) "${orderIdx + 1}.º" else "ESPERANDO…",
+                                                color = if (orderIdx >= 0) AntiqueGoldBright else MutedAsh,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        PendingProcedureType.EL_MAS_AMADO -> PlayerPickerList(others) { id ->
+                            onSend(OnlineActionType.SUBMIT_EL_MAS_AMADO_VOTE, null, id, null, null, null, null)
+                        }
+                        PendingProcedureType.ROTACION_DE_MAZOS -> DirectionPickerRow { dir ->
+                            onSend(OnlineActionType.RESOLVE_ROTACION, null, null, null, null, dir, null)
+                        }
+                        PendingProcedureType.GOLPE_EN_CADENA -> {
+                            if (proc.step == 0) {
+                                DirectionPickerRow { dir ->
+                                    onSend(OnlineActionType.START_GOLPE_CADENA, null, null, null, null, dir, null)
+                                }
+                            } else {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onSend(OnlineActionType.STEP_GOLPE_CADENA, null, null, null, null, null, false) },
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) { Text("PASAR (+${proc.chainPenalty + 2})", fontSize = 12.sp) }
+                                    Button(
+                                        onClick = { onSend(OnlineActionType.STEP_GOLPE_CADENA, null, null, null, null, null, true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) { Text("ACEPTAR (+${proc.chainPenalty})", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                }
+                            }
+                        }
+                        PendingProcedureType.RULETA_RUSA -> {
+                            if (proc.step == 0) {
+                                val nonActivators = room.players.filter { it.id != proc.activatorPlayerId }
+                                Text(
+                                    "El activador queda excluido. Elige quién inicia la ruleta:",
+                                    color = ArcaneShield,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
+                                )
+                                PlayerPickerList(nonActivators) { id ->
+                                    onSend(OnlineActionType.SET_ROULETTE_STARTER, null, id, null, null, null, null)
+                                }
+                            } else {
+                                Text("Cámara ${proc.currentChamber + 1} / 8", color = ArcaneCrimson, fontWeight = FontWeight.Bold)
+                                Button(
+                                    onClick = { onSend(OnlineActionType.FIRE_ROULETTE, null, selfSeat.id, null, null, null, null) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Text("DISPARAR TAMBOR", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        PendingProcedureType.MALA_SELECCION -> {
+                            if (proc.step == 0) {
+                                ColorPickerRow { c ->
+                                    onSend(OnlineActionType.SUBMIT_MALA_SELECCION_COLOR, null, null, null, c, null, null)
+                                }
+                            } else {
+                                val validColored = remember(unlockedHand) {
+                                    unlockedHand.filter {
+                                        it.color != null &&
+                                            it.color in CardColor.PLAYABLE_COLORS &&
+                                            !(it.kind == CardKind.SPECIAL && it.color == CardColor.NEGRO)
+                                    }
+                                }
+                                Text(
+                                    "Solo se permiten cartas de color (sin negras/+2 ni bloqueadas).",
+                                    color = MutedAsh,
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (validColored.isNotEmpty()) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(validColored, key = { it.id }) { card ->
+                                            ArcanaCardView(
+                                                card = card,
+                                                width = 62.dp,
+                                                height = 92.dp,
+                                                onClick = {
+                                                    onSend(OnlineActionType.SUBMIT_MALA_SELECCION_CARD, listOf(card.id), null, null, null, null, null)
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onSend(OnlineActionType.SUBMIT_MALA_SELECCION_CARD, listOf("NONE"), null, null, null, null, null) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson, contentColor = ParchmentText),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) { Text("SIN CARTA DE COLOR (+4)", fontWeight = FontWeight.Bold) }
+                                }
+                            }
+                        }
+                        PendingProcedureType.QUIEN_DA_MAS -> {
+                            val numeric = remember(unlockedHand) { unlockedHand.filter { it.kind == CardKind.NUMERIC } }
+                            val quota = proc.quienDaMasQuota ?: 3
+                            val required = minOf(quota, numeric.size)
+                            var selected by remember(proc.id, numeric.size, quota) { mutableStateOf(emptySet<String>()) }
+                            Text("Selecciona exactamente $required carta(s) numérica(s) (custodia temporal).", color = AntiqueGoldBright, fontSize = 12.sp)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(numeric, key = { it.id }) { card ->
+                                    val isSel = card.id in selected
+                                    ArcanaCardView(
+                                        card = card,
+                                        width = 62.dp,
+                                        height = 92.dp,
+                                        selected = isSel,
+                                        onClick = {
+                                            selected = if (isSel) selected - card.id
+                                            else if (selected.size < required) selected + card.id
+                                            else selected
+                                        }
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { onSend(OnlineActionType.SUBMIT_QUIEN_DA_MAS, selected.toList(), null, null, null, null, null) },
+                                enabled = selected.size == required,
+                                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Text("APORTAR (${selected.size}/$required)", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        PendingProcedureType.BUSQUEDA_COLORIDA -> {
+                            var selectedTargetId by remember(proc.id) { mutableStateOf<String?>(null) }
+                            var chosenColor by remember(proc.id) { mutableStateOf<CardColor?>(null) }
+                            val validPlayers = remember(room.players) { room.players.filter { it.id.isNotBlank() } }
+                            val selectedTarget = validPlayers.find { it.id == selectedTargetId }
+                            val anchorIdx = remember(room.players, selfSeat.id) {
+                                room.players.indexOfFirst { it.id == selfSeat.id }.coerceAtLeast(0)
+                            }
+                            if (selectedTarget == null) {
+                                Text("PASO 1/2 · Selecciona al jugador objetivo:", color = AntiqueGoldBright, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    validPlayers.forEachIndexed { idx, p ->
+                                        val relIdx = (idx - anchorIdx + room.players.size) % room.players.size.coerceAtLeast(1)
+                                        val seatTheme = TavernSeatThemes.forRelativeSeat(relIdx)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 56.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(seatTheme.deep.copy(alpha = 0.35f))
+                                                .border(1.4.dp, seatTheme.glow.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                                                .clickable { selectedTargetId = p.id }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            TavernMiniAvatar(relSeatIndex = relIdx, size = 42.dp)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(p.name, color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                                Text("${seatTheme.label} · ${p.handCount} cartas", color = seatTheme.rim.copy(alpha = 0.85f), fontSize = 11.sp)
+                                            }
+                                            Icon(Icons.Rounded.ChevronRight, null, tint = seatTheme.rim)
+                                        }
+                                    }
+                                }
+                            } else {
+                                val targetIdx = room.players.indexOfFirst { it.id == selectedTarget.id }.coerceAtLeast(0)
+                                val relIdx = (targetIdx - anchorIdx + room.players.size) % room.players.size.coerceAtLeast(1)
+                                val seatTheme = TavernSeatThemes.forRelativeSeat(relIdx)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("PASO 2/2 · Elige el color", color = AntiqueGoldBright, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    TextButton(onClick = { selectedTargetId = null; chosenColor = null }) {
+                                        Text("CAMBIAR", color = seatTheme.rim, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(seatTheme.deep.copy(alpha = 0.38f))
+                                        .border(1.5.dp, chosenColor?.let { cardColorAccent(it) } ?: seatTheme.glow, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    TavernMiniAvatar(relSeatIndex = relIdx, size = 38.dp, highlighted = true)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(selectedTarget.name, color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text(
+                                            chosenColor?.let { "Buscará ${it.label.uppercase()} en el mazo" } ?: "Toca un cuadrante",
+                                            color = chosenColor?.let { cardColorAccent(it) } ?: MutedAsh,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    chosenColor?.let { cc ->
+                                        Box(Modifier.size(20.dp).clip(CircleShape).background(cardColorPair(cc).first).border(1.5.dp, Color.White, CircleShape))
+                                    }
+                                }
+                                ColorSearchWheel(selectedColor = chosenColor, onSelectColor = { chosenColor = it }, wheelSize = 200.dp)
+                                Button(
+                                    onClick = {
+                                        val c = chosenColor ?: return@Button
+                                        onSend(OnlineActionType.RESOLVE_BUSQUEDA, null, selectedTarget.id, null, c, null, null)
+                                    },
+                                    enabled = chosenColor != null,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = chosenColor?.let { cardColorAccent(it) } ?: AntiqueGold,
+                                        contentColor = if (chosenColor == CardColor.AMARILLO) Color(0xFF1F1605) else Color.White
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Text(
+                                        chosenColor?.let { "BUSCAR ${it.label.uppercase()}" } ?: "SELECCIONA UN COLOR",
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                        }
+                        PendingProcedureType.DIVIDE_Y_VENCERAS -> {
+                            val countToReturn = (unlockedHand.size / 2).coerceAtLeast(if (unlockedHand.isEmpty()) 0 else 1)
+                            var chosen by remember(proc.id) { mutableStateOf(emptySet<String>()) }
+                            Text("Elige $countToReturn carta(s) desbloqueadas para devolver:", color = MutedAsh, fontSize = 12.sp)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(unlockedHand, key = { it.id }) { card ->
+                                    val isSel = card.id in chosen
+                                    ArcanaCardView(
+                                        card = card,
+                                        width = 62.dp,
+                                        height = 92.dp,
+                                        selected = isSel,
+                                        onClick = {
+                                            chosen = if (isSel) chosen - card.id
+                                            else if (chosen.size < countToReturn) chosen + card.id
+                                            else chosen
+                                        }
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { onSend(OnlineActionType.RESOLVE_DIVIDE, chosen.toList(), null, null, null, null, null) },
+                                enabled = chosen.size == countToReturn,
+                                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) { Text("DEVOLVER (${chosen.size}/$countToReturn)", fontWeight = FontWeight.Bold) }
+                        }
+                        PendingProcedureType.LA_ULTIMA_MENTIRA -> {
+                            when (proc.step) {
+                                0 -> {
+                                    var targetId by remember(proc.id) { mutableStateOf<String?>(null) }
+                                    PlayerPickerList(others) { targetId = it }
+                                    if (targetId != null) {
+                                        ColorPickerRow { c ->
+                                            onSend(OnlineActionType.SUBMIT_MENTIRA_SETUP, null, targetId, null, c, null, null)
+                                        }
+                                    }
+                                }
+                                1 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = { onSend(OnlineActionType.SUBMIT_MENTIRA_CLAIM, null, null, null, null, null, true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneShield, contentColor = ObsidianNight),
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) { Text("SÍ LA TENGO", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                    OutlinedButton(
+                                        onClick = { onSend(OnlineActionType.SUBMIT_MENTIRA_CLAIM, null, null, null, null, null, false) },
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) { Text("NO LA TENGO", fontSize = 12.sp) }
+                                }
+                                else -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = { onSend(OnlineActionType.RESOLVE_MENTIRA, null, null, null, null, null, true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneShield),
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) { Text("LE CREO", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                    Button(
+                                        onClick = { onSend(OnlineActionType.RESOLVE_MENTIRA, null, null, null, null, null, false) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) { Text("¡MIENTE!", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                }
+                            }
+                        }
+                        PendingProcedureType.JUICIO_FINAL -> {
+                            if (proc.step == 0) {
+                                var first by remember(proc.id) { mutableStateOf<String?>(null) }
+                                PlayerPickerList(room.players.filter { it.id != first }) { picked ->
+                                    if (first == null) first = picked
+                                    else onSend(OnlineActionType.SELECT_JUICIO_PLAYERS, null, first, picked, null, null, null)
+                                }
+                            } else {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = { onSend(OnlineActionType.SUBMIT_JUICIO_CHOICE, null, null, null, null, null, true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) { Text("DELATAR", fontWeight = FontWeight.Bold) }
+                                    Button(
+                                        onClick = { onSend(OnlineActionType.SUBMIT_JUICIO_CHOICE, null, null, null, null, null, false) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneShield),
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) { Text("CALLAR", fontWeight = FontWeight.Bold) }
+                                }
+                            }
+                        }
+                        PendingProcedureType.OJO_DE_SENU -> {
+                            if (proc.step == 0) {
+                                PlayerPickerList(others) { id ->
+                                    onSend(OnlineActionType.SELECT_OJO_TARGET, null, id, null, null, null, null)
+                                }
+                            } else {
+                                var give by remember(proc.id) { mutableStateOf(emptySet<String>()) }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(unlockedHand, key = { it.id }) { card ->
+                                        ArcanaCardView(
+                                            card = card,
+                                            width = 62.dp,
+                                            height = 92.dp,
+                                            selected = card.id in give,
+                                            onClick = {
+                                                give = if (card.id in give) give - card.id else if (give.size < 1) give + card.id else give
+                                            }
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = { onSend(OnlineActionType.RESOLVE_OJO_EXCHANGE, give.toList(), null, null, null, null, null) },
+                                    enabled = give.size == 1 || unlockedHand.isEmpty(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) { Text("INTERCAMBIAR", fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                        PendingProcedureType.MEZCLA_IMPERFECTA -> {
+                            var fewer by remember(proc.id) { mutableStateOf(emptySet<String>()) }
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                room.players.forEach { seat ->
+                                    val checked = seat.id in fewer
+                                    Surface(
+                                        color = if (checked) ArcaneCrimson.copy(alpha = 0.25f) else ObsidianSurface,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, if (checked) ArcaneCrimson else ObsidianCardBorder),
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            fewer = if (checked) fewer - seat.id else fewer + seat.id
+                                        }
+                                    ) {
+                                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(seat.name, color = ParchmentText, modifier = Modifier.weight(1f))
+                                            Text(if (checked) "RECIBE MENOS" else "EQUITATIVO", color = MutedAsh, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                                Button(
+                                    onClick = { onSend(OnlineActionType.RESOLVE_MEZCLA, fewer.toList(), null, null, null, null, null) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) { Text("REPARTIR MEZCLA", fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                        PendingProcedureType.CADENAS_PERPETUAS -> {
+                            Text(
+                                "Elige un rival: el sistema encadenará automáticamente 3 de sus cartas al azar (5 turnos secuenciales).",
+                                color = AntiqueGoldBright,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            PlayerPickerList(others) { targetId ->
+                                onSend(OnlineActionType.SELECT_CADENAS_TARGET, null, targetId, null, null, null, null)
+                            }
+                        }
+                        PendingProcedureType.EQUILIBRIO_PERFECTO -> {
+                            val minHand = proc.equilibriumMinHand ?: 0
+                            val excess = (myHand.size - minHand).coerceAtLeast(0)
+                            val required = minOf(excess, unlockedHand.size)
+                            var chosen by remember(proc.id, unlockedHand.size, minHand) { mutableStateOf(emptySet<String>()) }
+                            Text(
+                                "Devuelve exactamente $required carta(s) al fondo del mazo para igualar a $minHand.",
+                                color = AntiqueGoldBright,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(unlockedHand, key = { it.id }) { card ->
+                                    val isSel = card.id in chosen
+                                    ArcanaCardView(
+                                        card = card,
+                                        width = 62.dp,
+                                        height = 92.dp,
+                                        selected = isSel,
+                                        onClick = {
+                                            chosen = if (isSel) chosen - card.id
+                                            else if (chosen.size < required) chosen + card.id
+                                            else chosen
+                                        }
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { onSend(OnlineActionType.SUBMIT_EQUILIBRIO_CHOICE, chosen.toList(), null, null, null, null, null) },
+                                enabled = chosen.size == required,
+                                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) { Text("DEVOLVER AL FONDO (${chosen.size}/$required)", fontWeight = FontWeight.Bold) }
+                        }
+                        PendingProcedureType.EPIDEMIA -> {
+                            Text(
+                                "Epidemia activa: el portador es inmune y todo Pierde Turno o +2 ajeno se propaga.",
+                                color = ParchmentText,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = { onSend(OnlineActionType.ACK_PROCEDURE_REVEAL, null, null, null, null, null, null) },
+                                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) { Text("CONTINUAR", fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorPickerRow(onPick: (CardColor) -> Unit) {
+    com.example.arcana.ui.components.ColorSearchWheel(
+        selectedColor = null,
+        onSelectColor = onPick,
+        wheelSize = 196.dp
+    )
+}
+
+@Composable
+private fun PlayerPickerList(seats: List<OnlineSeat>, onPick: (String) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        seats.forEach { seat ->
+            Surface(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onPick(seat.id) },
+                color = ObsidianSurface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.35f))
+            ) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(seat.name, color = ParchmentText, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("${seat.handCount} cartas", color = MutedAsh, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DirectionPickerRow(onPick: (TurnDirection) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+            onClick = { onPick(TurnDirection.CLOCKWISE) },
+            colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+            modifier = Modifier.weight(1f).height(48.dp)
+        ) { Text("HORARIA ↻", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+        Button(
+            onClick = { onPick(TurnDirection.COUNTER_CLOCKWISE) },
+            colors = ButtonDefaults.buttonColors(containerColor = ArcaneViolet, contentColor = ParchmentText),
+            modifier = Modifier.weight(1f).height(48.dp)
+        ) { Text("ANTIHOR. ↺", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+    }
+}

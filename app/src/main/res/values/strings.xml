@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">ARCANA</string>
+    <string name="mode_play">JUGAR</string>
+    <string name="mode_tool">SOLO HERRAMIENTA</string>
+    <string name="mode_en_casa">EN CASA</string>
+    <string name="mode_online">ONLINE</string>
+    <string name="tool_tab_match">PARTIDA</string>
+    <string name="tool_tab_skills">HABILIDADES DE PARTIDA</string>
+    <string name="skills_view_selected">VER MIS 16 HABILIDADES</string>
+    <string name="skills_invoked_title">LAS 16 HABILIDADES HAN SIDO INVOCADAS</string>
+    <string name="action_continue">CONTINUAR</string>
+    <string name="action_skip">OMITIR</string>
+    <string name="action_accept">ACEPTAR</string>
+    <string name="action_reject">RECHAZAR</string>
+    <string name="action_undo">DESHACER</string>
+    <string name="action_end_turn">TERMINÉ MI TURNO</string>
+    <string name="action_back">VOLVER</string>
+    <string name="action_save">GUARDAR</string>
+    <string name="action_shoot_self">DISPARARME</string>
+    <string name="action_shoot_other">DISPARAR A OTRO JUGADOR</string>
+    <string name="desc_arcana_emblem">Emblema ARCANA</string>
+    <string name="desc_card_back">Reverso de carta ARCANA</string>
+    <string name="desc_ritual_bg">Altar ritual de fondo</string>
+    <string name="desc_audio_toggle">Activar o silenciar audio</string>
+</resources>

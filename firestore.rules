@@ -1,0 +1,332 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 5 && code.matches('^[0-9]{5}$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function roomDoc(roomCode) {
+      return get(/databases/$(database)/documents/onlineRooms/$(roomCode)).data;
+    }
+
+    function isRoomHost(roomCode) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/onlineRooms/$(roomCode)) &&
+        roomDoc(roomCode).hostUid == request.auth.uid;
+    }
+
+    function isRoomMember(roomCode) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/onlineRooms/$(roomCode)) &&
+        request.auth.uid in roomDoc(roomCode).memberUids;
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 24 &&
+        data.avatarColorIndex is int && data.avatarColorIndex >= 0 && data.avatarColorIndex <= 7 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidColor(c) {
+      return c in ['ROJO', 'AZUL', 'VERDE', 'AMARILLO', 'NEGRO'];
+    }
+
+    function isValidDirection(d) {
+      return d in ['CLOCKWISE', 'COUNTER_CLOCKWISE'];
+    }
+
+    function isValidRoomStatus(s) {
+      return s in ['WAITING', 'PLAYING', 'FINISHED'];
+    }
+
+    function isValidRoom(data) {
+      return isValidRoomCode(data.roomCode) &&
+        data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+        isValidRoomStatus(data.status) &&
+        data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 8 &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8 &&
+        data.memberUids[0] is string &&
+        data.players is list && data.players.size() >= 1 && data.players.size() <= 8 &&
+        data.players[0] is map &&
+        isValidColor(data.activeColor) &&
+        isValidDirection(data.direction) &&
+        data.currentPlayerIndex is int && data.currentPlayerIndex >= 0 && data.currentPlayerIndex <= 7 &&
+        data.turnNumber is int && data.turnNumber >= 1 && data.turnNumber <= 100000 &&
+        data.drawsThisTurn is int && data.drawsThisTurn >= 0 && data.drawsThisTurn <= 4 &&
+        data.hasPlayedCardThisTurn is bool &&
+        data.hasDrawnThisTurn is bool &&
+        data.discardTop is list && data.discardTop.size() <= 3 &&
+        (data.discardTop.size() == 0 || data.discardTop[0] is map) &&
+        data.drawPileCount is int && data.drawPileCount >= 0 && data.drawPileCount <= 112 &&
+        data.selectedSkillSlots is list && data.selectedSkillSlots.size() <= 16 &&
+        (data.selectedSkillSlots.size() == 0 || data.selectedSkillSlots[0] is int) &&
+        data.activeEffects is list && data.activeEffects.size() <= 32 &&
+        (data.activeEffects.size() == 0 || data.activeEffects[0] is map) &&
+        (!('pendingProcedurePublic' in data) || data.pendingProcedurePublic == null || data.pendingProcedurePublic is map) &&
+        (!('winnerId' in data) || data.winnerId == null || (data.winnerId is string && data.winnerId.size() <= 128)) &&
+        (!('finishReason' in data) || data.finishReason == null || (data.finishReason is string && data.finishReason.size() <= 240)) &&
+        (!('lastEffectBanner' in data) || data.lastEffectBanner == null || (data.lastEffectBanner is string && data.lastEffectBanner.size() <= 240)) &&
+        (!('lastActionId' in data) || data.lastActionId == null || (data.lastActionId is string && data.lastActionId.size() <= 128)) &&
+        data.version is int && data.version >= 0 && data.version <= 10000000 &&
+        data.manualEndTurnMode is bool &&
+        (!('deckRecycleCount' in data) || (data.deckRecycleCount is int && data.deckRecycleCount >= 0 && data.deckRecycleCount <= 10000)) &&
+        (!('lockedCards' in data) || (data.lockedCards is list && data.lockedCards.size() <= 32)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPrivateHand(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        isValidRoomCode(data.roomCode) &&
+        data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+        data.cards is list && data.cards.size() <= 112 &&
+        (data.cards.size() == 0 || data.cards[0] is map) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidActionType(t) {
+      return t in [
+        'PLAY_CARDS', 'NORMAL_DRAW', 'END_TURN', 'BEGGAR_TRANSFER',
+        'RESOLVE_COLOR_WHEEL', 'RESOLVE_VINCULO', 'RESOLVE_BUSQUEDA',
+        'RESOLVE_ROTACION', 'RESOLVE_DIVIDE', 'SELECT_OJO_TARGET',
+        'RESOLVE_OJO_EXCHANGE', 'RESOLVE_BAJO_CERO', 'SUBMIT_MALA_SELECCION_COLOR',
+        'SUBMIT_MALA_SELECCION_CARD', 'RESOLVE_COLOR_PROHIBIDO', 'RESOLVE_MEZCLA',
+        'RESOLVE_MENDIGO', 'SET_ROULETTE_STARTER', 'FIRE_ROULETTE',
+        'RESOLVE_EL_ULTIMO', 'SUBMIT_QUIEN_DA_MAS', 'SUBMIT_MENTIRA_SETUP',
+        'SUBMIT_MENTIRA_CLAIM', 'RESOLVE_MENTIRA', 'SELECT_JUICIO_PLAYERS',
+        'SUBMIT_JUICIO_CHOICE', 'RESOLVE_DOMO', 'START_GOLPE_CADENA',
+        'STEP_GOLPE_CADENA', 'SUBMIT_EL_MAS_AMADO_VOTE', 'RESOLVE_MALA_FORTUNA',
+        'SELECT_CADENAS_TARGET', 'RESOLVE_CADENAS_LOCK', 'SUBMIT_EQUILIBRIO_CHOICE',
+        'ACK_PROCEDURE_REVEAL', 'REGISTER_UNO_RESPONSE'
+      ];
+    }
+
+    function isValidRoomAction(data) {
+      return data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+        isValidActionType(data.actionType) &&
+        data.clientNonce is string && data.clientNonce.size() >= 1 && data.clientNonce.size() <= 80 &&
+        data.status in ['PENDING', 'PROCESSED', 'REJECTED'] &&
+        (!('cardIds' in data) || data.cardIds == null || (data.cardIds is list && data.cardIds.size() <= 20)) &&
+        (!('targetId' in data) || data.targetId == null || (data.targetId is string && data.targetId.size() <= 128)) &&
+        (!('secondTargetId' in data) || data.secondTargetId == null || (data.secondTargetId is string && data.secondTargetId.size() <= 128)) &&
+        (!('color' in data) || data.color == null || isValidColor(data.color)) &&
+        (!('direction' in data) || data.direction == null || isValidDirection(data.direction)) &&
+        (!('flag' in data) || data.flag == null || data.flag is bool) &&
+        (!('errorMessage' in data) || data.errorMessage == null || (data.errorMessage is string && data.errorMessage.size() <= 240)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEngineState(data) {
+      return data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+        isValidRoomCode(data.roomCode) &&
+        data.version is int && data.version >= 0 && data.version <= 10000000 &&
+        data.stateData is map &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // --- USER PROFILES ---
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        incoming().userId == request.auth.uid &&
+        request.auth.uid == userId &&
+        incoming().keys().hasAll(['userId', 'displayName', 'avatarColorIndex', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'avatarColorIndex', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        request.auth.uid == userId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarColorIndex', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- ONLINE ROOMS ---
+    match /onlineRooms/{roomCode} {
+      // Any signed-in user may look up a specific 5-digit room code (public table metadata only; zero hands/PII)
+      allow get: if isSignedIn() && isValidRoomCode(roomCode);
+
+      // Listing rooms is strictly scoped to rooms the caller is a member of (for reconnection)
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+        isValidRoomCode(roomCode) &&
+        isValidRoom(incoming()) &&
+        incoming().roomCode == roomCode &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().status == 'WAITING' &&
+        incoming().memberUids.size() == 1 &&
+        request.auth.uid in incoming().memberUids &&
+        incoming().keys().hasAll([
+          'roomCode', 'hostUid', 'status', 'maxPlayers', 'memberUids', 'players',
+          'activeColor', 'direction', 'currentPlayerIndex', 'turnNumber',
+          'drawsThisTurn', 'hasPlayedCardThisTurn', 'hasDrawnThisTurn',
+          'discardTop', 'drawPileCount', 'selectedSkillSlots', 'activeEffects',
+          'version', 'manualEndTurnMode', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'roomCode', 'hostUid', 'status', 'maxPlayers', 'memberUids', 'players',
+          'activeColor', 'direction', 'currentPlayerIndex', 'turnNumber',
+          'drawsThisTurn', 'hasPlayedCardThisTurn', 'hasDrawnThisTurn',
+          'discardTop', 'drawPileCount', 'selectedSkillSlots', 'activeEffects',
+          'pendingProcedurePublic', 'winnerId', 'finishReason', 'lastEffectBanner',
+          'lastActionId', 'version', 'manualEndTurnMode', 'deckRecycleCount', 'lockedCards',
+          'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isValidRoomCode(roomCode) &&
+        isValidRoom(incoming()) &&
+        incoming().roomCode == existing().roomCode &&
+        incoming().createdAt == existing().createdAt && (
+          // Action A: Join waiting room
+          (existing().status == 'WAITING' &&
+            !(request.auth.uid in existing().memberUids) &&
+            existing().memberUids.size() < existing().maxPlayers &&
+            request.auth.uid in incoming().memberUids &&
+            incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'players', 'version', 'updatedAt'])) ||
+          // Action B: Non-host member leaves room
+          (request.auth.uid in existing().memberUids &&
+            request.auth.uid != existing().hostUid &&
+            !(request.auth.uid in incoming().memberUids) &&
+            incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+            existing().memberUids.hasAll(incoming().memberUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'players', 'version', 'updatedAt'])) ||
+          // Action C: Existing member heartbeat / reconnect presence update
+          (request.auth.uid in existing().memberUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['players', 'updatedAt'])) ||
+          // Action D: Host authoritative update (blocked once status is FINISHED)
+          (request.auth.uid == existing().hostUid &&
+            existing().status != 'FINISHED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'hostUid', 'status', 'maxPlayers', 'memberUids', 'players',
+              'activeColor', 'direction', 'currentPlayerIndex', 'turnNumber',
+              'drawsThisTurn', 'hasPlayedCardThisTurn', 'hasDrawnThisTurn',
+              'discardTop', 'drawPileCount', 'selectedSkillSlots', 'activeEffects',
+              'pendingProcedurePublic', 'winnerId', 'finishReason', 'lastEffectBanner',
+              'lastActionId', 'version', 'manualEndTurnMode', 'deckRecycleCount', 'lockedCards',
+              'updatedAt'
+            ]))
+        );
+
+      allow delete: if isSignedIn() && isValidRoomCode(roomCode) && existing().hostUid == request.auth.uid && existing().status == 'WAITING';
+
+      // --- STRICTLY PRIVATE HANDS (owner-only read!) ---
+      match /privateHands/{playerUid} {
+        allow get: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(playerUid) && request.auth.uid == playerUid;
+        allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+        allow create, update: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(playerUid) &&
+          isValidPrivateHand(incoming()) &&
+          incoming().roomCode == roomCode &&
+          incoming().ownerUid == playerUid &&
+          incoming().hostUid == request.auth.uid &&
+          isRoomHost(roomCode);
+
+        allow delete: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(playerUid) &&
+          (request.auth.uid == playerUid || isRoomHost(roomCode));
+      }
+
+      // --- MEMBER ACTION QUEUE (validated by host) ---
+      match /actions/{actionId} {
+        allow get: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(actionId) &&
+          (existing().actorUid == request.auth.uid || isRoomHost(roomCode));
+
+        allow list: if isSignedIn() && resource.data.hostUid == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(actionId) &&
+          isValidRoomAction(incoming()) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().status == 'PENDING' &&
+          incoming().keys().hasAll(['actorUid', 'hostUid', 'actionType', 'clientNonce', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['actorUid', 'hostUid', 'actionType', 'clientNonce', 'status', 'cardIds', 'targetId', 'secondTargetId', 'color', 'direction', 'flag', 'errorMessage', 'createdAt', 'updatedAt']) &&
+          isRoomMember(roomCode) &&
+          incoming().hostUid == roomDoc(roomCode).hostUid;
+
+        allow update: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(actionId) &&
+          isValidRoomAction(incoming()) &&
+          incoming().actorUid == existing().actorUid &&
+          incoming().createdAt == existing().createdAt &&
+          isRoomHost(roomCode) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'errorMessage', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(actionId) &&
+          isRoomHost(roomCode);
+      }
+
+      // --- HOST-ONLY AUTHORITATIVE ENGINE STATE (for reconnect / host transfer) ---
+      match /engineState/{stateId} {
+        allow get: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(stateId) &&
+          isRoomHost(roomCode);
+
+        allow create, update: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(stateId) &&
+          isValidEngineState(incoming()) &&
+          incoming().roomCode == roomCode &&
+          incoming().hostUid == request.auth.uid &&
+          isRoomHost(roomCode);
+
+        allow delete: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(stateId) &&
+          isRoomHost(roomCode);
+      }
+    }
+  }
+}

@@ -1,0 +1,121 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile for ARCANA Online.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Player display name (1-24 chars)." },
+        "avatarColorIndex": { "type": "integer", "description": "Preferred avatar accent index (0-7)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "avatarColorIndex", "createdAt", "updatedAt"]
+    },
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Public state of a private 5-digit ARCANA multiplayer room. Never contains private card hands, secret votes, or PII.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "description": "Unique 5-digit room code." },
+        "hostUid": { "type": "string", "description": "UID of the current room host." },
+        "status": { "type": "string", "enum": ["WAITING", "PLAYING", "FINISHED"], "description": "Room lifecycle status." },
+        "maxPlayers": { "type": "integer", "description": "Maximum seats (2-8)." },
+        "memberUids": { "type": "array", "description": "Human member UIDs (1-8)." },
+        "players": { "type": "array", "description": "Public seat projections without hands." },
+        "activeColor": { "type": "string", "enum": ["ROJO", "AZUL", "VERDE", "AMARILLO", "NEGRO"] },
+        "direction": { "type": "string", "enum": ["CLOCKWISE", "COUNTER_CLOCKWISE"] },
+        "currentPlayerIndex": { "type": "integer" },
+        "turnNumber": { "type": "integer" },
+        "drawsThisTurn": { "type": "integer" },
+        "hasPlayedCardThisTurn": { "type": "boolean" },
+        "hasDrawnThisTurn": { "type": "boolean" },
+        "discardTop": { "type": "array", "description": "Last 3 public played cards." },
+        "drawPileCount": { "type": "integer" },
+        "selectedSkillSlots": { "type": "array", "description": "Up to 16 confirmed skill slot numbers." },
+        "activeEffects": { "type": "array", "description": "Public active effects." },
+        "pendingProcedurePublic": { "type": "object", "description": "Optional public procedure state without secret choices or bullet chamber." },
+        "winnerId": { "type": "string" },
+        "finishReason": { "type": "string" },
+        "lastEffectBanner": { "type": "string" },
+        "lastActionId": { "type": "string" },
+        "version": { "type": "integer" },
+        "manualEndTurnMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["roomCode", "hostUid", "status", "maxPlayers", "memberUids", "players", "activeColor", "direction", "currentPlayerIndex", "turnNumber", "drawsThisTurn", "hasPlayedCardThisTurn", "hasDrawnThisTurn", "discardTop", "drawPileCount", "selectedSkillSlots", "activeEffects", "version", "manualEndTurnMode", "createdAt", "updatedAt"]
+    },
+    "PrivateHand": {
+      "title": "PrivateHand",
+      "description": "Strictly private hand of a single human player. Readable only by ownerUid.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "roomCode": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "cards": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "roomCode", "hostUid", "cards", "updatedAt"]
+    },
+    "RoomAction": {
+      "title": "RoomAction",
+      "description": "Player action command submitted to the host coordinator for idempotent rule validation.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "actionType": { "type": "string" },
+        "clientNonce": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "PROCESSED", "REJECTED"] },
+        "cardIds": { "type": "array" },
+        "targetId": { "type": "string" },
+        "secondTargetId": { "type": "string" },
+        "color": { "type": "string" },
+        "direction": { "type": "string" },
+        "flag": { "type": "boolean" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "hostUid", "actionType", "clientNonce", "status", "createdAt", "updatedAt"]
+    },
+    "EngineState": {
+      "title": "EngineState",
+      "description": "Full authoritative match state readable and writable exclusively by the current host.",
+      "type": "object",
+      "properties": {
+        "hostUid": { "type": "string" },
+        "roomCode": { "type": "string" },
+        "version": { "type": "integer" },
+        "stateData": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hostUid", "roomCode", "version", "stateData", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Authenticated user's own private profile."
+    },
+    "/onlineRooms/{roomCode}": {
+      "schema": "OnlineRoom",
+      "description": "Public state of private 5-digit online rooms."
+    },
+    "/onlineRooms/{roomCode}/privateHands/{playerUid}": {
+      "schema": "PrivateHand",
+      "description": "Owner-only private card hand per player."
+    },
+    "/onlineRooms/{roomCode}/actions/{actionId}": {
+      "schema": "RoomAction",
+      "description": "Member-submitted game actions validated by host."
+    },
+    "/onlineRooms/{roomCode}/engineState/{stateId}": {
+      "schema": "EngineState",
+      "description": "Host-only authoritative game engine state for seamless host handoff."
+    }
+  }
+}

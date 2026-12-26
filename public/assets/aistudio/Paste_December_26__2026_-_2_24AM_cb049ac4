@@ -1,0 +1,1445 @@
+ARCANA — MEGA PROMPT DEFINITIVO
+
+Dirección artística, diseño de interfaz, animaciones, efectos visuales, sonido y experiencia de usuario.
+
+OBJETIVO PRINCIPAL
+
+Realiza un rediseño visual integral del proyecto existente ARCANA.
+
+No reconstruyas la aplicación desde cero. No elimines funciones existentes ni sustituyas sistemas funcionales por simulaciones visuales.
+
+Este trabajo consiste en llevar ARCANA a un nivel de presentación profesional, con identidad artística propia, una interfaz elegante, animaciones elaboradas y una experiencia de juego intuitiva.
+
+ARCANA debe transmitir la sensación de estar utilizando un antiguo artefacto mágico medieval que administra una partida de cartas.
+
+La aplicación debe sentirse como un juego de fantasía oscura de calidad, no como una aplicación convencional con botones y cartas colocadas sobre un fondo.
+
+Prioridades:
+
+1. Identidad visual coherente.
+2. Distribución intuitiva de todos los elementos.
+3. Animaciones fluidas, comprensibles y sincronizadas.
+4. Cartas y barajas con apariencia física.
+5. Información clara sin exceso de texto.
+6. Experiencia consistente en Android y PC.
+7. Rendimiento y funcionalidad sin errores.
+
+---
+
+1. DIRECCIÓN ARTÍSTICA GENERAL
+
+1.1. Identidad visual
+
+Establecer una estética medieval de fantasía oscura, con elementos de magia antigua, alquimia, runas, pergaminos, metales ornamentados y artefactos misteriosos.
+
+La inspiración debe proceder de interfaces de juegos de fantasía de alta calidad, sin copiar directamente interfaces, personajes o recursos de otros juegos.
+
+La aplicación debe transmitir:
+
+- Misterio.
+- Elegancia.
+- Poder.
+- Antigüedad.
+- Magia.
+- Competitividad.
+- Profundidad visual.
+
+No utilizar una estética futurista, tecnológica, de ciencia ficción o de casino.
+
+1.2. Paleta cromática
+
+Establecer una paleta consistente.
+
+Elemento| Tratamiento visual
+Fondo principal| Negro carbón y azul noche
+Superficies| Pizarra oscura y piedra
+Detalles| Bronce y oro envejecido
+Magia| Violeta y púrpura
+Elementos especiales| Dorado luminoso
+Texto principal| Marfil
+Texto secundario| Gris cálido
+Advertencias| Rojo oscuro
+Confirmaciones| Verde apagado
+
+Los colores de las cartas deben conservar su identidad y ser fácilmente distinguibles.
+
+Evitar utilizar demasiados colores luminosos simultáneamente.
+
+1.3. Materiales y texturas
+
+Utilizar materiales visuales como:
+
+- Piedra oscura.
+- Madera envejecida.
+- Metal grabado.
+- Cuero.
+- Pergamino.
+- Vidrio mágico.
+- Cristales.
+- Grabados rúnicos.
+- Filigranas ornamentales.
+
+Los materiales deben tener profundidad, pero no convertirse en ruido visual.
+
+1.4. Iluminación
+
+Utilizar iluminación ambiental sutil.
+
+Las fuentes luminosas deben tener una razón visual:
+
+- El mazo puede tener un brillo tenue.
+- Las habilidades activas pueden emitir luz según su naturaleza.
+- Las cartas seleccionadas pueden presentar un contorno luminoso.
+- Las cartas especiales pueden producir efectos propios.
+- La victoria puede utilizar una iluminación más intensa.
+
+No iluminar todos los elementos permanentemente.
+
+---
+
+2. SISTEMA DE DISEÑO Y COMPONENTES
+
+Crear un sistema de diseño reutilizable para toda la aplicación.
+
+No diseñar cada pantalla independientemente.
+
+Definir componentes compartidos para:
+
+- Botones.
+- Paneles.
+- Cartas.
+- Contadores.
+- Iconos.
+- Ventanas emergentes.
+- Indicadores de jugadores.
+- Notificaciones.
+- Barras de progreso.
+- HUD de habilidades.
+- Animaciones.
+- Transiciones.
+- Elementos interactivos.
+
+2.1. Jerarquía visual
+
+Establecer tres niveles:
+
+Nivel 1 — Elementos principales
+
+- Cartas.
+- Mazo.
+- Pila de descarte.
+- Jugador activo.
+- Acciones disponibles.
+
+Nivel 2 — Información importante
+
+- Habilidades activas.
+- Dirección.
+- Orden de jugadores.
+- Cantidad de cartas.
+- Efectos pendientes.
+
+Nivel 3 — Información secundaria
+
+- Historial.
+- Configuración.
+- Detalles adicionales.
+- Información técnica.
+- Opciones complementarias.
+
+La interfaz debe dirigir naturalmente la atención al elemento que requiere una acción.
+
+2.2. Tipografía
+
+Utilizar una tipografía de fantasía elegante para títulos y una tipografía muy legible para textos funcionales.
+
+No utilizar fuentes ornamentales para instrucciones largas.
+
+Diferenciar:
+
+- Títulos.
+- Nombres de habilidades.
+- Contadores.
+- Descripciones.
+- Indicaciones temporales.
+- Mensajes de resultado.
+
+Todo debe poder leerse en una pantalla móvil sin necesidad de ampliar la interfaz.
+
+---
+
+3. REDISEÑO DE LAS CARTAS
+
+Las cartas son el elemento visual más importante de ARCANA.
+
+Deben recibir un rediseño completo.
+
+3.1. Anatomía de una carta
+
+Cada carta debe tener:
+
+1. Marco exterior ornamentado.
+2. Borde interior secundario.
+3. Fondo con textura.
+4. Símbolo o ilustración central.
+5. Número o identificador.
+6. Elementos decorativos.
+7. Identificación del color.
+8. Detalles de iluminación cuando corresponda.
+
+<escape>
+BOCETO ESTRUCTURAL DE CARTA:┌──────────────────────┐
+│  ◈              ◈    │
+│                      │
+│       NÚMERO         │
+│                      │
+│    ╭────────────╮    │
+│    │            │    │
+│    │   SÍMBOLO  │    │
+│    │            │    │
+│    ╰────────────╯    │
+│                      │
+│       DETALLES       │
+│                      │
+│  ◈              ◈    │
+└──────────────────────┘
+</escape>
+
+El boceto es una referencia de jerarquía, no una limitación artística.
+
+3.2. Identidad individual
+
+Cada habilidad debe contar con:
+
+- Ilustración propia.
+- Símbolo reconocible.
+- Color de acento.
+- Marco distintivo.
+- Animación asociada.
+- Efecto sonoro asociado.
+
+No reutilizar la misma ilustración cambiando únicamente el nombre.
+
+Las cartas deben poder reconocerse visualmente incluso antes de leer su descripción.
+
+3.3. Reverso de las cartas
+
+Crear un reverso universal para las cartas de ARCANA.
+
+Debe incluir:
+
+- Emblema central.
+- Simetría.
+- Ornamentación.
+- Textura.
+- Elementos rúnicos.
+- Identidad reconocible.
+
+Las cartas boca abajo deben conservar el mismo diseño en todas las manos y mazos, salvo que una habilidad establezca una presentación especial.
+
+3.4. Estados de las cartas
+
+Crear estados visuales para:
+
+- Normal.
+- Seleccionada.
+- No seleccionable.
+- Bloqueada.
+- Temporalmente reservada.
+- Preparada para lanzar.
+- En movimiento.
+- Revelada.
+- Descartada.
+
+Las cartas bloqueadas por Cadenas Perpetuas deben mostrar que no están disponibles sin revelar información que deba permanecer oculta.
+
+---
+
+4. DISEÑO DE LA MESA PRINCIPAL
+
+La mesa debe convertirse en el centro de toda la experiencia.
+
+Debe parecer una mesa física de juego, vista desde una perspectiva superior ligeramente inclinada.
+
+Utilizar una composición de madera oscura, piedra o material fantástico con grabados discretos.
+
+<escape>
+BOCETO GENERAL DE LA PARTIDA:┌─────────────────────────────────────┐
+│                                     │
+│           JUGADOR 3                 │
+│        [BARaja de cartas]           │
+│                                     │
+│ JUGADOR 4               JUGADOR 2   │
+│ [CARTAS]                 [CARTAS]   │
+│                                     │
+│          ┌────────────┐             │
+│          │ HABILIDADES│             │
+│          │  ACTIVAS   │             │
+│          └────────────┘             │
+│                                     │
+│       [DESCARTE] [MAZO]             │
+│                                     │
+│          ↶  DIRECCIÓN  ↷            │
+│                                     │
+│                                     │
+│          JUGADOR ACTIVO             │
+│                                     │
+│       [TU BARAJA DE CARTAS]         │
+│                                     │
+│     ACCIONES CONTEXTUALES           │
+└─────────────────────────────────────┘
+</escape>
+
+La distribución debe adaptarse al número de jugadores.
+
+No utilizar una distribución rígida que funcione únicamente con cuatro participantes.
+
+4.1. Perspectiva de jugadores
+
+Cada participante debe tener una posición alrededor de la mesa.
+
+Mostrar:
+
+- Nombre.
+- Avatar o silueta.
+- Cantidad de cartas.
+- Indicador de turno.
+- Estado de conexión cuando corresponda.
+- Indicadores de habilidades que le afectan.
+
+Los jugadores deben tener una representación visual consistente.
+
+No mostrar las caras de las cartas de otros participantes.
+
+4.2. Dirección de juego
+
+La dirección debe representarse mediante dos flechas visuales alrededor del mazo o del elemento central correspondiente.
+
+No utilizar la expresión «zona horaria».
+
+Las flechas deben girar cuando se invierta la dirección.
+
+El movimiento debe ser evidente y sincronizado con el motor de turnos.
+
+4.3. Mesa adaptable
+
+Con dos jugadores, utilizar una distribución enfrentada.
+
+Con tres o cuatro, utilizar una composición equilibrada.
+
+Con cinco a ocho, distribuir las posiciones alrededor de la mesa sin amontonar los indicadores.
+
+La mesa debe conservar su identidad independientemente de la cantidad de jugadores.
+
+---
+
+5. LAS BARAJAS Y EL MAZO DE ROBO
+
+Eliminar cualquier representación que haga parecer las barajas simples círculos o indicadores numéricos.
+
+Las cartas deben parecer objetos físicos.
+
+5.1. Mano del jugador
+
+La mano del jugador debe visualizarse mediante cartas superpuestas.
+
+- Desplazamiento horizontal.
+- Bordes parcialmente visibles.
+- Profundidad.
+- Sombras.
+- Separación al seleccionar.
+- Escalado adaptativo.
+- Desplazamiento horizontal cuando existan demasiadas cartas.
+
+<escape>
+BOCETO DE UNA MANO:╱────╲ ╱────╲ ╱────╲ ╱────╲
+
+╱      ╲      ╲      ╲      ╲
+│ CARTA  │CARTA │CARTA │CARTA │
+│        │      │      │      │
+╲╱╲╱╲╱╲_╱
+
+CARTAS SUPERPUESTAS Y VISIBLES
+</escape>
+
+5.2. Mazo de robo
+
+Debe parecer una pila real de cartas.
+
+Mostrar:
+
+- Varias capas de cartas.
+- Bordes superpuestos.
+- Espesor aparente.
+- Reverso reconocible.
+- Contador discreto de cartas.
+
+Al tocar el mazo, ejecutar la animación de robo.
+
+5.3. Pila de descarte
+
+Debe tener una representación física de cartas apiladas.
+
+La carta superior debe estar claramente visible.
+
+Cuando se jueguen varias cartas, deben quedar representadas en la pila respetando el orden real de descarte.
+
+La pila también funciona como zona de lanzamiento de cartas seleccionadas.
+
+5.4. Últimas tres cartas
+
+Las últimas tres cartas jugadas deben aparecer debajo de la carta superior, formando una pequeña escalera visual.
+
+No convertirlas en un historial independiente ni en una lista de eventos.
+
+Deben formar parte de la representación de la pila de descarte.
+
+---
+
+6. DISEÑO DE LAS PANTALLAS PRINCIPALES
+
+Todas las pantallas deben compartir la misma identidad artística.
+
+6.1. Pantalla de inicio
+
+Crear una presentación elegante.
+
+Elementos:
+
+- Logotipo ARCANA.
+- Emblema animado.
+- Fondo de fantasía oscura.
+- Acceso principal a Jugar.
+- Acceso a Solo herramienta.
+- Biblioteca de habilidades.
+- Configuración.
+- Perfil o identificación del jugador cuando corresponda.
+
+El logotipo debe tener una animación de aparición sutil.
+
+No saturar la pantalla de botones.
+
+6.2. Pantalla Jugar
+
+Presentar las modalidades existentes:
+
+- En casa.
+- Online.
+
+La selección debe realizarse mediante paneles visuales grandes, ilustraciones y descripciones breves.
+
+6.3. En casa
+
+Permitir configurar participantes humanos y bots.
+
+Mostrar claramente los espacios disponibles.
+
+Conservar la privacidad de las manos cuando se pase el dispositivo entre jugadores.
+
+6.4. Online
+
+Diseñar visualmente:
+
+- Crear sala.
+- Unirse a sala.
+- Introducir código.
+- Sala pública o privada.
+- Lista de participantes.
+- Estado de conexión.
+- Indicador de anfitrión.
+- Configuración.
+- Habilidades seleccionadas.
+- Botón de iniciar.
+
+El lobby debe transmitir que los jugadores están reunidos alrededor de una misma mesa.
+
+6.5. Solo herramienta
+
+Mantener diferenciadas las herramientas:
+
+- Partida.
+- Habilidades de partida.
+
+No mezclar sus funciones.
+
+Conservar la funcionalidad existente.
+
+6.6. Biblioteca de habilidades
+
+La biblioteca debe presentar las habilidades como cartas o artefactos coleccionables.
+
+Cada elemento debe mostrar:
+
+- Ilustración.
+- Nombre.
+- Descripción breve.
+- Categoría.
+- Duración.
+- Tipo de duración cuando corresponda.
+
+La biblioteca debe permitir explorar visualmente las 32 habilidades.
+
+La selección de partida debe seguir permitiendo elegir exactamente 16 habilidades.
+
+La selección manual y aleatoria deben tener una presentación visual distinta.
+
+Las animaciones de selección aleatoria y confirmación deben ser claras y permitir identificar las 16 habilidades seleccionadas.
+
+---
+
+7. REDISEÑO COMPLETO DEL HUD DE PARTIDA
+
+El HUD debe proporcionar información útil sin cubrir la mesa.
+
+7.1. Información principal
+
+Mostrar prioritariamente:
+
+- Jugador activo.
+- Orden de participantes.
+- Dirección de juego.
+- Cantidad de cartas.
+- Mazo.
+- Pila de descarte.
+- Habilidades activas.
+
+No llenar el tablero de indicadores innecesarios.
+
+7.2. HUD de habilidades activas
+
+Las habilidades activas deben aparecer en una zona claramente identificable, preferentemente en la parte superior.
+
+Cada indicador debe mostrar:
+
+- Icono.
+- Nombre.
+- Propietario.
+- Afectados.
+- Duración restante.
+- Tipo de contador.
+
+Los detalles adicionales pueden aparecer al tocar el indicador.
+
+No presentar grandes párrafos permanentemente.
+
+7.3. Ver las cartas del siguiente jugador
+
+Conservar la funcionalidad para visualizar las cartas del siguiente jugador cuando corresponda.
+
+Mostrar una pantalla o panel de privacidad que evite que otros participantes vean accidentalmente la mano.
+
+No revelar información en partidas online que deba permanecer privada.
+
+7.4. Finalizar turno
+
+El HUD debe priorizar la acción de terminar turno.
+
+Conservar la configuración que permite elegir entre:
+
+- Finalizar turno siempre.
+- Mostrar la finalización únicamente cuando una habilidad lo requiera.
+
+No solicitar confirmaciones repetitivas cuando no sean necesarias.
+
+7.5. Acciones directas
+
+Eliminar botones redundantes:
+
+- Seleccionar cartas y tocar el descarte para jugarlas.
+- Tocar el mazo para robar.
+- Mostrar el botón de pasar únicamente cuando esté permitido.
+
+El botón contextual de pasar debe utilizar el icono de Pierde Turno, sin confundirse con una carta especial.
+
+---
+
+8. SISTEMA UNIVERSAL DE ANIMACIONES
+
+Crear una arquitectura de animaciones centralizada.
+
+No implementar animaciones independientes y descoordinadas para cada pantalla.
+
+Cada animación debe responder a un evento real del juego.
+
+Las animaciones no deben modificar las reglas ni decidir resultados.
+
+8.1. Principios de animación
+
+Todas las animaciones deben cumplir:
+
+- Movimiento fluido.
+- Aceleración y desaceleración naturales.
+- Transiciones sin saltos.
+- Trayectorias coherentes.
+- Duración suficiente para comprender la acción.
+- Sincronización con los sonidos.
+- Adaptación al dispositivo.
+- Ausencia de bloqueos del juego.
+
+No utilizar animaciones excesivamente rápidas.
+
+Tampoco hacer que una animación ornamental detenga innecesariamente la partida.
+
+8.2. Tiempos de referencia
+
+Utilizar estos valores iniciales y permitir ajustarlos:
+
+Tipo de animación| Duración orientativa
+Selección de carta| 150–250 ms
+Resaltado| 200–350 ms
+Robo de carta| 450–700 ms
+Lanzamiento de carta| 400–650 ms
+Cambio de dirección| 500–800 ms
+Activación de habilidad| 600–1000 ms
+Revelación importante| 700–1100 ms
+Victoria| 1800–3000 ms
+Transición entre pantallas| 250–450 ms
+
+Estos tiempos son referencias iniciales, no valores obligatorios para todas las situaciones.
+
+Permitir ajustar la velocidad global de animaciones.
+
+8.3. Sistema de eventos
+
+Crear eventos visuales independientes para:
+
+- CardSelected.
+- CardDeselected.
+- CardDrawn.
+- CardPlayed.
+- MultipleCardsPlayed.
+- DeckShuffled.
+- DeckRecycled.
+- DirectionChanged.
+- TurnSkipped.
+- TurnChanged.
+- AbilityActivated.
+- AbilityResolved.
+- AbilityExpired.
+- PlayerProtected.
+- PlayerPenalized.
+- PlayerWon.
+- GameFinished.
+
+Cada evento debe tener una animación definida y una relación con el sonido correspondiente.
+
+---
+
+9. ANIMACIONES DE ACCIONES BÁSICAS
+
+9.1. Seleccionar carta
+
+Al tocar una carta:
+
+1. Elevarla ligeramente.
+2. Aumentar su escala de forma sutil.
+3. Añadir un contorno luminoso.
+4. Mostrar que está seleccionada.
+5. Mantener el estado hasta que se deseleccione o se juegue.
+
+No mover todas las cartas innecesariamente.
+
+9.2. Jugar una carta
+
+1. La carta sale de la mano.
+2. Se eleva ligeramente.
+3. Se desplaza hacia la pila de descarte.
+4. Gira o se acomoda según su orientación.
+5. Se integra físicamente en la pila.
+6. Se actualiza el estado de la mano.
+
+La carta debe permanecer visible durante todo el trayecto.
+
+9.3. Jugar varias cartas
+
+Cuando se permita jugar varios números iguales:
+
+- Las cartas seleccionadas deben agruparse visualmente.
+- Deben desplazarse hacia la pila.
+- Deben integrarse en el orden correcto.
+- La cantidad de cartas descartadas debe coincidir con la cantidad real.
+
+No mostrar una sola carta si se jugaron varias.
+
+9.4. Robar carta
+
+1. La carta superior del mazo se separa.
+2. Se eleva.
+3. Se desplaza hacia la mano.
+4. Gira para revelar su cara cuando corresponda.
+5. Se incorpora a la baraja del jugador.
+
+La carta debe aparecer exactamente una vez.
+
+9.5. Barajar
+
+Crear una animación de barajado que transmita la manipulación física de una baraja.
+
+Utilizar:
+
+- Desplazamientos.
+- Separación de grupos.
+- Superposición.
+- Reunión.
+- Pequeños movimientos de profundidad.
+
+No realizar un simple giro de un círculo.
+
+9.6. Reciclar el mazo
+
+Cuando el mazo se agote:
+
+1. Mostrar la pila de descarte.
+2. Separar visualmente la carta superior.
+3. Reunir las demás cartas.
+4. Ejecutar el barajado.
+5. Formar un nuevo mazo.
+6. Mantener la carta superior en su ubicación correspondiente.
+
+La animación debe representar fielmente el reciclaje real.
+
+---
+
+10. ANIMACIONES DE HABILIDADES
+
+Cada habilidad debe tener una presentación visual propia.
+
+No utilizar una animación genérica para todas.
+
+La ilustración y el símbolo de la habilidad deben coincidir con su efecto real.
+
+10.1. Habilidades de ataque
+
+Utilizar efectos como:
+
+- Ondas de energía.
+- Cadenas.
+- Impactos.
+- Runas.
+- Destellos.
+- Símbolos de penalización.
+
+El jugador afectado debe quedar identificado.
+
+10.2. Habilidades defensivas
+
+Utilizar:
+
+- Escudos.
+- Barreras.
+- Cúpulas.
+- Sellos protectores.
+- Campos de energía.
+
+La protección debe visualizarse alrededor del jugador o del elemento protegido.
+
+10.3. Habilidades de manipulación
+
+Utilizar:
+
+- Portales.
+- Distorsiones.
+- Cristales.
+- Espejos.
+- Símbolos de intercambio.
+- Movimiento de cartas.
+
+10.4. Habilidades temporales
+
+Cada habilidad temporal debe tener:
+
+- Icono permanente mientras esté activa.
+- Indicador de duración.
+- Identificación del afectado.
+- Animación de inicio.
+- Actualización del contador.
+- Animación de expiración.
+
+Diferenciar visualmente:
+
+Turnos secuenciales: contador asociado al turno del jugador afectado.
+
+Turnos unitarios: contador asociado al avance general de turnos.
+
+No mostrar un contador que disminuya visualmente si el motor no ha descontado realmente ese turno.
+
+10.5. Cadenas Perpetuas
+
+Cuando se active:
+
+- Mostrar las cadenas extendiéndose hacia las cartas seleccionadas.
+- Las cartas bloqueadas deben voltearse.
+- Mostrar un efecto de cierre mágico.
+- Mantenerlas visualmente diferenciadas.
+- Al finalizar el efecto, romper las cadenas y devolver su disponibilidad.
+
+10.6. Equilibrio Perfecto
+
+Mostrar una animación coordinada de las cartas que cada participante seleccionó.
+
+Las cartas deben desplazarse hacia debajo del mazo.
+
+El resultado debe mostrar que todos quedaron igualados en cantidad.
+
+10.7. Epidemia
+
+Cuando se active:
+
+- Mostrar una expansión de energía desde el centro.
+- Representar visualmente la propagación.
+- Diferenciar al propietario protegido.
+- Identificar al jugador que originó el efecto.
+- Destacar a los participantes afectados.
+
+No generar efectos visuales de propagación cuando la regla excluya a un jugador.
+
+10.8. Golpe en Cadena
+
+Representar visualmente la transmisión del efecto entre participantes.
+
+Los jugadores que pasaron deben quedar identificados.
+
+Al resolverse, mostrar la cantidad final que terminó aceptando el último jugador.
+
+10.9. Ruleta Rusa
+
+Crear una animación especial:
+
+- Aparece el revólver en el centro de la mesa.
+- Se muestra el participante seleccionado para comenzar.
+- El revólver gira o se prepara visualmente.
+- Cada participante recibe su momento de resolución.
+- El resultado se muestra de forma clara.
+- El siguiente participante sigue el orden establecido.
+
+El activador no debe participar si las reglas lo excluyen.
+
+La animación nunca debe determinar el resultado aleatorio. El resultado debe venir del motor de juego.
+
+10.10. Último en decir UNO
+
+Mostrar un elemento central grande con la palabra UNO.
+
+Todos los participantes habilitados deben poder registrar su respuesta.
+
+Los humanos interactúan tocando el botón.
+
+Los bots responden automáticamente según su comportamiento.
+
+Mostrar:
+
+- Quién ya respondió.
+- Quién falta.
+- Quién respondió último.
+- Quién recibe el castigo.
+
+El resultado debe aparecer con una animación breve.
+
+---
+
+11. ANIMACIONES DE VICTORIA Y FINAL DE PARTIDA
+
+La victoria debe sentirse como el momento culminante de la partida.
+
+No mostrar simplemente un mensaje instantáneo.
+
+Secuencia propuesta
+
+1. La última carta llega al descarte.
+2. Se resuelven los efectos pendientes.
+3. Se confirma la condición de victoria.
+4. La mesa reduce ligeramente su iluminación.
+5. El ganador recibe un foco visual.
+6. Aparece el nombre del ganador.
+7. Se despliega una animación mágica.
+8. Se presenta el resultado final.
+
+El efecto debe ser elegante y satisfactorio.
+
+No utilizar explosiones visuales excesivas que oculten al ganador.
+
+Si la partida termina por agotamiento del mazo, presentar el resultado conforme a la regla de puntuación correspondiente.
+
+Si el usuario utiliza la opción de finalizar partida manualmente, conservar la posibilidad de identificar al ganador cuando las reglas lo permitan.
+
+---
+
+12. SISTEMA DE NOTIFICACIONES
+
+Diseñar notificaciones visuales pequeñas, elegantes y contextuales.
+
+Evitar ventanas enormes que interrumpan constantemente la partida.
+
+Cada notificación debe contener solamente:
+
+- Nombre de la acción.
+- Participante afectado.
+- Resultado esencial.
+
+Ejemplos:
+
+- «Dirección invertida».
+- «Jugador protegido».
+- «2 cartas recibidas».
+- «Habilidad finalizada».
+- «Color seleccionado».
+- «Victoria».
+
+Las descripciones completas deben estar disponibles al consultar la habilidad, no necesariamente durante cada resolución.
+
+No repetir información que ya está representada visualmente.
+
+---
+
+13. SISTEMA DE SONIDO
+
+Crear una identidad sonora coherente con el universo de ARCANA.
+
+Utilizar sonidos originales o recursos con licencia adecuada.
+
+No descargar sonidos de procedencia dudosa ni utilizar recursos que no puedan redistribuirse legalmente.
+
+13.1. Sonidos básicos
+
+Crear o integrar:
+
+- Selección de carta.
+- Deselección.
+- Robo.
+- Lanzamiento.
+- Barajado.
+- Carta especial.
+- Cambio de dirección.
+- Pérdida de turno.
+- Activación de habilidad.
+- Finalización de habilidad.
+- Victoria.
+- Derrota.
+
+13.2. Sonidos mágicos
+
+Cada habilidad debe tener un sonido acorde con su naturaleza.
+
+Ejemplos:
+
+- Cadenas: metal y energía.
+- Protección: resonancia de escudo.
+- Intercambio: distorsión mágica.
+- Ruleta Rusa: tensión y resolución.
+- Epidemia: expansión sonora.
+- Victoria: sonido triunfal.
+
+13.3. Sincronización
+
+Los sonidos deben coincidir con los momentos visuales.
+
+No reproducir un sonido de robo antes de que la carta salga del mazo.
+
+No reproducir varios sonidos simultáneos que se vuelvan molestos.
+
+Si una animación se omite, el sonido debe comportarse de manera coherente.
+
+13.4. Configuración
+
+Permitir configurar:
+
+- Volumen general.
+- Música.
+- Efectos.
+- Sonidos de interfaz.
+- Silenciar.
+
+Guardar las preferencias.
+
+---
+
+14. ANIMACIÓN Y COMPORTAMIENTO DE LAS IA
+
+La IA debe parecer parte de una partida real.
+
+No debe jugar instantáneamente ni tardar demasiado.
+
+Crear tres perfiles:
+
+Fácil
+
+- Decisiones básicas.
+- Ritmo natural.
+- Pausas moderadas.
+
+Medio
+
+- Decisiones estratégicas sencillas.
+- Consideración de objetivos.
+- Ritmo equilibrado.
+
+Experto
+
+- Evaluación de riesgos.
+- Selección estratégica de objetivos.
+- Uso inteligente de habilidades.
+- Mayor capacidad de planificación.
+
+La velocidad no debe determinar la dificultad.
+
+Presentación visual
+
+Cuando juegue un bot:
+
+1. Mostrar su indicador de turno.
+2. Dar una pausa de decisión.
+3. Resaltar la carta que va a utilizar cuando corresponda.
+4. Ejecutar la animación.
+5. Actualizar el tablero.
+6. Esperar a que se resuelvan los efectos.
+
+Los bots deben respetar siempre el orden real de juego.
+
+No permitir que una animación o temporizador modifique el orden de turnos.
+
+---
+
+15. REDISEÑO DEL LOBBY ONLINE
+
+El lobby debe parecer una reunión de jugadores alrededor de una mesa fantástica.
+
+Crear una presentación visual con:
+
+- Mesa central.
+- Espacios de participantes.
+- Avatares.
+- Nombres.
+- Estado de conexión.
+- Estado listo.
+- Identificación del anfitrión.
+- Código de invitación.
+- Configuración.
+- Habilidades seleccionadas.
+
+Los jugadores deben aparecer en posiciones alrededor de la mesa.
+
+Cuando alguien se una, mostrar una animación de incorporación.
+
+Cuando alguien se desconecte, actualizar su estado visual.
+
+Los controles del anfitrión deben estar separados de los controles normales.
+
+No ocultar información importante entre ventanas innecesarias.
+
+---
+
+16. ADAPTACIÓN A ANDROID Y PC
+
+La aplicación debe diseñarse primero para móviles, pero no puede parecer una versión móvil ampliada en PC.
+
+Android
+
+- Interacciones táctiles.
+- Botones con áreas de contacto suficientes.
+- Cartas seleccionables sin precisión excesiva.
+- Paneles adaptables.
+- Textos legibles.
+- Evitar que los controles queden bajo las barras del sistema.
+- Mantener fluidez con dispositivos de recursos limitados.
+
+PC
+
+- Aprovechar el espacio horizontal.
+- Mantener la mesa centrada.
+- Evitar elementos excesivamente grandes.
+- Permitir interacción con ratón.
+- Conservar las proporciones de las cartas.
+- Adaptar la distribución a distintas resoluciones.
+
+Adaptación general
+
+No estirar cartas ni deformar ilustraciones.
+
+Utilizar proporciones consistentes.
+
+La mesa debe conservar su composición y jerarquía en todos los tamaños.
+
+---
+
+17. RENDIMIENTO Y OPTIMIZACIÓN
+
+El diseño no debe sacrificar el funcionamiento.
+
+Implementar:
+
+- Carga optimizada de imágenes.
+- Compresión de recursos.
+- Animaciones eficientes.
+- Gestión de memoria.
+- Reutilización de componentes.
+- Eliminación de efectos innecesarios.
+- Reducción de partículas simultáneas.
+- Control de recursos de audio.
+- Adaptación a dispositivos de distintas capacidades.
+
+Evitar renderizar efectos que no sean visibles.
+
+Crear niveles de calidad gráfica cuando sea necesario.
+
+La aplicación debe conservar una experiencia fluida en Android y PC.
+
+---
+
+18. ACCESIBILIDAD Y COMPRENSIÓN
+
+La interfaz debe poder comprenderse sin depender exclusivamente de los colores.
+
+Utilizar:
+
+- Iconos identificables.
+- Símbolos diferentes.
+- Contornos.
+- Etiquetas breves.
+- Contraste suficiente.
+- Indicadores de estado.
+
+Agregar opciones para:
+
+- Reducir movimiento.
+- Reducir efectos visuales.
+- Ajustar volumen.
+- Ajustar velocidad de animaciones.
+- Aumentar legibilidad.
+
+Las animaciones importantes deben tener una alternativa visual cuando se active el modo de movimiento reducido.
+
+---
+
+19. ARQUITECTURA TÉCNICA DEL SISTEMA VISUAL
+
+Separar claramente:
+
+1. Motor de reglas.
+2. Estado de partida.
+3. Sistema de eventos.
+4. Sistema de animaciones.
+5. Sistema de sonido.
+6. Componentes visuales.
+7. Interacción del usuario.
+
+El motor de reglas debe ser la única fuente de verdad.
+
+La interfaz recibe eventos y los representa.
+
+Ejemplo de funcionamiento:
+
+<escape>
+JUGADOR REALIZA UNA ACCIÓN
+          │
+          ▼
+MOTOR DE REGLAS
+          │
+          ▼
+VALIDACIÓN DE LA ACCIÓN
+          │
+          ▼
+ACTUALIZACIÓN DEL ESTADO
+          │
+          ▼
+EVENTO VISUAL
+          │
+          ├────► ANIMACIÓN
+          │
+          ├────► SONIDO
+          │
+          └────► ACTUALIZACIÓN DEL HUD
+          │
+          ▼
+INTERFAZ ACTUALIZADA
+</escape>No permitir que la animación decida si una carta es válida.
+
+No permitir que un efecto visual reste turnos.
+
+No permitir que un sonido active una habilidad.
+
+La lógica y la presentación deben permanecer independientes.
+
+En partidas online, todos los participantes deben representar el mismo evento confirmado por el sistema autoritativo.
+
+---
+
+20. GUÍA DE BOCETOS Y ENTREGABLES DE DISEÑO
+
+Antes de implementar el rediseño completo, elaborar una guía visual estructurada.
+
+No comenzar modificando componentes aleatorios.
+
+Preparar los siguientes bocetos:
+
+Boceto 1 — Identidad visual
+
+- Logotipo ARCANA.
+- Paleta cromática.
+- Tipografías.
+- Texturas.
+- Materiales.
+- Iconografía.
+
+Boceto 2 — Pantalla principal
+
+- Distribución.
+- Jerarquía.
+- Botones.
+- Ilustración de fondo.
+
+Boceto 3 — Selección de modalidad
+
+- En casa.
+- Online.
+- Solo herramienta.
+
+Boceto 4 — Configuración de partida
+
+- Participantes.
+- Bots.
+- Dificultad.
+- Orden.
+- Dirección.
+
+Boceto 5 — Selección de habilidades
+
+- Biblioteca.
+- Selección de 16.
+- Aleatorización.
+- Confirmación.
+- Deshacer.
+
+Boceto 6 — Mesa de juego
+
+- Perspectiva.
+- Posiciones de jugadores.
+- Mazo.
+- Descarte.
+- Dirección.
+- HUD.
+
+Boceto 7 — Cartas
+
+- Carta numérica.
+- Carta especial.
+- Carta de habilidad.
+- Reverso.
+- Estados de selección y bloqueo.
+
+Boceto 8 — Lobby online
+
+- Mesa.
+- Participantes.
+- Código.
+- Anfitrión.
+- Estado de conexión.
+
+Boceto 9 — Sistema de notificaciones
+
+- Activación.
+- Resolución.
+- Protección.
+- Castigo.
+- Finalización.
+
+Boceto 10 — Animaciones
+
+- Robo.
+- Lanzamiento.
+- Barajado.
+- Habilidades.
+- Victoria.
+- Cambio de dirección.
+
+Los bocetos deben mostrar proporciones, posiciones, jerarquía y comportamiento.
+
+No utilizar simples dibujos decorativos que no expliquen la distribución.
+
+Si se dispone de herramientas de prototipado, crear versiones visuales de las pantallas principales antes de integrarlas.
+
+---
+
+21. PLAN DE IMPLEMENTACIÓN POR FASES
+
+No implementar todo de manera desordenada.
+
+Trabajar en fases y comprobar cada una.
+
+FASE 1 — Identidad visual
+
+- Definir paleta.
+- Definir tipografías.
+- Crear componentes.
+- Crear iconografía.
+- Diseñar cartas.
+- Diseñar reversos.
+
+FASE 2 — Tablero
+
+- Rediseñar mesa.
+- Organizar participantes.
+- Rediseñar manos.
+- Rediseñar mazo.
+- Rediseñar descarte.
+- Incorporar dirección.
+
+FASE 3 — HUD
+
+- Información de turno.
+- Habilidades activas.
+- Contadores.
+- Notificaciones.
+- Acciones contextuales.
+
+FASE 4 — Animaciones básicas
+
+- Selección.
+- Robo.
+- Lanzamiento.
+- Barajado.
+- Cambio de dirección.
+- Cambio de turno.
+
+FASE 5 — Animaciones de habilidades
+
+- Efectos individuales.
+- Protección.
+- Ataques.
+- Intercambios.
+- Bloqueos.
+- Duraciones.
+- Resoluciones.
+
+FASE 6 — Pantallas externas
+
+- Inicio.
+- Modalidades.
+- Configuración.
+- Biblioteca.
+- Lobby.
+- Resultados.
+
+FASE 7 — Sonido
+
+- Efectos básicos.
+- Efectos mágicos.
+- Música.
+- Sincronización.
+
+FASE 8 — Optimización
+
+- Android.
+- PC.
+- Memoria.
+- Rendimiento.
+- Adaptación.
+
+FASE 9 — Pruebas integrales
+
+Comprobar que todas las animaciones representan correctamente las reglas reales.
+
+---
+
+22. CRITERIOS DE ACEPTACIÓN
+
+No considerar terminado el rediseño hasta cumplir los siguientes requisitos.
+
+Identidad visual
+
+- Todas las pantallas comparten la misma identidad.
+- Las cartas tienen diseños individuales.
+- La mesa tiene profundidad.
+- Las barajas parecen barajas reales.
+- Los iconos corresponden a sus habilidades.
+
+Animaciones
+
+- No aparecen de golpe las acciones importantes.
+- Las cartas se desplazan correctamente.
+- Los sonidos están sincronizados.
+- Las habilidades tienen efectos distintivos.
+- La victoria tiene una presentación propia.
+- Las animaciones no bloquean el motor.
+
+Interfaz
+
+- No existe información redundante.
+- Los textos son legibles.
+- Los controles aparecen cuando son necesarios.
+- Los HUD no cubren la mesa.
+- Las acciones son intuitivas.
+
+Inteligencia artificial
+
+- Los bots respetan el orden de juego.
+- La velocidad depende de la configuración.
+- No tienen acceso a información privada.
+- Las animaciones no alteran sus decisiones.
+
+Compatibilidad
+
+- Funciona en Android.
+- Funciona en PC.
+- La distribución se adapta.
+- Las cartas conservan sus proporciones.
+- No hay pérdida de rendimiento inaceptable.
+
+Integridad
+
+- No se han eliminado habilidades.
+- No se han cambiado reglas.
+- No se han duplicado componentes funcionales.
+- No se ha sustituido el multijugador real por una simulación.
+- El historial y deshacer continúan funcionando.
+- Las manos permanecen privadas.
+
+---
+
+23. REGLAS INNEGOCIABLES PARA EL DESARROLLADOR
+
+1. No reconstruir ARCANA desde cero.
+2. No eliminar funciones existentes.
+3. No modificar las reglas oficiales.
+4. No inventar comportamientos de habilidades.
+5. No reemplazar sistemas funcionales por maquetas.
+6. No sacrificar legibilidad por estética.
+7. No utilizar efectos visuales excesivos.
+8. No hacer animaciones instantáneas.
+9. No ralentizar innecesariamente la partida.
+10. No revelar información privada.
+11. No permitir que las animaciones modifiquen el estado de juego.
+12. No crear iconos que contradigan las descripciones.
+13. No utilizar recursos gráficos o sonoros sin derechos de uso adecuados.
+14. No introducir cambios sin probar su compatibilidad con el resto de la aplicación.
+
+Si alguna parte del diseño requiere modificar la arquitectura existente, primero analizar cómo está implementada y realizar el cambio de forma compatible.
+
+Si existe una limitación técnica real, documentarla. No fingir que una función está terminada.
+
+---
+
+RESULTADO FINAL ESPERADO
+
+ARCANA debe parecer un juego de cartas de fantasía oscura desarrollado profesionalmente.
+
+La mesa debe sentirse física.
+
+Las cartas deben tener personalidad.
+
+Las barajas deben parecer objetos reales.
+
+Las habilidades deben tener efectos visuales únicos.
+
+Las animaciones deben comunicar lo que sucede.
+
+Los sonidos deben acompañar las acciones.
+
+Los bots deben jugar de forma natural.
+
+La interfaz debe ser elegante, limpia y fácil de comprender.
+
+El resultado debe funcionar tanto en Android como en PC.
+
+La aplicación no debe parecer una página web decorada con cartas. Debe sentirse como un auténtico tablero mágico de juego, con una identidad propia y una experiencia visual coherente de principio a fin.
+
+PRIORIDAD ABSOLUTA: conservar la funcionalidad y las reglas existentes mientras se eleva la calidad visual y de interacción de ARCANA.
