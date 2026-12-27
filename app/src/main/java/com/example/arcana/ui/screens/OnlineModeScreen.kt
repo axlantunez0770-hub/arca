@@ -33,11 +33,15 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.arcana.ArcanaViewModel
@@ -50,6 +54,7 @@ import com.example.arcana.ui.components.ArcanaTableView
 import com.example.arcana.ui.components.ArcanaTopBar
 import com.example.ui.theme.*
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
@@ -66,18 +71,30 @@ fun OnlineModeScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    var authError by remember { mutableStateOf<String?>(null) }
+    val isFirebaseConfigured = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+    var currentUser by remember {
+        mutableStateOf(if (isFirebaseConfigured) Firebase.auth.currentUser else null)
+    }
+    var authError by remember {
+        mutableStateOf<String?>(
+            if (isFirebaseConfigured) null
+            else "Firebase no está configurado todavía. Agrega app/google-services.json para habilitar las salas online."
+        )
+    }
     var authLoading by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth -> currentUser = auth.currentUser }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    DisposableEffect(isFirebaseConfigured) {
+        if (!isFirebaseConfigured) {
+            onDispose {}
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { auth -> currentUser = auth.currentUser }
+            Firebase.auth.addAuthStateListener(listener)
+            onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        }
     }
 
-    LaunchedEffect(Unit) {
-        if (currentUser == null) {
+    LaunchedEffect(isFirebaseConfigured) {
+        if (isFirebaseConfigured && currentUser == null) {
             attemptSilentGoogleSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -124,12 +141,60 @@ fun OnlineModeScreen(
                             context = context.applicationContext,
                             selfUid = user.uid,
                             initialName = user.displayName ?: "Arcano",
-                            audio = arcanaViewModel.audio
+                            audio = arcanaViewModel.audio,
+                            onSettingsChanged = { profile ->
+                                arcanaViewModel.updateGameSettings { current ->
+                                    current.copy(
+                                        animationsEnabled = profile.animationsEnabled,
+                                        reducedMotion = profile.reducedMotion,
+                                        muted = profile.muted,
+                                        sfxVolume = profile.sfxVolume,
+                                        turnReminderVibrationEnabled = profile.turnReminderVibrationEnabled
+                                    )
+                                }
+                            }
+                        ) as T
+                }
+            )
+            val socialVm: OnlineSocialViewModel = viewModel(
+                key = "social_${user.uid}",
+                factory = object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        OnlineSocialViewModel(
+                            context = context.applicationContext,
+                            selfUid = user.uid
                         ) as T
                 }
             )
             val state by onlineVm.uiState.collectAsStateWithLifecycle()
+            val socialState by socialVm.uiState.collectAsStateWithLifecycle()
+            val arcanaState by arcanaViewModel.uiState.collectAsStateWithLifecycle()
             val room = state.room
+            var showFriendsDialog by remember { mutableStateOf(false) }
+
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner, onlineVm) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> onlineVm.markPaused()
+                        Lifecycle.Event.ON_RESUME -> onlineVm.onResumedFromBackground()
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            LaunchedEffect(state.displayName, state.defaultCharacterId, state.avatarColorIndex, room?.roomCode, room?.status) {
+                socialVm.syncIdentity(
+                    displayName = state.displayName,
+                    characterId = state.defaultCharacterId,
+                    avatarColorIndex = state.avatarColorIndex,
+                    activeRoomCode = room?.roomCode,
+                    inGame = room?.status == OnlineRoomStatus.PLAYING
+                )
+            }
 
             LaunchedEffect(state.errorMessage) {
                 if (state.errorMessage != null) {
@@ -143,13 +208,27 @@ fun OnlineModeScreen(
                     onlineVm.clearInfo()
                 }
             }
+            LaunchedEffect(socialState.socialMessage, socialState.socialError) {
+                if (socialState.socialMessage != null || socialState.socialError != null) {
+                    delay(3500L)
+                    socialVm.clearNotices()
+                }
+            }
 
             when {
                 room == null -> OnlineLobbyHubScreen(
                     state = state,
+                    socialState = socialState,
                     onlineVm = onlineVm,
+                    socialVm = socialVm,
+                    onOpenFriends = { showFriendsDialog = true },
+                    onAcceptInvite = { inv ->
+                        socialVm.markInviteAccepted(inv)
+                        onlineVm.joinRoom(inv.roomCode)
+                    },
                     onBack = { arcanaViewModel.goBack() },
                     onSignOut = {
+                        socialVm.setOfflineNow()
                         signOutArcanaOnline(credentialManager, scope) {
                             currentUser = null
                         }
@@ -159,7 +238,12 @@ fun OnlineModeScreen(
                     room = room,
                     selfUid = user.uid,
                     state = state,
+                    socialState = socialState,
+                    confirmedSkills = arcanaState.confirmedMatchSkills,
+                    allSkills = arcanaState.skills,
                     onlineVm = onlineVm,
+                    onOpenFriends = { showFriendsDialog = true },
+                    onOpenRoomChat = { socialVm.setRoomChatOpen(true) },
                     onBack = { onlineVm.leaveCurrentRoom() }
                 )
                 else -> OnlineGameTableScreen(
@@ -169,8 +253,48 @@ fun OnlineModeScreen(
                     errorMessage = state.errorMessage,
                     activeSkillPresentation = state.activeSkillPresentation,
                     skillAudio = arcanaViewModel.audio.skillAudio,
+                    socialState = socialState,
+                    onOpenRoomChat = { socialVm.setRoomChatOpen(true) },
                     onlineVm = onlineVm,
                     onLeave = { onlineVm.leaveCurrentRoom() }
+                )
+            }
+
+            if (showFriendsDialog) {
+                FriendsAndInvitesDialog(
+                    socialState = socialState,
+                    socialVm = socialVm,
+                    currentRoomCode = room?.takeIf { it.status == OnlineRoomStatus.WAITING }?.roomCode,
+                    onAcceptInvite = { inv ->
+                        showFriendsDialog = false
+                        socialVm.markInviteAccepted(inv)
+                        onlineVm.joinRoom(inv.roomCode)
+                    },
+                    onDismiss = { showFriendsDialog = false }
+                )
+            }
+
+            socialState.activeDirectFriend?.let { friend ->
+                CompactChatDialog(
+                    title = friend.displayName,
+                    subtitle = "Chat privado con amigo",
+                    messages = socialState.directMessages,
+                    selfUid = user.uid,
+                    errorText = socialState.socialError,
+                    onSend = { text, onSent -> socialVm.sendDirectMessage(text, onSent) },
+                    onDismiss = { socialVm.closeDirectChat() }
+                )
+            }
+
+            if (socialState.isRoomChatOpen && room != null) {
+                CompactChatDialog(
+                    title = "Chat Sala ${room.roomCode}",
+                    subtitle = "${room.players.size} participantes",
+                    messages = socialState.roomMessages,
+                    selfUid = user.uid,
+                    errorText = socialState.socialError,
+                    onSend = { text, onSent -> socialVm.sendRoomMessage(text, onSent) },
+                    onDismiss = { socialVm.setRoomChatOpen(false) }
                 )
             }
         }
@@ -249,7 +373,11 @@ private fun OnlineAuthGateScreen(
 @Composable
 private fun OnlineLobbyHubScreen(
     state: OnlineUiState,
+    socialState: SocialUiState,
     onlineVm: OnlineViewModel,
+    socialVm: OnlineSocialViewModel,
+    onOpenFriends: () -> Unit,
+    onAcceptInvite: (GameInvitation) -> Unit,
     onBack: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -260,6 +388,19 @@ private fun OnlineLobbyHubScreen(
                 subtitle = "Salas privadas de 5 dígitos",
                 onBack = onBack,
                 actions = {
+                    BadgedBox(
+                        badge = {
+                            if (socialState.pendingBadgeCount > 0) {
+                                Badge(containerColor = ArcaneCrimson) {
+                                    Text("${socialState.pendingBadgeCount}", fontSize = 9.sp)
+                                }
+                            }
+                        }
+                    ) {
+                        IconButton(onClick = onOpenFriends, modifier = Modifier.testTag("online_open_friends_button")) {
+                            Icon(Icons.Rounded.Group, contentDescription = "Amigos", tint = AntiqueGoldBright)
+                        }
+                    }
                     IconButton(onClick = onSignOut) {
                         Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Cerrar sesión", tint = MutedAsh)
                     }
@@ -277,18 +418,88 @@ private fun OnlineLobbyHubScreen(
                 state.errorMessage?.let { msg -> StatusBanner(msg, ArcaneCrimson) }
                 state.infoMessage?.let { msg -> StatusBanner(msg, ArcaneShield) }
 
-                // Profile card
+                // Pending Game Invitations Banner
+                if (socialState.incomingInvites.isNotEmpty()) {
+                    Surface(
+                        color = ObsidianElevated,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.5.dp, AntiqueGoldBright),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("INVITACIONES PENDIENTES", color = AntiqueGoldBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            socialState.incomingInvites.forEach { inv ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${inv.fromName} te invitó", color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text("Sala ${inv.roomCode}", color = MutedAsh, fontSize = 11.sp)
+                                    }
+                                    TextButton(onClick = { socialVm.rejectGameInvite(inv) }) {
+                                        Text("NO", color = ArcaneCrimson, fontWeight = FontWeight.Bold)
+                                    }
+                                    Button(
+                                        onClick = { onAcceptInvite(inv) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneShield, contentColor = ObsidianNight),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("ENTRAR", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Profile & persistent customization card
+                var expandPreferences by remember { mutableStateOf(false) }
+                val defaultChar = remember(state.defaultCharacterId) {
+                    ArcanaCharacters.resolve(state.defaultCharacterId, state.avatarColorIndex)
+                }
                 Surface(
                     color = ObsidianSurface,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, ObsidianCardBorder)
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("TU IDENTIDAD EN LA MESA", color = AntiqueGoldBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            com.example.arcana.ui.components.CharacterPortraitBox(
+                                character = defaultChar,
+                                selected = true,
+                                modifier = Modifier.size(52.dp)
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text("TU IDENTIDAD Y PERFIL", color = AntiqueGoldBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Personaje favorito: ${defaultChar.defaultName}",
+                                    color = defaultChar.glow,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            TextButton(
+                                onClick = { expandPreferences = !expandPreferences },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text(
+                                    if (expandPreferences) "OCULTAR" else "AJUSTAR",
+                                    color = AntiqueGoldBright,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                         OutlinedTextField(
                             value = state.displayName,
                             onValueChange = { onlineVm.updateDisplayName(it) },
-                            label = { Text("Nombre de jugador") },
+                            label = { Text("Nombre de cuenta") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("online_name_input")
                         )
@@ -297,13 +508,191 @@ private fun OnlineLobbyHubScreen(
                                 val selected = state.avatarColorIndex == idx
                                 Box(
                                     modifier = Modifier
-                                        .size(32.dp)
                                         .minimumInteractiveComponentSize()
+                                        .size(30.dp)
                                         .clip(CircleShape)
                                         .background(color)
                                         .border(if (selected) 2.5.dp else 0.dp, ParchmentText, CircleShape)
                                         .clickable { onlineVm.updateAvatarColor(idx) }
                                 )
+                            }
+                        }
+                        AnimatedVisibility(visible = expandPreferences) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                HorizontalDivider(color = ObsidianCardBorder)
+                                Text("Personaje predeterminado (puedes cambiarlo en cada sala)", color = MutedAsh, fontSize = 11.sp)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(ArcanaCharacters.ALL, key = { it.id }) { ch ->
+                                        val isPicked = ch.id == state.defaultCharacterId
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(62.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { onlineVm.updateDefaultCharacter(ch.id) }
+                                                .padding(vertical = 2.dp)
+                                        ) {
+                                            com.example.arcana.ui.components.CharacterPortraitBox(
+                                                character = ch,
+                                                selected = isPicked,
+                                                modifier = Modifier.size(48.dp)
+                                            )
+                                            Text(
+                                                ch.defaultName,
+                                                color = if (isPicked) AntiqueGoldBright else MutedAsh,
+                                                fontSize = 9.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = ObsidianCardBorder)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Animaciones de mesa", color = ParchmentText, fontSize = 12.sp)
+                                    Switch(
+                                        checked = state.animationsEnabled,
+                                        onCheckedChange = { onlineVm.updateVisualPreferences(animationsEnabled = it) }
+                                    )
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Movimiento reducido", color = ParchmentText, fontSize = 12.sp)
+                                    Switch(
+                                        checked = state.reducedMotion,
+                                        onCheckedChange = { onlineVm.updateVisualPreferences(reducedMotion = it) }
+                                    )
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Silenciar audio", color = ParchmentText, fontSize = 12.sp)
+                                    Switch(
+                                        checked = state.muted,
+                                        onCheckedChange = { onlineVm.updateAudioPreferences(muted = it) }
+                                    )
+                                }
+                                Column {
+                                    Text("Volumen SFX: ${(state.sfxVolume * 100).toInt()}%", color = ParchmentText, fontSize = 12.sp)
+                                    Slider(
+                                        value = state.sfxVolume,
+                                        onValueChange = { onlineVm.updateAudioPreferences(sfxVolume = it) },
+                                        valueRange = 0f..1f
+                                    )
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Vibración de aviso de turno", color = ParchmentText, fontSize = 12.sp)
+                                    Switch(
+                                        checked = state.turnReminderVibrationEnabled,
+                                        onCheckedChange = { onlineVm.updateAudioPreferences(vibrationEnabled = it) }
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onlineVm.saveProfileToCloud() },
+                                    enabled = !state.isProfileSaving,
+                                    border = BorderStroke(1.dp, AntiqueGoldBright.copy(alpha = 0.7f)),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("online_save_profile_button")
+                                ) {
+                                    if (state.isProfileSaving) {
+                                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = AntiqueGoldBright)
+                                    } else {
+                                        Text("GUARDAR PERFIL", color = AntiqueGoldBright, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                        var expandCareer by remember { mutableStateOf(false) }
+                        val career = state.careerStats
+                        HorizontalDivider(color = ObsidianCardBorder)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { expandCareer = !expandCareer }
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .testTag("online_career_toggle"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "ESTADÍSTICAS HISTÓRICAS",
+                                    color = AntiqueGoldBright,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "${career.gamesPlayed} partidas · ${career.wins}V / ${career.losses}D · ${career.winRatePercent}%",
+                                    color = MutedAsh,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = if (expandCareer) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (expandCareer) "Ocultar estadísticas históricas" else "Mostrar estadísticas históricas",
+                                tint = AntiqueGoldBright
+                            )
+                        }
+                        AnimatedVisibility(visible = expandCareer) {
+                            Surface(
+                                color = ObsidianElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ObsidianCardBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("online_career_card")
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        "Historial acumulado de tu cuenta online (separado del REGISTRO DE LA PARTIDA actual).",
+                                        color = MutedAsh,
+                                        fontSize = 10.5.sp
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        CareerMetricPill("PARTIDAS", "${career.gamesPlayed}", ParchmentText)
+                                        CareerMetricPill("VICTORIAS", "${career.wins}", ArcaneShield)
+                                        CareerMetricPill("DERROTAS", "${career.losses}", ArcaneCrimson)
+                                        CareerMetricPill("ÉXITO", "${career.winRatePercent}%", AntiqueGoldBright)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        Text("Cartas jugadas: ${career.totalCardsPlayed}", color = ParchmentText, fontSize = 11.sp)
+                                        Text("Habilidades: ${career.totalSkillsUsed}", color = ParchmentText, fontSize = 11.sp)
+                                    }
+                                    if (career.recentMatches.isEmpty()) {
+                                        Text(
+                                            "Aún no tienes partidas online finalizadas registradas.",
+                                            color = MutedAsh,
+                                            fontSize = 11.sp
+                                        )
+                                    } else {
+                                        HorizontalDivider(color = ObsidianCardBorder)
+                                        Text("ÚLTIMAS PARTIDAS", color = AntiqueGoldBright, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                        career.recentMatches.take(5).forEach { m ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        "${if (m.won) "Victoria" else "Derrota"} · Sala ${m.roomCode.ifBlank { "—" }}",
+                                                        color = if (m.won) ArcaneShield else ArcaneCrimson,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    val meta = buildString {
+                                                        append("${m.playerCount} jug. · ${m.cardsPlayed} cartas · ${m.skillsUsed} hab.")
+                                                        if (m.awardTitle.isNotBlank()) append(" · ${m.awardTitle}")
+                                                    }
+                                                    Text(meta, color = MutedAsh, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -403,17 +792,46 @@ private fun OnlineWaitingRoomScreen(
     room: OnlineRoomSnapshot,
     selfUid: String,
     state: OnlineUiState,
+    socialState: SocialUiState,
+    confirmedSkills: List<Int>,
+    allSkills: List<SkillSlot>,
     onlineVm: OnlineViewModel,
+    onOpenFriends: () -> Unit,
+    onOpenRoomChat: () -> Unit,
     onBack: () -> Unit
 ) {
     val isHost = room.hostUid == selfUid
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var editingOnlineSeatId by remember { mutableStateOf<String?>(null) }
+    var useCustomSkills by remember { mutableStateOf(false) }
+    var showSelectedSkills by remember { mutableStateOf(false) }
 
     ArcanaBackground {
         Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
-            ArcanaTopBar(title = "SALA ${room.roomCode}", subtitle = "Esperando jugadores", onBack = onBack)
+            ArcanaTopBar(
+                title = "SALA ${room.roomCode}",
+                subtitle = "Esperando jugadores",
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = onOpenFriends, modifier = Modifier.testTag("waiting_invite_friends_button")) {
+                        Icon(Icons.Rounded.PersonAddAlt, contentDescription = "Invitar amigos", tint = AntiqueGoldBright)
+                    }
+                    BadgedBox(
+                        badge = {
+                            if (socialState.unreadRoomCount > 0) {
+                                Badge(containerColor = ArcaneCrimson) {
+                                    Text("${socialState.unreadRoomCount}", fontSize = 9.sp)
+                                }
+                            }
+                        }
+                    ) {
+                        IconButton(onClick = onOpenRoomChat, modifier = Modifier.testTag("waiting_room_chat_button")) {
+                            Icon(Icons.Rounded.Chat, contentDescription = "Chat de sala", tint = ArcaneShield)
+                        }
+                    }
+                }
+            )
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -549,6 +967,55 @@ private fun OnlineWaitingRoomScreen(
                         }
                     }
                 }
+                if (isHost) {
+                    item {
+                        Surface(
+                            color = ObsidianSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ObsidianCardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("REGLAS DE LA SALA", color = AntiqueGoldBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Botón manual «TERMINÉ MI TURNO»", color = ParchmentText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Muestra el botón grande al finalizar cada turno.", color = MutedAsh, fontSize = 10.sp)
+                                    }
+                                    Switch(
+                                        checked = state.manualEndTurnDraft,
+                                        onCheckedChange = { onlineVm.updateManualEndTurnDraft(it) }
+                                    )
+                                }
+                                HorizontalDivider(color = ObsidianCardBorder)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    FilterChip(
+                                        selected = !useCustomSkills,
+                                        onClick = { useCustomSkills = false },
+                                        label = { Text("Aleatorias (16)", fontSize = 11.sp) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilterChip(
+                                        selected = useCustomSkills && confirmedSkills.size == SkillLibrary.REQUIRED_MATCH_SKILLS,
+                                        onClick = { if (confirmedSkills.size == SkillLibrary.REQUIRED_MATCH_SKILLS) useCustomSkills = true },
+                                        enabled = confirmedSkills.size == SkillLibrary.REQUIRED_MATCH_SKILLS,
+                                        label = { Text("Mis 16 (${confirmedSkills.size}/16)", fontSize = 11.sp) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (confirmedSkills.size == SkillLibrary.REQUIRED_MATCH_SKILLS) {
+                                    TextButton(onClick = { showSelectedSkills = true }) {
+                                        Text("VER MIS 16 HABILIDADES (1–16)", color = AntiqueGoldBright, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             Column(
@@ -561,7 +1028,15 @@ private fun OnlineWaitingRoomScreen(
             ) {
                 if (isHost) {
                     Button(
-                        onClick = { onlineVm.startOnlineMatch() },
+                        onClick = {
+                            val chosen = if (useCustomSkills && confirmedSkills.size == SkillLibrary.REQUIRED_MATCH_SKILLS) {
+                                confirmedSkills
+                            } else emptyList()
+                            onlineVm.startOnlineMatch(
+                                manualEndTurn = state.manualEndTurnDraft,
+                                customSkillSlots = chosen
+                            )
+                        },
                         enabled = !state.isBusy && room.players.size >= 2,
                         colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                         modifier = Modifier.fillMaxWidth().height(54.dp).testTag("online_start_match_button")
@@ -636,6 +1111,12 @@ private fun OnlineWaitingRoomScreen(
             )
         }
     }
+
+    if (showSelectedSkills) {
+        com.example.arcana.ui.components.Selected16Dialog(allSkills, confirmedSkills) {
+            showSelectedSkills = false
+        }
+    }
 }
 
 @Composable
@@ -646,6 +1127,8 @@ private fun OnlineGameTableScreen(
     errorMessage: String?,
     activeSkillPresentation: SkillPresentationState?,
     skillAudio: com.example.arcana.audio.ArcanaSkillAudio?,
+    socialState: SocialUiState,
+    onOpenRoomChat: () -> Unit,
     onlineVm: OnlineViewModel,
     onLeave: () -> Unit
 ) {
@@ -676,6 +1159,8 @@ private fun OnlineGameTableScreen(
     var inspectedSkill by remember { mutableStateOf<Pair<SkillSlot, Int?>?>(null) }
     var isLocalPaused by remember { mutableStateOf(false) }
     var interactionEpoch by remember { mutableIntStateOf(0) }
+    var showBeggarPicker by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, room.roomCode) {
@@ -733,32 +1218,32 @@ private fun OnlineGameTableScreen(
     }
 
     if (room.status == OnlineRoomStatus.FINISHED) {
-        val winnerName = room.players.find { it.id == room.winnerId }?.name ?: "Jugador"
-        ArcanaBackground {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(Icons.Rounded.EmojiEvents, null, tint = AntiqueGoldBright, modifier = Modifier.size(72.dp))
-                Spacer(Modifier.height(12.dp))
-                Text("¡VICTORIA DE ${winnerName.uppercase()}!", color = AntiqueGoldBright, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(8.dp))
-                Text(room.finishReason, color = ParchmentText, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(20.dp))
-                Button(
-                    onClick = onLeave,
-                    colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
-                ) {
-                    Text("VOLVER AL LOBBY", fontWeight = FontWeight.Bold)
-                }
+        val reducedMotion = onlineState.reducedMotion || !onlineState.animationsEnabled
+        com.example.arcana.ui.components.ArcanaVictoryCinematic(
+            game = projected,
+            reducedMotion = reducedMotion,
+            primaryActionLabel = "VOLVER AL LOBBY",
+            onPrimaryAction = onLeave,
+            tableBackdrop = {
+                ArcanaTableView(
+                    title = "SALA ${room.roomCode} · FIN",
+                    subtitle = "Online · ${room.players.size} jug.",
+                    game = projected,
+                    viewerPlayer = viewerPlayer,
+                    anchorPlayerId = viewerPlayer?.id,
+                    isViewerTurn = false,
+                    seatCountsOverride = seatCounts,
+                    seatOfflineIds = offlineIds,
+                    isInteractionLocked = true,
+                    reducedMotion = true,
+                    onBack = {},
+                    onPlayCards = {},
+                    onDrawCard = {},
+                    onPassTurn = {},
+                    onInspectSpecial = {}
+                )
             }
-        }
+        )
         return
     }
 
@@ -773,6 +1258,28 @@ private fun OnlineGameTableScreen(
         seatOfflineIds = offlineIds,
         bannerOverride = errorMessage,
         bannerAccent = ArcaneCrimson,
+        muted = onlineState.muted,
+        onToggleMute = { onlineVm.updateAudioPreferences(muted = !onlineState.muted) },
+        animationsEnabled = onlineState.animationsEnabled,
+        reducedMotion = onlineState.reducedMotion,
+        topBarActions = {
+            BadgedBox(
+                badge = {
+                    if (socialState.unreadRoomCount > 0) {
+                        Badge(containerColor = ArcaneCrimson) {
+                            Text("${socialState.unreadRoomCount}", fontSize = 9.sp)
+                        }
+                    }
+                }
+            ) {
+                IconButton(onClick = onOpenRoomChat, modifier = Modifier.testTag("online_table_chat_button")) {
+                    Icon(Icons.Rounded.Chat, contentDescription = "Chat de sala", tint = ArcaneShield)
+                }
+            }
+            IconButton(onClick = { showHistory = true }, modifier = Modifier.testTag("online_table_history_button")) {
+                Icon(Icons.Rounded.History, contentDescription = "Registro de la partida", tint = AntiqueGold)
+            }
+        },
         activeSkillPresentation = activeSkillPresentation,
         activeTurnTransfer = onlineState.activeTurnTransfer,
         activeMezclaAnim = onlineState.activeMezclaAnim,
@@ -788,7 +1295,11 @@ private fun OnlineGameTableScreen(
             onlineVm.sendAction(OnlineActionType.PLAY_CARDS, cardIds = cardIds)
         },
         onDrawCard = {
-            onlineVm.sendAction(OnlineActionType.NORMAL_DRAW)
+            if (viewerPlayer != null && ArcanaGameEngine.hasBeggarCurse(projected, viewerPlayer.id)) {
+                showBeggarPicker = true
+            } else {
+                onlineVm.sendAction(OnlineActionType.NORMAL_DRAW)
+            }
         },
         onPassTurn = {
             onlineVm.sendAction(OnlineActionType.END_TURN)
@@ -801,6 +1312,41 @@ private fun OnlineGameTableScreen(
             }
         }
     )
+
+    if (showBeggarPicker && viewerPlayer != null) {
+        val eligibleSeats = room.beggarEligibleDonorSeats(viewerPlayer.id)
+        val eligiblePlayers = eligibleSeats.mapNotNull { seat -> projected.players.find { it.id == seat.id } }
+        val canDrawFromDeck = room.canBeggarDrawFromDeckByCounts(viewerPlayer.id, myHand.size)
+        com.example.arcana.ui.components.ArcanaBeggarDialog(
+            currentHandSize = myHand.size,
+            donors = eligiblePlayers,
+            allPlayers = projected.players,
+            canDrawFromDeck = canDrawFromDeck,
+            donorCardCount = { p ->
+                val lockedCount = room.lockedCards.count { it.ownerPlayerId == p.id }
+                (p.toolCardCount - lockedCount).coerceAtLeast(0)
+            },
+            onDrawFromDeck = {
+                onlineVm.sendAction(OnlineActionType.BEGGAR_DRAW_DECK)
+                showBeggarPicker = false
+            },
+            onSelectDonor = { donor ->
+                onlineVm.sendAction(OnlineActionType.BEGGAR_TRANSFER, targetId = donor.id)
+                showBeggarPicker = false
+            },
+            onDismiss = { showBeggarPicker = false }
+        )
+    }
+
+    if (showHistory) {
+        HistoryDialog(
+            history = projected.history,
+            players = projected.players,
+            matchAwards = projected.matchAwards,
+            onDeleteEntry = null,
+            onDismiss = { showHistory = false }
+        )
+    }
 
     if (room.pendingProcedurePublic != null && room.status == OnlineRoomStatus.PLAYING) {
         OnlineProcedureDialog(
@@ -853,5 +1399,13 @@ private fun StatusBanner(message: String, accent: Color) {
             fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(10.dp)
         )
+    }
+}
+
+@Composable
+private fun CareerMetricPill(label: String, value: String, valueColor: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, color = valueColor, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = MutedAsh, fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
     }
 }

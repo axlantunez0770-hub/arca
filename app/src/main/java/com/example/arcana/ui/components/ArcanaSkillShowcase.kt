@@ -59,12 +59,13 @@ fun SkillPresentationOverlay(
     presentation: SkillPresentationState,
     players: List<Player> = emptyList(),
     seatCoords: List<Offset> = emptyList(),
+    drawPileCenter: Offset? = null,
     skillAudio: ArcanaSkillAudio? = null,
     reducedMotion: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val progress = remember(presentation.id) { Animatable(0f) }
-    val durationMs = presentation.durationMs.toInt().coerceIn(1200, 4000)
+    val durationMs = presentation.durationMs.toInt().coerceIn(1200, 4200)
     LaunchedEffect(presentation.id) {
         // Launch synchronized thematic sound choreography in parallel with the visual timeline
         if (skillAudio != null) {
@@ -81,17 +82,21 @@ fun SkillPresentationOverlay(
                     SkillId.BUSQUEDA_COLORIDA -> {
                         val key = "bc_${presentation.id}"
                         val target = presentation.colorParam ?: presentation.variantColor ?: CardColor.AMARILLO
+                        // Step 2: Black card transforms into selected color
+                        skillAudio.playPrismTransform(target)
+                        delay((durationMs * 0.30f).toLong())
+                        // Step 3: Magnifying glass appears and sweeps across the draw pile
                         skillAudio.playLensAppear(eventKey = "${key}_app")
-                        delay((durationMs * 0.16f).toLong())
-                        skillAudio.playLensSearchSweep(0, eventKey = "${key}_sw0")
+                        delay((durationMs * 0.12f).toLong())
                         val cycle = rememberColorSearchCycle(presentation.id, target)
                         cycle.forEachIndexed { idx, c ->
-                            delay((durationMs * 0.09f).toLong())
+                            skillAudio.playLensSearchSweep(idx, eventKey = "${key}_sw_$idx")
+                            delay((durationMs * 0.05f).toLong())
                             skillAudio.playColorScanTone(c, eventKey = "${key}_sc_$idx")
+                            delay((durationMs * 0.05f).toLong())
                         }
-                        delay((durationMs * 0.05f).toLong())
                         skillAudio.playGoldenLensTransform(target, eventKey = "${key}_gold")
-                        delay((durationMs * 0.18f).toLong())
+                        delay((durationMs * 0.12f).toLong())
                         skillAudio.playColorFoundConfirm(target, eventKey = "${key}_ok")
                     }
                     SkillId.OJO_DE_SENU -> {
@@ -175,6 +180,7 @@ fun SkillPresentationOverlay(
                 presentation = presentation,
                 players = players,
                 seatCoords = seatCoords,
+                drawPileCenter = drawPileCenter,
                 progressProvider = { progress.value },
                 reducedMotion = reducedMotion,
                 modifier = modifier
@@ -233,6 +239,7 @@ private fun ColorSearchLupaCinematicOverlay(
     presentation: SkillPresentationState,
     players: List<Player>,
     seatCoords: List<Offset>,
+    drawPileCenter: Offset?,
     progressProvider: () -> Float,
     reducedMotion: Boolean,
     modifier: Modifier = Modifier
@@ -244,8 +251,8 @@ private fun ColorSearchLupaCinematicOverlay(
         rememberColorSearchCycle(presentation.id, finalColor)
     }
     val density = LocalDensity.current
-    val cardW = 42.dp
-    val cardH = 60.dp
+    val cardW = 52.dp
+    val cardH = 76.dp
     val cardWPx = with(density) { cardW.toPx() }
     val cardHPx = with(density) { cardH.toPx() }
 
@@ -254,154 +261,232 @@ private fun ColorSearchLupaCinematicOverlay(
             .fillMaxSize()
             .graphicsLayer {
                 val p = progressProvider()
-                val fadeIn = (p / 0.12f).coerceIn(0f, 1f)
-                val fadeOut = ((1f - p) / 0.14f).coerceIn(0f, 1f)
+                val fadeIn = (p / 0.08f).coerceIn(0f, 1f)
+                val fadeOut = ((1f - p) / 0.10f).coerceIn(0f, 1f)
                 alpha = fadeIn * fadeOut
             }
     ) {
         val w = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val h = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val cx = w * 0.5f
-        val cy = h * 0.44f
+        val cy = h * 0.42f
+        val deckPos = drawPileCenter ?: Offset(w * 0.36f, h * 0.45f)
         val p = progressProvider()
-        val isLocked = p >= 0.56f
-        val lockT = ((p - 0.56f) / 0.18f).coerceIn(0f, 1f)
+
+        // Timeline:
+        // 0.00..0.32 -> Phase 2: Black card transforms visually into the chosen color
+        // 0.32..0.76 -> Phase 3: Magnifying glass moves from center toward draw pile & examines cards colorfully
+        // 0.76..1.00 -> Reveal: Golden lens locks onto the chosen color & beams card to selected target seat
+        val transformT = (p / 0.32f).coerceIn(0f, 1f)
+        val searchActive = p >= 0.30f
+        val travelT = ((p - 0.32f) / 0.16f).coerceIn(0f, 1f)
+        val sweepT = ((p - 0.44f) / 0.32f).coerceIn(0f, 1f)
+        val isLocked = p >= 0.76f
+        val lockT = ((p - 0.76f) / 0.16f).coerceIn(0f, 1f)
+
         val targetIdx = players.indexOfFirst { it.id == presentation.targetId }
         val targetPos = seatCoords.getOrNull(targetIdx)
 
         val currentLensColor = when {
             isLocked -> finalColor
-            p >= 0.16f -> {
-                val idx = (((p - 0.16f) / 0.40f) * scanOrder.size).toInt().coerceIn(0, scanOrder.lastIndex)
+            searchActive -> {
+                val idx = (sweepT * scanOrder.size).toInt().coerceIn(0, scanOrder.lastIndex)
                 scanOrder[idx]
             }
-            else -> scanOrder.first()
+            else -> finalColor
         }
         val lensTint = cardColorAccent(currentLensColor)
 
+        // Magnifying glass travels smoothly from center toward the draw pile, then sweeps across it magically
+        val sweepWaveX = if (!reducedMotion && searchActive && !isLocked) sin(sweepT * PI * 3.0).toFloat() * minOf(w, h) * 0.11f else 0f
+        val sweepWaveY = if (!reducedMotion && searchActive && !isLocked) cos(sweepT * PI * 2.0).toFloat() * minOf(w, h) * 0.05f else 0f
+        val easedTravel = 1f - (1f - travelT) * (1f - travelT)
+        val lensX = if (!isLocked) {
+            cx + (deckPos.x - cx) * easedTravel + sweepWaveX
+        } else {
+            deckPos.x + (cx - deckPos.x) * (lockT * 0.35f)
+        }
+        val lensY = if (!isLocked) {
+            cy + (deckPos.y - cy) * easedTravel + sweepWaveY
+        } else {
+            deckPos.y + (cy - deckPos.y) * (lockT * 0.35f)
+        }
+
+        // Transforming card color: starts jet-black wild card and smoothly transforms into chosen color!
+        val cardFillColor = androidx.compose.ui.graphics.lerp(
+            Color(0xFF131118),
+            cardColorPair(finalColor).first,
+            transformT
+        )
+        val cardBorderColor = androidx.compose.ui.graphics.lerp(
+            AntiqueGoldDim,
+            if (isLocked) AntiqueGoldBright else Color.White,
+            transformT
+        )
+
         Canvas(modifier = Modifier.fillMaxSize()) {
+            // Soft atmospheric backdrop tinted with transforming / scanning color
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        (if (isLocked) finalAccent else lensTint).copy(alpha = 0.28f + 0.18f * lockT),
-                        Color(0x99100918),
-                        Color(0x6606030A)
+                        (if (isLocked) finalAccent else lensTint).copy(alpha = 0.24f + 0.18f * transformT),
+                        Color(0x88100918),
+                        Color(0x5506030A)
                     ),
-                    center = Offset(cx, cy),
-                    radius = maxOf(w, h) * 0.62f
+                    center = if (searchActive) Offset(lensX, lensY) else Offset(cx, cy),
+                    radius = maxOf(w, h) * 0.60f
                 )
             )
 
-            // 4 color orbs orbiting; once locked only the real chosen color intensifies
-            val orbRadius = minOf(w, h) * 0.27f
-            scanOrder.forEachIndexed { idx, col ->
-                val baseAngle = (idx * (PI / 2.0)) + (if (reducedMotion) 0.0 else p * 1.45)
-                val ox = cx + orbRadius * cos(baseAngle).toFloat()
-                val oy = cy + orbRadius * 0.68f * sin(baseAngle).toFloat()
-                val isChosen = col == finalColor
-                val cAccent = cardColorAccent(col)
-                val orbAlpha = when {
-                    isLocked && isChosen -> 0.96f
-                    isLocked && !isChosen -> 0.18f
-                    col == currentLensColor -> 0.90f
-                    else -> 0.46f
-                }
-                val rBase = if (isLocked && isChosen) 26f + lockT * 14f else 17f
-                drawCircle(cAccent.copy(alpha = orbAlpha * 0.35f), radius = rBase * 1.85f, center = Offset(ox, oy))
-                drawCircle(cAccent.copy(alpha = orbAlpha), radius = rBase * 0.72f, center = Offset(ox, oy))
-                drawCircle(Color.White.copy(alpha = orbAlpha * 0.85f), radius = rBase * 0.28f, center = Offset(ox, oy))
+            // Phase 2 burst ring when the black card finishes transforming into chosen color
+            if (p < 0.44f) {
+                val ringProgress = (p / 0.38f).coerceIn(0f, 1f)
+                val ringRad = minOf(w, h) * (0.08f + ringProgress * 0.28f)
+                drawCircle(
+                    color = finalAccent.copy(alpha = (1f - ringProgress) * 0.72f),
+                    radius = ringRad,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 6f * (1f - ringProgress * 0.5f))
+                )
             }
 
-            // ONLY the selected target player seat receives a glowing beam & pulse
+            // Phase 3: Colorful magical trail from center toward deck & hovering orbs around the deck
+            if (searchActive) {
+                val orbOrbit = minOf(w, h) * 0.15f
+                scanOrder.forEachIndexed { idx, col ->
+                    val ang = (idx * (PI / 2.0)) + (if (reducedMotion) 0.0 else p * 3.8)
+                    val ox = lensX + orbOrbit * cos(ang).toFloat()
+                    val oy = lensY + orbOrbit * 0.76f * sin(ang).toFloat()
+                    val cAcc = cardColorAccent(col)
+                    val isActive = col == currentLensColor || (isLocked && col == finalColor)
+                    val a = when {
+                        isLocked && col == finalColor -> 0.96f
+                        isLocked -> 0.15f
+                        isActive -> 0.92f
+                        else -> 0.50f
+                    }
+                    val r = if (isActive) 14f + (if (isLocked) 6f * lockT else 0f) else 9f
+                    drawCircle(cAcc.copy(alpha = a * 0.36f), radius = r * 1.9f, center = Offset(ox, oy))
+                    drawCircle(cAcc.copy(alpha = a), radius = r * 0.78f, center = Offset(ox, oy))
+                    drawCircle(Color.White.copy(alpha = a * 0.85f), radius = r * 0.28f, center = Offset(ox, oy))
+                }
+
+                // Glowing beam connecting deck to magnifying glass while traveling
+                if (!isLocked) {
+                    drawLine(
+                        brush = Brush.linearGradient(
+                            colors = listOf(finalAccent.copy(alpha = 0.20f), lensTint.copy(alpha = 0.70f)),
+                            start = Offset(cx, cy),
+                            end = Offset(lensX, lensY)
+                        ),
+                        start = Offset(cx, cy),
+                        end = Offset(lensX, lensY),
+                        strokeWidth = 5f,
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Highlight deck pile outline while lupa is examining it
+                drawCircle(
+                    color = (if (isLocked) AntiqueGoldBright else lensTint).copy(alpha = 0.58f),
+                    radius = minOf(w, h) * (0.10f + (if (!reducedMotion) sin(sweepT * PI * 4.0).toFloat() * 0.015f else 0f)),
+                    center = deckPos,
+                    style = Stroke(width = 3.5f)
+                )
+
+                // Draw the physical animated MAGNIFYING GLASS (lupa) moving over the deck
+                val appearScale = ((p - 0.30f) / 0.10f).coerceIn(0f, 1f)
+                val ringR = minOf(w, h) * 0.105f * (0.55f + 0.45f * appearScale)
+                val rimColor = androidx.compose.ui.graphics.lerp(Color(0xFFE0D4FF), AntiqueGoldBright, if (isLocked) lockT else 0.18f)
+                val hAngle = Math.toRadians(44.0)
+                val hStart = Offset(lensX + ringR * 0.96f * cos(hAngle).toFloat(), lensY + ringR * 0.96f * sin(hAngle).toFloat())
+                val hEnd = Offset(lensX + ringR * 2.05f * cos(hAngle).toFloat(), lensY + ringR * 2.05f * sin(hAngle).toFloat())
+
+                drawLine(Color(0x88000000), hStart + Offset(4f, 6f), hEnd + Offset(4f, 6f), strokeWidth = 20f, cap = StrokeCap.Round)
+                drawLine(
+                    androidx.compose.ui.graphics.lerp(Color(0xFF5D4635), Color(0xFFD9A640), if (isLocked) lockT else 0.3f),
+                    hStart,
+                    hEnd,
+                    strokeWidth = 15f,
+                    cap = StrokeCap.Round
+                )
+                drawCircle(lensTint.copy(alpha = if (isLocked) 0.36f else 0.22f), radius = ringR * 1.15f, center = Offset(lensX, lensY))
+                drawCircle(Color(0x40FFFFFF), radius = ringR * 0.92f, center = Offset(lensX, lensY))
+                drawCircle(Color(0xAA000000), radius = ringR + 3.5f, center = Offset(lensX, lensY), style = Stroke(width = 12f))
+                drawCircle(rimColor, radius = ringR, center = Offset(lensX, lensY), style = Stroke(width = 8.5f))
+                // Specular glass arc inside lens
+                drawArc(
+                    color = Color.White.copy(alpha = 0.72f),
+                    startAngle = 205f,
+                    sweepAngle = 54f,
+                    useCenter = false,
+                    topLeft = Offset(lensX - ringR * 0.72f, lensY - ringR * 0.72f),
+                    size = Size(ringR * 1.44f, ringR * 1.44f),
+                    style = Stroke(width = 3.5f, cap = StrokeCap.Round)
+                )
+            }
+
+            // Beam from found card to selected target player seat
             if (isLocked && targetPos != null) {
-                val beamT = ((p - 0.56f) / 0.28f).coerceIn(0f, 1f)
+                val beamT = ((p - 0.76f) / 0.20f).coerceIn(0f, 1f)
                 val beamEnd = Offset(
-                    cx + (targetPos.x - cx) * beamT,
-                    cy + (targetPos.y - cy) * beamT
+                    lensX + (targetPos.x - lensX) * beamT,
+                    lensY + (targetPos.y - lensY) * beamT
                 )
                 drawLine(
                     brush = Brush.linearGradient(
-                        colors = listOf(finalAccent.copy(alpha = 0.90f), AntiqueGoldBright.copy(alpha = 0.85f)),
-                        start = Offset(cx, cy),
+                        colors = listOf(finalAccent.copy(alpha = 0.95f), AntiqueGoldBright.copy(alpha = 0.90f)),
+                        start = Offset(lensX, lensY),
                         end = beamEnd
                     ),
-                    start = Offset(cx, cy),
+                    start = Offset(lensX, lensY),
                     end = beamEnd,
                     strokeWidth = 6f,
                     cap = StrokeCap.Round
                 )
-                val pulseR = minOf(w, h) * (0.075f + 0.03f * sin(beamT * PI).toFloat())
-                drawCircle(
-                    color = finalAccent.copy(alpha = 0.34f * beamT),
-                    radius = pulseR * 1.4f,
-                    center = targetPos
-                )
-                drawCircle(
-                    color = finalAccent.copy(alpha = 0.92f * beamT),
-                    radius = pulseR,
-                    center = targetPos,
-                    style = Stroke(width = 4.5f)
-                )
-            }
-
-            // Magnifying lens ring framing the central revealed color card
-            val ringR = minOf(w, h) * 0.14f * (0.6f + 0.4f * (p / 0.18f).coerceIn(0f, 1f))
-            val rimColor = androidx.compose.ui.graphics.lerp(Color(0xFFD6C9FF), AntiqueGoldBright, lockT)
-            val hAngle = Math.toRadians(44.0)
-            val hStart = Offset(cx + ringR * 0.96f * cos(hAngle).toFloat(), cy + ringR * 0.96f * sin(hAngle).toFloat())
-            val hEnd = Offset(cx + ringR * 2.0f * cos(hAngle).toFloat(), cy + ringR * 2.0f * sin(hAngle).toFloat())
-            drawLine(Color(0x88000000), hStart + Offset(4f, 6f), hEnd + Offset(4f, 6f), strokeWidth = 22f, cap = StrokeCap.Round)
-            drawLine(androidx.compose.ui.graphics.lerp(Color(0xFF5D4635), Color(0xFFD4A441), lockT), hStart, hEnd, strokeWidth = 18f, cap = StrokeCap.Round)
-            drawCircle(lensTint.copy(alpha = 0.24f), radius = ringR * 1.32f, center = Offset(cx, cy))
-            drawCircle(Color(0x99000000), radius = ringR + 4f, center = Offset(cx, cy), style = Stroke(width = 14f))
-            drawCircle(rimColor, radius = ringR, center = Offset(cx, cy), style = Stroke(width = 10f))
-        }
-
-        // Center card tinted with the live scan color and locked onto the REAL engine colorParam
-        Surface(
-            color = lensTint,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(2.5.dp, if (isLocked) AntiqueGoldBright else Color.White.copy(alpha = 0.85f)),
-            modifier = Modifier
-                .size(width = cardW * 1.35f, height = cardH * 1.35f)
-                .offset {
-                    IntOffset(
-                        (cx - cardWPx * 0.675f).roundToInt(),
-                        (cy - cardHPx * 0.675f).roundToInt()
-                    )
-                }
-                .graphicsLayer {
-                    val scalePop = if (isLocked) 1.0f + sin(lockT * PI).toFloat() * 0.14f else 0.94f
-                    scaleX = scalePop
-                    scaleY = scalePop
-                    shadowElevation = 18f
-                }
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                ArcanaSkillEmblem(skillId = SkillId.BUSQUEDA_COLORIDA, size = 34.dp)
+                val pulseR = minOf(w, h) * (0.07f + 0.03f * sin(beamT * PI).toFloat())
+                drawCircle(finalAccent.copy(alpha = 0.36f * beamT), radius = pulseR * 1.4f, center = targetPos)
+                drawCircle(finalAccent.copy(alpha = 0.94f * beamT), radius = pulseR, center = targetPos, style = Stroke(width = 4.5f))
             }
         }
 
-        // Single flying matching-color card delivered ONLY to the selected target seat
-        if (isLocked && targetPos != null) {
-            val flyT = ((p - 0.60f) / 0.30f).coerceIn(0f, 1f)
-            val fx = cx + (targetPos.x - cx) * flyT
-            val fy = cy + (targetPos.y - cy) * flyT - sin(flyT * PI).toFloat() * 44f
+        // Phase 2 & Reveal card: Black card transforming smoothly into the selected color, then shrinking away during search
+        if (p < 0.48f || isLocked) {
+            val showX = if (isLocked) lensX else cx
+            val showY = if (isLocked) lensY else cy
+            val cardScale = when {
+                isLocked -> 0.85f + sin(lockT * PI).toFloat() * 0.25f
+                p < 0.32f -> 0.96f + sin(transformT * PI).toFloat() * 0.16f
+                else -> (1f - ((p - 0.32f) / 0.16f)).coerceIn(0f, 1f)
+            }
+            val spinDeg = if (p < 0.32f && !reducedMotion) (1f - transformT) * 180f else 0f
             Surface(
-                color = finalAccent,
-                shape = RoundedCornerShape(7.dp),
-                border = BorderStroke(1.8.dp, AntiqueGoldBright),
+                color = cardFillColor,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(2.6.dp, cardBorderColor),
                 modifier = Modifier
-                    .size(width = 30.dp, height = 44.dp)
-                    .offset { IntOffset((fx - 15.dp.toPx()).roundToInt(), (fy - 22.dp.toPx()).roundToInt()) }
-                    .graphicsLayer {
-                        rotationZ = -18f + 36f * flyT
-                        alpha = if (flyT in 0.02f..0.96f) 1f else 0f
+                    .size(width = cardW * 1.25f, height = cardH * 1.25f)
+                    .offset {
+                        IntOffset(
+                            (showX - cardWPx * 0.625f).roundToInt(),
+                            (showY - cardHPx * 0.625f).roundToInt()
+                        )
                     }
-            ) {}
+                    .graphicsLayer {
+                        scaleX = cardScale
+                        scaleY = cardScale
+                        rotationY = spinDeg
+                        shadowElevation = 20f
+                        cameraDistance = 12f * density.density
+                    }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    ArcanaSkillEmblem(skillId = SkillId.BUSQUEDA_COLORIDA, size = 34.dp)
+                }
+            }
         }
 
-        // Bottom pill showing activator, real chosen color, and selected player (if any)
+        // Bottom caption matching exact phase
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -421,18 +506,22 @@ private fun ColorSearchLupaCinematicOverlay(
                 Surface(
                     color = Color(0xEE180F1E),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.6.dp, if (isLocked) finalAccent else AntiqueGoldBright)
+                    border = BorderStroke(1.6.dp, if (isLocked || p < 0.32f) finalAccent else AntiqueGoldBright)
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)) {
                         Text(
-                            text = if (isLocked) "BÚSQUEDA · ${finalColor.label.uppercase()}" else "BÚSQUEDA COLORIDA",
-                            color = if (isLocked) finalAccent else AntiqueGoldBright,
-                            fontSize = 12.sp,
+                            text = when {
+                                p < 0.32f -> "TRANSFORMANDO EN ${finalColor.label.uppercase()}"
+                                !isLocked -> "BUSCANDO ${finalColor.label.uppercase()} EN EL MAZO…"
+                                else -> "¡${finalColor.label.uppercase()} LOCALIZADO!"
+                            },
+                            color = if (isLocked) AntiqueGoldBright else finalAccent,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp
+                            letterSpacing = 0.7.sp
                         )
                         Text(
-                            text = if (presentation.targetName != null && isLocked) {
+                            text = if (presentation.targetName != null) {
                                 "${presentation.activatorName} → ${presentation.targetName}"
                             } else {
                                 presentation.activatorName

@@ -348,6 +348,25 @@ object SkillLibrary {
         )
     }
 
+    /**
+     * Devuelve la posición consecutiva visible (1..16) de una habilidad dentro de la selección actual,
+     * o 0 si no forma parte de ella. Nunca modifica los identificadores internos (slotNumber / SkillId).
+     */
+    fun displayPosition(selectedSlots: List<Int>, slotNumber: Int): Int {
+        val idx = selectedSlots.indexOf(slotNumber)
+        return if (idx >= 0) idx + 1 else 0
+    }
+
+    /**
+     * Devuelve la lista ordenada de habilidades seleccionadas emparejadas con su numeración consecutiva 1..N.
+     */
+    fun numberedSelection(selectedSlots: List<Int>, skills: List<SkillSlot>): List<Pair<Int, SkillSlot>> {
+        val byNum = skills.associateBy { it.slotNumber }
+        return selectedSlots.mapNotNull { slot -> byNum[slot] }.mapIndexed { index, skill ->
+            (index + 1) to skill
+        }
+    }
+
     fun isCounterBased(skillId: SkillId): Boolean = when (skillId) {
         SkillId.VINCULO_DE_SANGRE,
         SkillId.BAJO_CERO,

@@ -768,10 +768,21 @@ private fun ColorPickerRow(onPick: (CardColor) -> Unit) {
 
 @Composable
 private fun PlayerPickerList(seats: List<OnlineSeat>, onPick: (String) -> Unit) {
+    if (seats.isEmpty()) {
+        Text(
+            text = "No hay jugadores elegibles disponibles en este momento.",
+            color = ArcaneAmber,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+        )
+        return
+    }
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         seats.forEachIndexed { idx, seat ->
             val seatIdx = (seat.avatarColorIndex.takeIf { it >= 0 } ?: idx) % 8
             val seatTheme = TavernSeatThemes.forRelativeSeat(seatIdx)
+            val resolvedChar = ArcanaCharacters.resolve(seat.characterId.ifBlank { null }, seatIdx)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -786,7 +797,11 @@ private fun PlayerPickerList(seats: List<OnlineSeat>, onPick: (String) -> Unit) 
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    TavernMiniAvatar(relSeatIndex = seatIdx, size = 44.dp)
+                    com.example.arcana.ui.components.CharacterPortraitBox(
+                        character = resolvedChar,
+                        selected = false,
+                        modifier = Modifier.size(44.dp)
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = seat.name,
@@ -806,7 +821,7 @@ private fun PlayerPickerList(seats: List<OnlineSeat>, onPick: (String) -> Unit) 
                                     .background(seatTheme.glow)
                             )
                             Text(
-                                text = seatTheme.label,
+                                text = "${resolvedChar.defaultName} · ${seatTheme.label}",
                                 color = seatTheme.rim,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold

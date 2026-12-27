@@ -495,7 +495,7 @@ class ArcanaEngineTest {
     }
 
     @Test
-    fun chainingThreeEqualNumbersDifferentColorsAllowedRegardlessOfOrder() {
+    fun chainingThreeEqualNumbersDifferentColorsRequiresValidFirstCard() {
         val red3 = ArcanaCard(id = "r3", kind = CardKind.NUMERIC, color = CardColor.ROJO, number = 3)
         val blue3 = ArcanaCard(id = "b3", kind = CardKind.NUMERIC, color = CardColor.AZUL, number = 3)
         val green3 = ArcanaCard(id = "g3", kind = CardKind.NUMERIC, color = CardColor.VERDE, number = 3)
@@ -508,16 +508,18 @@ class ArcanaEngineTest {
             activeColor = CardColor.ROJO
         )
 
-        // Valid in ANY order when at least one selected card matches table!
+        // First card MUST satisfy normal playability rules; subsequent cards match same number regardless of color
         assertTrue(ArcanaGameEngine.canChainCards(state, player, listOf(red3, blue3, green3)).first)
-        assertTrue(ArcanaGameEngine.canChainCards(state, player, listOf(blue3, red3, green3)).first)
+        // Incompatible first card MUST be rejected (no silent reordering)
+        assertFalse(ArcanaGameEngine.canChainCards(state, player, listOf(blue3, red3, green3)).first)
         // Set with NO legally playable card MUST be rejected
         assertFalse(ArcanaGameEngine.canChainCards(state, player, listOf(blue3, green3)).first)
 
-        // Playing unordered [blue3, red3, green3] normalizes red3 as starter and places all 3 on discard
-        val afterPlay = ArcanaGameEngine.playCards(state, listOf("b3", "r3", "g3"))
+        // Playing ordered [red3, blue3, green3] places all 3 on discard preserving order
+        val afterPlay = ArcanaGameEngine.playCards(state, listOf("r3", "b3", "g3"))
         assertEquals(listOf("y9"), afterPlay.players[0].hand.map { it.id })
-        assertTrue(afterPlay.discardPile.map { it.id }.containsAll(listOf("r3", "b3", "g3")))
+        assertEquals(listOf("top", "r3", "b3", "g3"), afterPlay.discardPile.map { it.id })
+        assertEquals(CardColor.VERDE, afterPlay.activeColor)
     }
 
     @Test

@@ -169,9 +169,10 @@ object ArcanaGameEngine {
         if (banned != null && selectedCards.any { it.color == banned }) {
             return false to "No puedes jugar cartas de color prohibido (${banned.label})."
         }
-        // Order-independent validation: at least ONE card in the equal-number set must be legally playable on the table
-        if (selectedCards.none { canPlayCard(state, it) }) {
-            return false to "Ninguna de las cartas seleccionadas es válida sobre ${state.activeColor.label} / ${state.topDiscard?.displayTitle()}."
+        // Strict ordered validation: the FIRST card must satisfy normal playability rules;
+        // subsequent cards may follow if they share the exact same number regardless of color.
+        if (!canPlayCard(state, selectedCards.first())) {
+            return false to "La primera carta (${selectedCards.first().shortLabel()}) debe coincidir con ${state.activeColor.label} / ${state.topDiscard?.displayTitle()}."
         }
         return true to null
     }
@@ -211,20 +212,31 @@ object ArcanaGameEngine {
         } else {
             "Mazo central agotado. Empate con la menor suma numérica ($minSum): $winnerLabel."
         }
-        return state.copy(
+        val winnerIds = winners.map { it.playerId }.toSet()
+        val withPeaks = MatchRecordEngine.syncHandPeaks(state)
+        val finishedBase = withPeaks.copy(
             phase = GamePhase.FINISHED,
             winnerId = winners.firstOrNull()?.playerId,
             finishReason = reason,
             finalScores = summaries,
             pendingProcedure = null,
             lastEffectBanner = reason,
-            history = state.history + HistoryEntry(
+            history = withPeaks.history + HistoryEntry(
                 id = nextId("h"),
-                turnNumber = state.turnNumber,
+                turnNumber = withPeaks.turnNumber,
                 category = "FIN POR MAZO",
                 actorName = winnerLabel.ifBlank { "Mesa" },
                 message = reason
             )
+        )
+        val awards = if (finishedBase.winnerRecorded && finishedBase.matchAwards.isNotEmpty()) {
+            finishedBase.matchAwards
+        } else {
+            MatchRecordEngine.buildMatchAwards(finishedBase, winnerIds)
+        }
+        return finishedBase.copy(
+            matchAwards = awards,
+            winnerRecorded = true
         )
     }
 
@@ -310,7 +322,7 @@ object ArcanaGameEngine {
 
         if (category.isBlockedByDome() && hasDome(state, playerId)) {
             val targetName = state.players.find { it.id == playerId }?.name ?: "Jugador"
-            return state.copy(
+            return MatchRecordEngine.recordProtectionBlocked(state, playerId).copy(
                 lastEffectBanner = "Domo Impenetrable protegió a $targetName y bloqueó un robo de $count carta(s).",
                 history = state.history + HistoryEntry(
                     id = nextId("h"),
@@ -342,16 +354,22 @@ object ArcanaGameEngine {
         updatedPlayers[playerIdx] = updatedPlayers[playerIdx].copy(
             hand = updatedPlayers[playerIdx].hand + drawn
         )
-        var working = workingState.copy(
-            players = updatedPlayers,
-            drawPile = remainingPile,
-            history = workingState.history + HistoryEntry(
-                id = nextId("h"),
-                turnNumber = workingState.turnNumber,
-                category = "ROBO",
-                actorName = updatedPlayers[playerIdx].name,
-                message = "${updatedPlayers[playerIdx].name} robó $actualCount carta(s) por: $reason."
-            )
+        var working = MatchRecordEngine.recordDraw(
+            state = workingState.copy(
+                players = updatedPlayers,
+                drawPile = remainingPile,
+                history = workingState.history + HistoryEntry(
+                    id = nextId("h"),
+                    turnNumber = workingState.turnNumber,
+                    category = "ROBO",
+                    actorName = updatedPlayers[playerIdx].name,
+                    message = "${updatedPlayers[playerIdx].name} robó $actualCount carta(s) por: $reason."
+                )
+            ),
+            playerId = playerId,
+            count = actualCount,
+            isPenalty = category == EffectCategory.CASTIGO || category == EffectCategory.NEGATIVO || category == EffectCategory.ATAQUE,
+            attackerId = workingState.currentPlayer?.id?.takeIf { it != playerId && category != EffectCategory.NEUTRAL }
         )
 
         // If the deck hit 0 after drawing: recycle if recycles remain, otherwise finish match!
@@ -598,33 +616,33 @@ object ArcanaGameEngine {
         val remainingHand = player.hand.filterNot { it.id in cardIds }
         updatedPlayers[playerIdx] = player.copy(hand = remainingHand)
 
-        // Atomic order normalization: when chaining equal numbers, place a legally playable card first
-        val orderedCards = if (selectedCards.size > 1 && !canPlayCard(state, selectedCards.first())) {
-            val starterIdx = selectedCards.indexOfFirst { canPlayCard(state, it) }
-            if (starterIdx > 0) {
-                buildList {
-                    add(selectedCards[starterIdx])
-                    selectedCards.forEachIndexed { idx, card -> if (idx != starterIdx) add(card) }
-                }
-            } else selectedCards
-        } else selectedCards
+        // Preserve exact validated player selection order (first card already verified playable)
+        val orderedCards = selectedCards
 
         val lastCard = orderedCards.last()
         val newColor = lastCard.color?.takeIf { it != CardColor.NEGRO } ?: state.activeColor
-        var working = state.copy(
-            players = updatedPlayers,
-            discardPile = state.discardPile + orderedCards,
-            activeColor = newColor,
-            hasPlayedCardThisTurn = true,
-            lastActionEventId = state.lastActionEventId + 1,
-            procedureRevealedForId = null,
-            history = state.history + HistoryEntry(
-                id = nextId("h"),
-                turnNumber = state.turnNumber,
-                category = if (lastCard.kind == CardKind.SPECIAL) "HABILIDAD" else "JUGADA",
-                actorName = player.name,
-                message = "Jugó: ${orderedCards.joinToString(" → ") { it.shortLabel() }}."
-            )
+        var working = MatchRecordEngine.recordCardsPlayed(
+            state = state.copy(
+                players = updatedPlayers,
+                discardPile = state.discardPile + orderedCards,
+                activeColor = newColor,
+                hasPlayedCardThisTurn = true,
+                lastActionEventId = state.lastActionEventId + 1,
+                procedureRevealedForId = null,
+                lastWinningCards = if (remainingHand.isEmpty()) orderedCards else state.lastWinningCards,
+                history = state.history + HistoryEntry(
+                    id = nextId("h"),
+                    turnNumber = state.turnNumber,
+                    category = if (lastCard.kind == CardKind.SPECIAL) "HABILIDAD" else "JUGADA",
+                    actorName = player.name,
+                    message = "Jugó: ${orderedCards.joinToString(" → ") { it.shortLabel() }}."
+                )
+            ),
+            playerId = player.id,
+            count = orderedCards.size,
+            isSpecial = lastCard.kind == CardKind.SPECIAL || lastCard.kind == CardKind.SKIP || lastCard.kind == CardKind.REVERSE,
+            isDirectionChange = lastCard.kind == CardKind.REVERSE,
+            drewThisTurn = state.hasDrawnThisTurn
         )
 
         // Check action cards
@@ -729,7 +747,7 @@ object ArcanaGameEngine {
         if (mfTargetId != null) {
             val targetName = working.players.find { it.id == mfTargetId }?.name ?: "Jugador"
             if (hasDome(working, mfTargetId)) {
-                working = working.copy(
+                working = MatchRecordEngine.recordProtectionBlocked(working, mfTargetId).copy(
                     lastEffectBanner = "Domo Impenetrable protegió a $targetName de Mala Fortuna (Pierde Turno).",
                     history = working.history + HistoryEntry(
                         id = nextId("h"),
@@ -742,7 +760,7 @@ object ArcanaGameEngine {
             } else {
                 val currentSkips = working.pendingForcedSkips[mfTargetId] ?: 0
                 val newTotalSkips = currentSkips + 1
-                working = working.copy(
+                working = MatchRecordEngine.recordSkip(working, actorId, mfTargetId).copy(
                     pendingForcedSkips = working.pendingForcedSkips + (mfTargetId to newTotalSkips),
                     lastEffectBanner = "Mala Fortuna redirigió Pierde Turno hacia $targetName (turnos perdidos acumulados: $newTotalSkips).",
                     history = working.history + HistoryEntry(
@@ -756,7 +774,7 @@ object ArcanaGameEngine {
                 primaryVictimId = mfTargetId
             }
         } else if (hasDome(working, immediateSkipped.id)) {
-            working = working.copy(
+            working = MatchRecordEngine.recordProtectionBlocked(working, immediateSkipped.id).copy(
                 lastEffectBanner = "Domo Impenetrable protegió a ${immediateSkipped.name} de Pierde Turno.",
                 history = working.history + HistoryEntry(
                     id = nextId("h"),
@@ -768,7 +786,7 @@ object ArcanaGameEngine {
             )
             primaryVictimId = immediateSkipped.id
         } else {
-            working = working.copy(
+            working = MatchRecordEngine.recordSkip(working, actorId, immediateSkipped.id).copy(
                 lastEffectBanner = "${immediateSkipped.name} pierde su siguiente turno por carta Pierde Turno.",
                 history = working.history + HistoryEntry(
                     id = nextId("h"),
@@ -1273,7 +1291,7 @@ object ArcanaGameEngine {
 
         val blocked = hasDome(state, targetPlayerId)
         val after = if (blocked) {
-            state.copy(
+            MatchRecordEngine.recordProtectionBlocked(state, targetPlayerId).copy(
                 pendingProcedure = null,
                 phase = GamePhase.PLAYING,
                 lastEffectBanner = "Domo Impenetrable bloqueó Vínculo de Sangre en ${target.name}.",
@@ -1299,7 +1317,7 @@ object ArcanaGameEngine {
                 durationMode = DurationMode.SEQUENTIAL,
                 note = "${activator.name} → ${target.name}"
             )
-            state.copy(
+            MatchRecordEngine.recordNegativeEffectApplied(state, activator.id, target.id).copy(
                 activeEffects = state.activeEffects + eff,
                 pendingProcedure = null,
                 phase = GamePhase.PLAYING,
@@ -1536,7 +1554,7 @@ object ArcanaGameEngine {
         val target = state.players.find { it.id == targetPlayerId } ?: return state
         val duration = customDuration(state, SkillId.BAJO_CERO, state.players.size + 1) // Total players + 1!
         val after = if (hasDome(state, targetPlayerId)) {
-            state.copy(
+            MatchRecordEngine.recordProtectionBlocked(state, targetPlayerId).copy(
                 pendingProcedure = null,
                 phase = GamePhase.PLAYING,
                 lastEffectBanner = "Domo Impenetrable bloqueó Bajo Cero en ${target.name}.",
@@ -1561,7 +1579,7 @@ object ArcanaGameEngine {
                 durationMode = DurationMode.SEQUENTIAL,
                 note = "Pierde $duration turnos efectivos"
             )
-            state.copy(
+            MatchRecordEngine.recordNegativeEffectApplied(state, proc.activatorPlayerId, targetPlayerId).copy(
                 activeEffects = state.activeEffects + eff,
                 pendingProcedure = null,
                 phase = GamePhase.PLAYING,
@@ -1625,6 +1643,7 @@ object ArcanaGameEngine {
         val savedIds = mutableListOf<String>()
         val penalizedIds = mutableListOf<String>()
         for (pid in proc.pendingPlayerIds) {
+            if (working.phase == GamePhase.FINISHED) break
             val player = working.players.find { it.id == pid } ?: continue
             val pickedId = updatedChoices[pid]
             val card = player.hand.firstOrNull { it.id == pickedId && it.color != null && it.color != CardColor.NEGRO }
@@ -1642,6 +1661,7 @@ object ArcanaGameEngine {
                 )
             }
         }
+        if (working.phase == GamePhase.FINISHED) return working
         val savedNames = savedIds.mapNotNull { id -> working.players.find { it.id == id }?.name }
         val savedLine = if (savedNames.isNotEmpty()) {
             "Salvados: ${savedNames.joinToString(", ")}"
@@ -1693,20 +1713,50 @@ object ArcanaGameEngine {
                 message = "$actor prohibió el color ${color.label} durante $banTurns turnos unitarios."
             )
         )
-        // Rule: If NO player has valid options, match ends!
+        // Rule: If NO player has valid options, match ends cleanly with real scores and unique awards!
         if (after.players.none { hasAnyLegalPlay(after, it) }) {
-            after = after.copy(
+            val rawSums = after.players.map { p ->
+                val numericCards = p.hand.filter { it.kind == CardKind.NUMERIC }
+                Triple(p, numericCards.sumOf { it.number ?: 0 }, numericCards.size)
+            }
+            val minSum = rawSums.minOfOrNull { it.second } ?: 0
+            val summaries = rawSums
+                .sortedWith(compareBy({ it.second }, { it.first.hand.size }))
+                .map { (p, sum, numCount) ->
+                    PlayerScoreSummary(
+                        playerId = p.id,
+                        playerName = p.name,
+                        numericSum = sum,
+                        numericCount = numCount,
+                        totalCards = p.hand.size,
+                        isWinner = sum == minSum
+                    )
+                }
+            val winners = summaries.filter { it.isWinner }
+            val winnerIds = winners.map { it.playerId }.toSet()
+            val winnerLabel = winners.joinToString(", ") { it.playerName }
+            val reason = "Ningún jugador tiene cartas válidas por Color Prohibido (${color.label}). Gana $winnerLabel con suma numérica $minSum."
+            val withPeaks = MatchRecordEngine.syncHandPeaks(after)
+            val finishedBase = withPeaks.copy(
                 phase = GamePhase.FINISHED,
-                finishReason = "Ningún jugador tiene cartas válidas por Color Prohibido (${color.label}).",
-                history = after.history + HistoryEntry(
+                winnerId = winners.firstOrNull()?.playerId,
+                finishReason = reason,
+                finalScores = summaries,
+                pendingProcedure = null,
+                lastEffectBanner = reason,
+                history = withPeaks.history + HistoryEntry(
                     id = nextId("h"),
-                    turnNumber = after.turnNumber,
+                    turnNumber = withPeaks.turnNumber,
                     category = "FIN",
-                    actorName = "Mesa",
-                    message = "Partida finalizada: nadie tiene jugadas válidas."
+                    actorName = winnerLabel.ifBlank { "Mesa" },
+                    message = reason
                 )
             )
-            return after
+            val awards = MatchRecordEngine.buildMatchAwards(finishedBase, winnerIds)
+            return finishedBase.copy(
+                matchAwards = awards,
+                winnerRecorded = true
+            )
         }
         return checkVictoryOrAdvance(after, proc.activatorPlayerId)
     }
@@ -1726,16 +1776,6 @@ object ArcanaGameEngine {
         val remainder = totalCards % count
 
         val fewerSet = fewerPlayerIds?.toSet().orEmpty()
-        val updatedPlayers = state.players.map { player ->
-            val targetCount = if (remainder == 0) {
-                base
-            } else {
-                // If fewerSet specified, those get `base` and others get `base + 1`
-                val getsExtra = if (fewerSet.isNotEmpty()) player.id !in fewerSet else true
-                if (getsExtra) base + 1 else base
-            }
-            player to targetCount
-        }
 
         // Balance exact sum to pool.size to preserve 112-card invariant.
         // Iterate in shuffled order when assigning fallback extras so neither activator nor seat 0 is favored.
@@ -1768,7 +1808,7 @@ object ArcanaGameEngine {
             player.copy(hand = newHand)
         }
 
-        val after = state.copy(
+        var after = state.copy(
             players = dealtPlayers,
             pendingProcedure = null,
             phase = GamePhase.PLAYING,
@@ -1781,7 +1821,79 @@ object ArcanaGameEngine {
                 message = "Mezcla Imperfecta: $totalCards cartas repartidas entre $count jugadores (base $base, sobrantes $remainder)."
             )
         )
-        return checkVictoryOrAdvance(after, activatorId)
+
+        // Official safeguard: if any participant ends up with exactly 1 NON-NUMERIC card,
+        // draw one-by-one from the central deck until getting a numeric card (respecting cap of 4).
+        val safeguardNotes = mutableListOf<String>()
+        for (p in after.players) {
+            val currentPlayerState = after.players.find { it.id == p.id } ?: continue
+            if (currentPlayerState.hand.size == 1 && currentPlayerState.hand.first().kind != CardKind.NUMERIC) {
+                var drawnForGuard = 0
+                while (drawnForGuard < DeckFactory.MAX_NORMAL_DRAW - 1) {
+                    val live = after.players.find { it.id == p.id } ?: break
+                    if (live.hand.size >= DeckFactory.MAX_NORMAL_DRAW) break
+                    if (live.hand.any { it.kind == CardKind.NUMERIC }) break
+                    if (after.drawPile.isEmpty() && after.discardPile.size <= 1) break
+                    val beforeSize = live.hand.size
+                    after = drawCardsForPlayer(
+                        state = after,
+                        playerId = p.id,
+                        count = 1,
+                        category = EffectCategory.NEUTRAL,
+                        reason = "Mezcla Imperfecta (carta única no numérica)",
+                        triggerBloodBond = false,
+                        random = random,
+                        redirectApplied = true,
+                        finishOnEmptyDeck = false,
+                        epidemiaPropagated = true
+                    )
+                    val afterSize = after.players.find { it.id == p.id }?.hand?.size ?: beforeSize
+                    if (afterSize == beforeSize) break
+                    drawnForGuard++
+                }
+                if (drawnForGuard > 0) {
+                    safeguardNotes.add("${p.name} +$drawnForGuard")
+                }
+            }
+        }
+        if (safeguardNotes.isNotEmpty()) {
+            val note = "Regla de carta única no numérica: ${safeguardNotes.joinToString(", ")}."
+            after = after.copy(
+                lastEffectBanner = "Mezcla Imperfecta completada. $note",
+                history = after.history + HistoryEntry(
+                    id = nextId("h"),
+                    turnNumber = after.turnNumber,
+                    category = "INTERCAMBIO",
+                    actorName = "Mesa",
+                    message = note
+                )
+            )
+        }
+        val safeAfter = verifyIntegrityOrLog(state, after, "Mezcla Imperfecta")
+        return checkVictoryOrAdvance(safeAfter, activatorId)
+    }
+
+    /**
+     * Valida el invariante de 112 cartas únicas antes de consolidar un estado crítico.
+     * Si detecta duplicados o pérdidas, detiene la transición y registra el error sin corromper la partida.
+     */
+    fun verifyIntegrityOrLog(
+        previous: EnCasaGameState,
+        candidate: EnCasaGameState,
+        operationLabel: String
+    ): EnCasaGameState {
+        val report = DeckFactory.verifyInventory(candidate)
+        if (report.isValid) return candidate
+        return previous.copy(
+            lastEffectBanner = "Error de integridad en $operationLabel: operación bloqueada (${report.details}).",
+            history = previous.history + HistoryEntry(
+                id = nextId("h"),
+                turnNumber = previous.turnNumber,
+                category = "INTEGRIDAD",
+                actorName = "Sistema",
+                message = "Se detuvo $operationLabel para proteger las 112 cartas: ${report.details}."
+            )
+        )
     }
 
     fun resolveMaldicionDelMendigo(state: EnCasaGameState, targetPlayerId: String): EnCasaGameState {
@@ -1895,7 +2007,7 @@ object ArcanaGameEngine {
 
         if (isHit) {
             val working = drawCardsForPlayer(
-                state = state,
+                state = MatchRecordEngine.recordRouletteHit(state, effectiveTargetId),
                 playerId = effectiveTargetId,
                 count = 6,
                 category = EffectCategory.CASTIGO,
@@ -2333,12 +2445,16 @@ object ArcanaGameEngine {
         val summary = when {
             !aBetray && !bBetray -> {
                 working = drawCardsForPlayer(working, aId, 1, EffectCategory.CASTIGO, "Juicio Final")
-                working = drawCardsForPlayer(working, bId, 1, EffectCategory.CASTIGO, "Juicio Final")
+                if (working.phase != GamePhase.FINISHED) {
+                    working = drawCardsForPlayer(working, bId, 1, EffectCategory.CASTIGO, "Juicio Final")
+                }
                 "Ninguno delató: $aName y $bName reciben 1 carta cada uno."
             }
             aBetray && bBetray -> {
                 working = drawCardsForPlayer(working, aId, 6, EffectCategory.CASTIGO, "Juicio Final")
-                working = drawCardsForPlayer(working, bId, 6, EffectCategory.CASTIGO, "Juicio Final")
+                if (working.phase != GamePhase.FINISHED) {
+                    working = drawCardsForPlayer(working, bId, 6, EffectCategory.CASTIGO, "Juicio Final")
+                }
                 "Ambos delataron: $aName y $bName reciben 6 cartas cada uno."
             }
             aBetray -> {
@@ -2350,6 +2466,7 @@ object ArcanaGameEngine {
                 "$bName delató a $aName: $aName recibe 4 cartas."
             }
         }
+        if (working.phase == GamePhase.FINISHED) return working
         return working.copy(
             pendingProcedure = proc.copy(
                 secretChoices = updatedChoices,
@@ -2420,6 +2537,7 @@ object ArcanaGameEngine {
             val allAffected = proc.chainPassedPlayerIds + current.id
             var working = state
             for (pid in allAffected) {
+                if (working.phase == GamePhase.FINISHED) break
                 working = drawCardsForPlayer(
                     state = working,
                     playerId = pid,
@@ -2428,6 +2546,7 @@ object ArcanaGameEngine {
                     reason = "Golpe en Cadena (final ${proc.chainPenalty})"
                 )
             }
+            if (working.phase == GamePhase.FINISHED) return working
             val names = allAffected.mapNotNull { id -> state.players.find { it.id == id }?.name }.joinToString(", ")
             return working.copy(
                 pendingProcedure = proc.copy(
@@ -2598,7 +2717,7 @@ object ArcanaGameEngine {
         if (targetPlayerId == proc.activatorPlayerId) return state
         val target = state.players.find { it.id == targetPlayerId } ?: return state
         val after = if (hasDome(state, targetPlayerId)) {
-            state.copy(
+            MatchRecordEngine.recordProtectionBlocked(state, targetPlayerId).copy(
                 pendingProcedure = null,
                 phase = GamePhase.PLAYING,
                 lastEffectBanner = "Domo Impenetrable bloqueó Mala Fortuna en ${target.name}.",
@@ -2624,7 +2743,7 @@ object ArcanaGameEngine {
                 durationMode = DurationMode.SEQUENTIAL,
                 note = "Redirige +2 y Pierde Turno"
             )
-            state.copy(
+            MatchRecordEngine.recordNegativeEffectApplied(state, proc.activatorPlayerId, targetPlayerId).copy(
                 activeEffects = state.activeEffects + eff,
                 pendingProcedure = null,
                 phase = GamePhase.PLAYING,
@@ -2921,21 +3040,38 @@ object ArcanaGameEngine {
                     )
                 }
             }
-            return state.copy(
+            val withPeaks = MatchRecordEngine.syncHandPeaks(state)
+            val winCards = withPeaks.lastWinningCards.ifEmpty {
+                listOfNotNull(withPeaks.discardPile.lastOrNull())
+            }
+            val finishedBase = withPeaks.copy(
                 phase = GamePhase.FINISHED,
                 winnerId = actor.id,
                 finishReason = "${actor.name} jugó su última carta y ganó la partida.",
                 pendingProcedure = null,
-                history = state.history + HistoryEntry(
+                lastWinningCards = winCards,
+                history = withPeaks.history + HistoryEntry(
                     id = nextId("h"),
-                    turnNumber = state.turnNumber,
+                    turnNumber = withPeaks.turnNumber,
                     category = "VICTORIA",
                     actorName = actor.name,
                     message = "¡Ganó la partida!"
                 )
             )
+            val awards = if (finishedBase.winnerRecorded && finishedBase.matchAwards.isNotEmpty()) {
+                finishedBase.matchAwards
+            } else {
+                MatchRecordEngine.buildMatchAwards(finishedBase, setOf(actor.id))
+            }
+            return finishedBase.copy(
+                matchAwards = awards,
+                winnerRecorded = true
+            )
         }
-        return advanceToNextTurn(state, extraSkip = if (skipAlreadyApplied) 1 else 0)
+        return advanceToNextTurn(
+            MatchRecordEngine.syncHandPeaks(state),
+            extraSkip = if (skipAlreadyApplied) 1 else 0
+        )
     }
 
     fun advanceToNextTurn(state: EnCasaGameState, extraSkip: Int = 0): EnCasaGameState {
@@ -3001,7 +3137,8 @@ object ArcanaGameEngine {
             lockedCards = remainingLocks,
             recentlyExpired = expiredNow,
             awaitingEndTurnConfirmation = false,
-            beggarTransferPending = false
+            beggarTransferPending = false,
+            playerStats = MatchRecordEngine.recordTurnCompleted(state, justFinishedPlayerId).playerStats
         )
 
         if (expiredNow.isNotEmpty()) {

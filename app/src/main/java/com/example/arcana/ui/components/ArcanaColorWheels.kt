@@ -152,6 +152,7 @@ fun ColorSearchWheel(
             onSelect = onSelectColor,
             size = wheelSize,
             initialSelected = selectedColor,
+            showTransformingCard = true,
             confirmDelayMs = 0L,
             testTagPrefix = "color_search"
         )

@@ -82,164 +82,43 @@ fun EnCasaGameScreen(
         return
     }
 
-    // 2. Multi-stage Victory Ceremony & Match Finished Screen
+    // 2. Multi-stage Victory Ceremony & Match Finished Screen (shared with Online)
     if (game.phase == GamePhase.FINISHED) {
-        val winner = game.players.find { it.id == game.winnerId }
         val reducedMotion = uiState.gameSettings.reducedMotion || !uiState.gameSettings.animationsEnabled
-        var stage by remember(game.matchId) { mutableIntStateOf(if (reducedMotion) 2 else 0) }
-        LaunchedEffect(game.matchId, reducedMotion) {
-            if (!reducedMotion) {
-                kotlinx.coroutines.delay(650L)
-                stage = 1
-                kotlinx.coroutines.delay(850L)
-                stage = 2
+        val winnerIdx = game.players.indexOfFirst { it.id == game.winnerId }.coerceAtLeast(0)
+        val backdropViewer = game.players.getOrNull(winnerIdx) ?: game.players.firstOrNull()
+        com.example.arcana.ui.components.ArcanaVictoryCinematic(
+            game = game,
+            reducedMotion = reducedMotion,
+            inventoryNote = inventory.details,
+            primaryActionLabel = "MENÚ PRINCIPAL",
+            secondaryActionLabel = "NUEVA",
+            onPrimaryAction = { viewModel.navigateTo(AppDestination.Home) },
+            onSecondaryAction = { viewModel.navigateTo(AppDestination.SetupMatch) },
+            onShowHistory = { showHistory = true },
+            tableBackdrop = {
+                ArcanaTableView(
+                    title = "EN CASA · FIN",
+                    subtitle = game.finishReason.ifBlank { "Partida finalizada" },
+                    game = game,
+                    viewerPlayer = backdropViewer,
+                    anchorPlayerId = backdropViewer?.id,
+                    isViewerTurn = false,
+                    isInteractionLocked = true,
+                    reducedMotion = true,
+                    onBack = {},
+                    onPlayCards = {},
+                    onDrawCard = {},
+                    onPassTurn = {},
+                    onInspectSpecial = {}
+                )
             }
-        }
-        val glowAlpha by androidx.compose.animation.core.animateFloatAsState(
-            targetValue = if (stage >= 1) 1f else 0.25f,
-            animationSpec = androidx.compose.animation.core.tween(600),
-            label = "victory_glow"
         )
-        val badgeScale by androidx.compose.animation.core.animateFloatAsState(
-            targetValue = if (stage >= 1) 1f else 0.65f,
-            animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.58f, stiffness = 140f),
-            label = "victory_scale"
-        )
-        ArcanaBackground {
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Magical spotlight & rising golden rune particles
-                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(
-                        brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                            colors = listOf(AntiqueGoldBright.copy(alpha = 0.28f * glowAlpha), androidx.compose.ui.graphics.Color.Transparent),
-                            center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.28f),
-                            radius = size.minDimension * 0.65f
-                        )
-                    )
-                    if (stage >= 1 && !reducedMotion) {
-                        for (i in 0 until 18) {
-                            val angle = (i * 20.0) * Math.PI / 180.0
-                            val rad = size.minDimension * (0.20f + (i % 3) * 0.11f)
-                            val px = size.width / 2f + kotlin.math.cos(angle).toFloat() * rad
-                            val py = size.height * 0.28f + kotlin.math.sin(angle).toFloat() * rad * 0.7f
-                            drawCircle(
-                                color = if (i % 2 == 0) AntiqueGoldBright.copy(alpha = 0.55f * glowAlpha) else ArcaneViolet.copy(alpha = 0.45f * glowAlpha),
-                                radius = (3f + (i % 4) * 1.5f),
-                                center = androidx.compose.ui.geometry.Offset(px, py)
-                            )
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Spacer(Modifier.height(12.dp))
-                    Surface(
-                        color = ObsidianElevated.copy(alpha = 0.92f),
-                        shape = androidx.compose.foundation.shape.CircleShape,
-                        border = BorderStroke(2.5.dp, AntiqueGoldBright),
-                        modifier = Modifier
-                            .size((104 * badgeScale).dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.EmojiEvents, "Victoria", tint = AntiqueGoldBright, modifier = Modifier.size((56 * badgeScale).dp))
-                        }
-                    }
-                    Text(
-                        if (stage == 0) "ÚLTIMA CARTA…" else "¡VICTORIA!",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = AntiqueGoldBright,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        winner?.name ?: "Fin de partida",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = ArcaneShield,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(game.finishReason, color = ParchmentText, textAlign = TextAlign.Center)
-
-                    androidx.compose.animation.AnimatedVisibility(visible = stage >= 2) {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
-                            Surface(color = ObsidianSurface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, ObsidianCardBorder), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = if (game.finalScores.isNotEmpty()) "PUNTUACIÓN FINAL (MENOR SUMA GANA)" else "RESUMEN DE PARTICIPANTES",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = AntiqueGold
-                                    )
-                                    if (game.finalScores.isNotEmpty()) {
-                                        game.finalScores.forEach { score ->
-                                            Row(
-                                                Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = if (score.isWinner) "♛ ${score.playerName}" else score.playerName,
-                                                    color = if (score.isWinner) AntiqueGoldBright else ParchmentText,
-                                                    fontWeight = if (score.isWinner) FontWeight.ExtraBold else FontWeight.Normal
-                                                )
-                                                Text(
-                                                    text = "Suma: ${score.numericSum} (${score.numericCount} num. / ${score.totalCards} tot.)",
-                                                    color = if (score.isWinner) ArcaneShield else MutedAsh,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (score.isWinner) FontWeight.Bold else FontWeight.Normal
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        game.players.sortedBy { it.hand.size }.forEach { p ->
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text(p.name, color = ParchmentText)
-                                                Text("${p.hand.size} cartas", color = if (p.id == game.winnerId) ArcaneShield else MutedAsh)
-                                            }
-                                        }
-                                    }
-                                    HorizontalDivider(color = ObsidianCardBorder)
-                                    Text(inventory.details, color = MutedAsh, fontSize = 11.sp)
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedButton(onClick = { showHistory = true }, modifier = Modifier.weight(1f).height(50.dp)) {
-                                    Text("HISTORIAL", color = AntiqueGoldBright)
-                                }
-                                Button(
-                                    onClick = { viewModel.navigateTo(AppDestination.SetupMatch) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = ArcaneViolet, contentColor = ParchmentText),
-                                    modifier = Modifier.weight(1f).height(50.dp)
-                                ) {
-                                    Text("NUEVA", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Button(
-                                onClick = { viewModel.navigateTo(AppDestination.Home) },
-                                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                                modifier = Modifier.fillMaxWidth().height(50.dp)
-                            ) {
-                                Text("MENÚ PRINCIPAL", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    if (stage < 2) {
-                        TextButton(onClick = { stage = 2 }) {
-                            Text("VER RESUMEN", color = AntiqueGoldBright, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
         if (showHistory) {
             HistoryDialog(
                 history = game.history,
+                players = game.players,
+                matchAwards = game.matchAwards,
                 onDeleteEntry = { viewModel.deleteEnCasaHistoryEntry(it) },
                 onDismiss = { showHistory = false }
             )
@@ -332,6 +211,7 @@ fun EnCasaGameScreen(
         else -> "Elige jugador"
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     // Shared Dark-Fantasy Tabletop (identical to Online Mode!)
     ArcanaTableView(
         title = "EN CASA · T${game.turnNumber}",
@@ -495,6 +375,45 @@ fun EnCasaGameScreen(
         onUserInteract = { interactionEpoch++ }
     )
 
+    if (isAnyTableTargetSelect && validTableTargetIds != null && validTableTargetIds.isNotEmpty()) {
+        ArcanaQuickTargetBar(
+            prompt = tablePromptText,
+            players = game.players,
+            validTargetIds = validTableTargetIds,
+            selectedTargetIds = if (isJuicioStep0TableSelect) juicioTableSelection.toSet() else emptySet(),
+            confirmText = if (isJuicioStep0TableSelect && juicioTableSelection.size == 2) "CONFIRMAR SELECCIÓN" else null,
+            onConfirm = if (isJuicioStep0TableSelect && juicioTableSelection.size == 2) {
+                { viewModel.selectJuicioPlayers(juicioTableSelection[0], juicioTableSelection[1]) }
+            } else null,
+            onSelectTarget = { targetId ->
+                when {
+                    isOjoStep0TableSelect -> viewModel.selectOjoTarget(targetId)
+                    isVinculoTableSelect -> viewModel.resolveVinculo(targetId)
+                    isBajoCeroTableSelect -> viewModel.resolveBajoCero(targetId)
+                    isMendigoTableSelect -> viewModel.resolveMendigo(targetId)
+                    isMalaFortunaTableSelect -> viewModel.resolveMalaFortuna(targetId)
+                    isCadenasTableSelect -> viewModel.selectCadenasTarget(targetId)
+                    isElMasAmadoTableSelect -> procResponder?.id?.let { viewModel.submitElMasAmadoVote(it, targetId) }
+                    isJuicioStep0TableSelect -> {
+                        juicioTableSelection = if (targetId in juicioTableSelection) {
+                            juicioTableSelection - targetId
+                        } else if (juicioTableSelection.size < 2) {
+                            juicioTableSelection + targetId
+                        } else {
+                            juicioTableSelection.drop(1) + targetId
+                        }
+                    }
+                    else -> viewModel.selectBusquedaTarget(targetId)
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp)
+        )
+    }
+    }
+
     // Mandatory Procedure Overlay:
     // - Hidden during active Ojo de Senu eagle scout or Búsqueda Colorida search/step-1 table select
     // - EL_ULTIMO ¡UNO! button is ALWAYS live & fair immediately!
@@ -518,58 +437,28 @@ fun EnCasaGameScreen(
         )
     }
 
-    // Beggar Curse Transfer / Deck-Draw Dialog
+    // Shared Beggar Curse Transfer / Deck-Draw Dialog (identical to Online Mode!)
     if (showBeggarPicker && currentPlayer != null) {
         val donors = ArcanaGameEngine.beggarEligibleDonors(game, currentPlayer.id)
         val canDrawFromDeck = ArcanaGameEngine.canBeggarDrawFromDeck(game, currentPlayer.id)
-        val atCap = currentPlayer.hand.size >= 4
-        AlertDialog(
-            onDismissRequest = { showBeggarPicker = false },
-            containerColor = ObsidianElevated,
-            title = { Text("Mendigo (${currentPlayer.hand.size}/4)", color = ArcaneAmber) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (atCap) {
-                        Text(
-                            "Límite 4/4 cartas.",
-                            color = ArcaneCrimson,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    } else {
-                        Text(
-                            if (canDrawFromDeck) "Roba o pide 1 carta:" else "Pide 1 carta:",
-                            color = ParchmentText,
-                            fontSize = 13.sp
-                        )
-                        if (canDrawFromDeck) {
-                            Button(
-                                onClick = {
-                                    viewModel.beggarDrawFromDeck(1)
-                                    showBeggarPicker = false
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("beggar_draw_deck_button")
-                            ) {
-                                Text("ROBAR (${currentPlayer.hand.size}/4)", fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-                        donors.forEach { d ->
-                            Button(
-                                onClick = {
-                                    val givenCard = d.hand.lastOrNull { !game.isCardLocked(it.id) } ?: return@Button
-                                    viewModel.resolveBeggarTransfer(d.id, givenCard.id)
-                                    showBeggarPicker = false
-                                },
-                                modifier = Modifier.fillMaxWidth().height(48.dp)
-                            ) {
-                                Text("${d.name} (${d.hand.size} cartas)")
-                            }
-                        }
-                    }
-                }
+        ArcanaBeggarDialog(
+            currentHandSize = currentPlayer.hand.size,
+            donors = donors,
+            allPlayers = game.players,
+            canDrawFromDeck = canDrawFromDeck,
+            donorCardCount = { d -> d.hand.count { !game.isCardLocked(it.id) } },
+            onDrawFromDeck = {
+                viewModel.beggarDrawFromDeck(1)
+                showBeggarPicker = false
             },
-            confirmButton = { TextButton(onClick = { showBeggarPicker = false }) { Text("CERRAR", color = AntiqueGoldBright) } }
+            onSelectDonor = { d ->
+                val givenCard = d.hand.lastOrNull { !game.isCardLocked(it.id) }
+                if (givenCard != null) {
+                    viewModel.resolveBeggarTransfer(d.id, givenCard.id)
+                }
+                showBeggarPicker = false
+            },
+            onDismiss = { showBeggarPicker = false }
         )
     }
 
@@ -584,6 +473,8 @@ fun EnCasaGameScreen(
     if (showHistory) {
         HistoryDialog(
             history = game.history,
+            players = game.players,
+            matchAwards = game.matchAwards,
             onDeleteEntry = { viewModel.deleteEnCasaHistoryEntry(it) },
             onDismiss = { showHistory = false }
         )
@@ -640,18 +531,38 @@ fun EnCasaGameScreen(
 @Composable
 fun HistoryDialog(
     history: List<HistoryEntry>,
+    players: List<Player> = emptyList(),
+    matchAwards: List<MatchAward> = emptyList(),
     onDeleteEntry: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = historial, 1 = registro de partida
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = ObsidianElevated,
         title = {
-            Column {
-                Text("HISTORIAL DE PARTIDA", style = MaterialTheme.typography.titleLarge, color = AntiqueGoldBright)
-                if (onDeleteEntry != null && history.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (selectedTab == 1) "REGISTRO DE LA PARTIDA" else "HISTORIAL DE PARTIDA",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = AntiqueGoldBright
+                )
+                if (matchAwards.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            label = { Text("HISTORIAL", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        )
+                        FilterChip(
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            label = { Text("PREMIOS", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        )
+                    }
+                } else if (onDeleteEntry != null && history.isNotEmpty()) {
                     Text(
                         "Mantén pulsado un registro para eliminarlo.",
                         color = MutedAsh,
@@ -661,7 +572,16 @@ fun HistoryDialog(
             }
         },
         text = {
-            if (history.isEmpty()) {
+            if (selectedTab == 1 && matchAwards.isNotEmpty()) {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    item {
+                        com.example.arcana.ui.components.MatchRecordSection(awards = matchAwards)
+                    }
+                }
+            } else if (history.isEmpty()) {
                 Text("No hay registros aún.", color = MutedAsh, fontSize = 13.sp)
             } else {
                 LazyColumn(
@@ -669,6 +589,13 @@ fun HistoryDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(history.reversed(), key = { it.id }) { h ->
+                        val actorIdx = players.indexOfFirst {
+                            it.name.equals(h.actorName, ignoreCase = true)
+                        }
+                        val actor = players.getOrNull(actorIdx)
+                        val actorChar = if (actor != null) {
+                            ArcanaCharacters.resolve(actor.characterId, actorIdx.coerceAtLeast(0))
+                        } else null
                         Surface(
                             color = ObsidianSurface,
                             shape = RoundedCornerShape(10.dp),
@@ -683,12 +610,32 @@ fun HistoryDialog(
                                 )
                                 .testTag("history_entry_${h.id}")
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("T${h.turnNumber} · ${h.category}", color = AntiqueGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                    Text(h.actorName, color = ArcaneShield, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (actorChar != null) {
+                                    com.example.arcana.ui.components.CharacterPortraitBox(
+                                        character = actorChar,
+                                        selected = false,
+                                        modifier = Modifier.size(34.dp)
+                                    )
                                 }
-                                Text(h.message, color = ParchmentText, fontSize = 12.sp)
+                                Column(Modifier.weight(1f)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("T${h.turnNumber} · ${h.category}", color = AntiqueGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (actorChar != null) "${h.actorName} (${actorChar.defaultName})" else h.actorName,
+                                            color = actorChar?.glow ?: ArcaneShield,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(h.message, color = ParchmentText, fontSize = 12.sp)
+                                }
                             }
                         }
                     }

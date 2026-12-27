@@ -54,6 +54,17 @@ data class ArcanaUiState(
     val enCasaUndoCount: Int = 0,
     val toolState: ToolMatchState = ToolMatchState(),
     val toolUndoCount: Int = 0,
+    // Persistent Solo Herramienta wizard draft (survives skill selection navigation!)
+    val toolDraftMatchName: String = "Mesa de hoy",
+    val toolDraftDirection: TurnDirection = TurnDirection.CLOCKWISE,
+    val toolDraftSkillMethod: String = "ALEATORIAS",
+    val toolWizardStep: Int = 0,
+    val toolDraftPlayers: List<Player> = listOf(
+        Player(id = "tp_1", name = "Jugador 1", type = PlayerType.HUMAN, characterId = ArcanaCharacters.resolve(null, 0).id),
+        Player(id = "tp_2", name = "Jugador 2", type = PlayerType.HUMAN, characterId = ArcanaCharacters.resolve(null, 1).id),
+        Player(id = "tp_3", name = "Jugador 3", type = PlayerType.HUMAN, characterId = ArcanaCharacters.resolve(null, 2).id),
+        Player(id = "tp_4", name = "Jugador 4", type = PlayerType.HUMAN, characterId = ArcanaCharacters.resolve(null, 3).id)
+    ),
     // Saved session summaries
     val hasSavedEnCasa: Boolean = false,
     val savedEnCasaLabel: String = "",
@@ -545,7 +556,7 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                 players = curr.players,
                 anchorIdx = anchorIdx
             ).let { pres ->
-                if (reduced) pres.copy(durationMs = 1500L) else pres
+                pres.copy(durationMs = if (reduced) 1700L else 2800L)
             }
         } else null
 
@@ -1428,7 +1439,7 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
         if (state.selectionOrigin == SelectionOrigin.SOLO_TOOL) {
             val updatedTool = state.toolState.copy(selectedSkillSlots = state.confirmedMatchSkills)
             saveToolInternal(updatedTool, pushUndo = true)
-            _uiState.update { it.copy(destination = AppDestination.SoloTool) }
+            _uiState.update { it.copy(destination = AppDestination.SoloTool, toolWizardStep = 2) }
             audio.play(ArcanaSfx.CONFIRM)
         } else {
             launchEnCasaGame()
@@ -1792,6 +1803,16 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
     fun undoEnCasa() {
         if (enCasaUndoStack.isEmpty()) return
         val prev = enCasaUndoStack.removeLast()
+        val report = DeckFactory.verifyInventory(prev)
+        if (!report.isValid) {
+            _uiState.update {
+                it.copy(
+                    enCasaUndoCount = enCasaUndoStack.size,
+                    statusToast = "Deshacer bloqueado: ${report.details}"
+                )
+            }
+            return
+        }
         audio.play(ArcanaSfx.SELECT)
         _uiState.update { it.copy(enCasaState = prev, enCasaUndoCount = enCasaUndoStack.size) }
         persistEnCasa(prev)
@@ -1811,11 +1832,13 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
         val curr = st.enCasaState ?: return
         val gs = _uiState.value.gameSettings
         val player = curr.currentPlayer ?: return
-        val selected = player.hand.filter { it.id in cardIds }
-        if (selected.isEmpty()) return
+        // Preserve EXACT player tap/selection order!
+        val selected = cardIds.mapNotNull { id -> player.hand.firstOrNull { it.id == id } }
+        if (selected.size != cardIds.size || selected.isEmpty()) return
         val (valid, _) = ArcanaGameEngine.canChainCards(curr, player, selected)
         if (!valid) {
-            updateEnCasa({ ArcanaGameEngine.playCards(it, cardIds) }, ArcanaSfx.SELECT)
+            // Invalid or cancelled play: NEVER play throw sounds for unlaunched cards
+            updateEnCasa({ ArcanaGameEngine.playCards(it, cardIds) }, null)
             return
         }
         val lastCard = selected.last()
@@ -1831,7 +1854,23 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
             else -> ArcanaSfx.TABLE_HIT
         }
         if (!animsOn) {
-            updateEnCasa({ ArcanaGameEngine.playCards(it, cardIds) }, impactSfx)
+            playActionInFlight = true
+            viewModelScope.launch {
+                try {
+                    val beforeState = _uiState.value.enCasaState
+                    updateEnCasa({ ArcanaGameEngine.playCards(it, cardIds) }, null)
+                    val afterState = _uiState.value.enCasaState
+                    val didCommit = afterState != null && afterState != beforeState && afterState.discardPile.size > (beforeState?.discardPile?.size ?: 0)
+                    if (didCommit) {
+                        selected.forEachIndexed { idx, _ ->
+                            audio.play(if (idx == selected.lastIndex) impactSfx else ArcanaSfx.PLAY_CARD)
+                            if (idx < selected.lastIndex) delay(145L)
+                        }
+                    }
+                } finally {
+                    playActionInFlight = false
+                }
+            }
             return
         }
         val isSkipRedirectedByMf = isSkip && ArcanaGameEngine.malaFortunaTargetId(curr) != null
@@ -1839,6 +1878,8 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
         val skippedTarget = if (isSkip && !isSkipRedirectedByMf) {
             curr.players.getOrNull((curr.currentPlayerIndex + curr.direction.step() + nPlayers) % nPlayers)
         } else null
+        val staggerMs = 155L
+        val multiDurationMs = (gs.cardAnimMs + (selected.size - 1).coerceAtLeast(0) * staggerMs).coerceAtMost(1450L)
         emitVisualEvent(
             VisualEvent(
                 id = 0L,
@@ -1852,21 +1893,30 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                 targetId = skippedTarget?.id,
                 targetName = skippedTarget?.name.orEmpty(),
                 card = lastCard,
+                cards = selected,
                 color = lastCard.color,
                 direction = if (isReverse) curr.direction.reversed() else curr.direction,
                 label = if (selected.size > 1) "${selected.size}× ${lastCard.number}" else lastCard.displayTitle(),
                 durationMs = when {
                     isSkip && !isSkipRedirectedByMf -> 850L
                     isReverse -> 800L
-                    else -> gs.cardAnimMs
+                    else -> multiDurationMs
                 }
             )
         )
         playActionInFlight = true
         viewModelScope.launch {
             try {
-                delay((gs.cardAnimMs * 0.30f).toLong().coerceIn(80L, 200L))
-                updateEnCasa({ ArcanaGameEngine.playCards(it, cardIds) }, impactSfx)
+                // Play EXACTLY ONE sound per card actually launched, staggered naturally with card flight
+                selected.forEachIndexed { idx, _ ->
+                    if (idx == 0) {
+                        delay((gs.cardAnimMs * 0.22f).toLong().coerceIn(60L, 150L))
+                    } else {
+                        delay(staggerMs)
+                    }
+                    audio.play(if (idx == selected.lastIndex) impactSfx else ArcanaSfx.PLAY_CARD)
+                }
+                updateEnCasa({ ArcanaGameEngine.playCards(it, cardIds) }, null)
             } finally {
                 playActionInFlight = false
             }
@@ -2224,21 +2274,36 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                         val curr = _uiState.value.enCasaState ?: break
                         // Strict turn-order guard: re-evaluate immediately if state changed during delay
                         if (curr.phase != GamePhase.PLAYING || curr.currentPlayer?.id != active.id) continue
-                        var next = ArcanaBotEngine.performBotTurn(curr)
+                        // STRICT SEQUENTIAL STEP: bot either draws 1 card OR plays/passes — NEVER both at once!
+                        var next = ArcanaBotEngine.performBotTurnStep(curr)
                         if (next == curr) {
                             next = ArcanaGameEngine.passOrEndTurn(curr, forceSystemSkip = true)
                         }
                         _uiState.update { it.copy(isBotThinking = false, thinkingBotName = "") }
                         if (next == curr) break
 
-                        val playedCard = next.discardPile.lastOrNull()?.takeIf { next.discardPile.size > curr.discardPile.size }
+                        val discardAddedCount = (next.discardPile.size - curr.discardPile.size).coerceAtLeast(0)
+                        val playedCards = if (discardAddedCount > 0) next.discardPile.takeLast(discardAddedCount) else emptyList()
+                        val playedCard = playedCards.lastOrNull()
                         val drewCards = (next.players.firstOrNull { it.id == active.id }?.hand?.size ?: 0) - active.hand.size
                         val botSkipRedirected = playedCard?.kind == CardKind.SKIP && ArcanaGameEngine.malaFortunaTargetId(curr) != null
+                        val botSfx = when {
+                            next.phase == GamePhase.FINISHED -> ArcanaSfx.VICTORY
+                            playedCard?.kind == CardKind.SPECIAL -> playedCard.skillSlotNumber?.let { SkillId.fromSlot(it) }?.let { audio.sfxForSkill(it) } ?: ArcanaSfx.SKILL_ACTIVATE
+                            playedCard?.kind == CardKind.REVERSE -> ArcanaSfx.REVERSE
+                            playedCard?.kind == CardKind.SKIP -> ArcanaSfx.PENALTY
+                            playedCard != null -> ArcanaSfx.TABLE_HIT
+                            drewCards > 0 -> ArcanaSfx.DRAW
+                            else -> ArcanaSfx.SELECT
+                        }
+
                         if (playedCard != null) {
                             val nP = curr.players.size.coerceAtLeast(1)
                             val botSkippedTarget = if (playedCard.kind == CardKind.SKIP && !botSkipRedirected) {
                                 curr.players.getOrNull((curr.currentPlayerIndex + curr.direction.step() + nP) % nP)
                             } else null
+                            val staggerMs = 155L
+                            val multiDurationMs = (gs.cardAnimMs + (playedCards.size - 1).coerceAtLeast(0) * staggerMs).coerceAtMost(1450L)
                             emitVisualEvent(
                                 VisualEvent(
                                     id = 0L,
@@ -2252,32 +2317,36 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
                                     targetId = botSkippedTarget?.id,
                                     targetName = botSkippedTarget?.name.orEmpty(),
                                     card = playedCard,
+                                    cards = playedCards,
                                     color = playedCard.color,
                                     direction = next.direction,
-                                    label = playedCard.displayTitle(),
+                                    label = if (playedCards.size > 1) "${playedCards.size}× ${playedCard.number}" else playedCard.displayTitle(),
                                     durationMs = when {
                                         playedCard.kind == CardKind.SKIP && !botSkipRedirected -> 850L
                                         playedCard.kind == CardKind.REVERSE -> 800L
-                                        else -> gs.cardAnimMs
+                                        else -> multiDurationMs
                                     }
                                 )
                             )
+                            // Play one staggered sound per card actually launched by the bot
+                            playedCards.forEachIndexed { idx, _ ->
+                                audio.play(if (idx == playedCards.lastIndex) botSfx else ArcanaSfx.PLAY_CARD)
+                                if (idx < playedCards.lastIndex) delay(staggerMs)
+                            }
+                        } else if (drewCards > 0) {
+                            // Draw sound is played card-by-card inside handleStateTransitions -> enqueueSequentialCardDraws!
+                            // Only wait until draw animation & count update completely finish before next step.
+                        } else {
+                            audio.play(botSfx)
                         }
-
-                        val botSfx = when {
-                            next.phase == GamePhase.FINISHED -> ArcanaSfx.VICTORY
-                            playedCard?.kind == CardKind.SPECIAL -> playedCard.skillSlotNumber?.let { SkillId.fromSlot(it) }?.let { audio.sfxForSkill(it) } ?: ArcanaSfx.SKILL_ACTIVATE
-                            playedCard?.kind == CardKind.REVERSE -> ArcanaSfx.REVERSE
-                            playedCard?.kind == CardKind.SKIP -> ArcanaSfx.PENALTY
-                            playedCard != null -> ArcanaSfx.TABLE_HIT
-                            drewCards > 0 -> ArcanaSfx.DRAW
-                            else -> ArcanaSfx.SELECT
-                        }
-                        audio.play(botSfx)
                         handleStateTransitions(curr, next)
                         _uiState.update { it.copy(enCasaState = next) }
                         persistEnCasa(next)
                         startUnoRaceIfNeeded(next)
+                        // Strictly wait for any blocking draw or play animation to complete before bot evaluates next action!
+                        while (_uiState.value.animationPlaybackState == AnimationPlaybackState.BLOCKING) {
+                            delay(50L)
+                        }
                         continue
                     }
                     break
@@ -2450,5 +2519,87 @@ class ArcanaViewModel(application: Application) : AndroidViewModel(application) 
             st.copy(players = list, currentPlayerIndex = st.currentPlayerIndex.coerceIn(0, list.lastIndex)),
             sfx = ArcanaSfx.DISCARD
         )
+    }
+
+    // ---------------- SOLO HERRAMIENTA WIZARD DRAFT & TURN CONTROL ----------------
+
+    fun setToolWizardStep(step: Int) {
+        _uiState.update { it.copy(toolWizardStep = step.coerceIn(0, 2)) }
+    }
+
+    fun setToolDraftMatchName(name: String) {
+        _uiState.update { it.copy(toolDraftMatchName = name.take(36)) }
+    }
+
+    fun setToolDraftDirection(direction: TurnDirection) {
+        _uiState.update { it.copy(toolDraftDirection = direction) }
+    }
+
+    fun setToolDraftSkillMethod(method: String) {
+        _uiState.update { it.copy(toolDraftSkillMethod = method) }
+    }
+
+    fun setToolDraftPlayerCount(count: Int) {
+        val clamped = count.coerceIn(2, 8)
+        _uiState.update { state ->
+            val current = state.toolDraftPlayers
+            val updated = if (clamped <= current.size) {
+                current.take(clamped)
+            } else {
+                val added = (current.size until clamped).map { idx ->
+                    val usedIds = current.mapNotNull { it.characterId }.toSet()
+                    val fallbackChar = ArcanaCharacters.ALL.firstOrNull { it.id !in usedIds }
+                        ?: ArcanaCharacters.resolve(null, idx)
+                    Player(
+                        id = "tp_${idx + 1}",
+                        name = "Jugador ${idx + 1}",
+                        type = PlayerType.HUMAN,
+                        characterId = fallbackChar.id
+                    )
+                }
+                current + added
+            }
+            state.copy(toolDraftPlayers = updated)
+        }
+    }
+
+    fun updateToolDraftPlayerName(index: Int, name: String) {
+        _uiState.update { state ->
+            if (index !in state.toolDraftPlayers.indices) return@update state
+            val next = state.toolDraftPlayers.toMutableList()
+            next[index] = next[index].copy(name = name.take(24))
+            state.copy(toolDraftPlayers = next)
+        }
+    }
+
+    fun updateToolDraftPlayerCharacter(index: Int, characterId: String, updatedName: String? = null) {
+        _uiState.update { state ->
+            if (index !in state.toolDraftPlayers.indices) return@update state
+            val next = state.toolDraftPlayers.toMutableList()
+            val prev = next[index]
+            next[index] = prev.copy(
+                characterId = characterId,
+                name = updatedName?.trim()?.takeIf { it.isNotBlank() }?.take(24) ?: prev.name
+            )
+            state.copy(toolDraftPlayers = next)
+        }
+    }
+
+    fun toolFinishMyTurn(expectedTurnNumber: Int, expectedPlayerId: String) {
+        val current = _uiState.value.toolState
+        val next = ToolMatchEngine.finishMyTurn(current, expectedTurnNumber, expectedPlayerId)
+        if (next == current) return
+        saveToolInternal(next, sfx = ArcanaSfx.SELECT)
+    }
+
+    fun resetToolWizard() {
+        _uiState.update {
+            it.copy(
+                toolState = ToolMatchState(),
+                toolUndoCount = 0,
+                toolWizardStep = 0
+            )
+        }
+        toolUndoStack.clear()
     }
 }

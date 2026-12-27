@@ -20,12 +20,21 @@ object ToolMatchEngine {
         startingPlayerIndex: Int = 0
     ): ToolMatchState {
         require(players.size in 2..8) { "Registra entre 2 y 8 jugadores." }
-        val idx = startingPlayerIndex.coerceIn(0, players.lastIndex)
+        val sanitized = players.mapIndexed { i, p ->
+            val cleanName = p.name.trim().ifBlank { "Jugador ${i + 1}" }
+            val charId = p.characterId?.takeIf { it.isNotBlank() } ?: ArcanaCharacters.resolve(null, i).id
+            p.copy(
+                id = p.id.ifBlank { "tp_${i + 1}" },
+                name = cleanName,
+                characterId = charId
+            )
+        }
+        val idx = startingPlayerIndex.coerceIn(0, sanitized.lastIndex)
         return ToolMatchState(
-            matchName = name.ifBlank { "Partida Física" },
+            matchName = name.trim().ifBlank { "Partida Física" },
             isActive = true,
             isFinished = false,
-            players = players,
+            players = sanitized,
             selectedSkillSlots = selectedSkillSlots,
             currentPlayerIndex = idx,
             direction = direction,
@@ -36,8 +45,35 @@ object ToolMatchEngine {
                     turnNumber = 1,
                     category = "INICIO",
                     actorName = "Mesa Física",
-                    message = "Partida iniciada (${players.size} jugadores · ${direction.label}). Inicia ${players[idx].name}."
+                    message = "Partida iniciada (${sanitized.size} jugadores · ${direction.label}). Inicia ${sanitized[idx].name}."
                 )
+            )
+        )
+    }
+
+    /**
+     * Finaliza el turno actual únicamente si coincide el turno y el jugador activo esperados
+     * y no hay un procedimiento pendiente. Impide doble pulsación sobre el mismo turno.
+     */
+    fun finishMyTurn(
+        state: ToolMatchState,
+        expectedTurnNumber: Int,
+        expectedPlayerId: String
+    ): ToolMatchState {
+        if (!state.isActive || state.isFinished) return state
+        if (state.pendingProcedure != null) return state
+        val active = state.currentPlayer ?: return state
+        if (state.turnNumber != expectedTurnNumber || active.id != expectedPlayerId) return state
+        val advanced = stepTurn(state, forward = true)
+        val nextName = advanced.currentPlayer?.name ?: "Siguiente"
+        return advanced.copy(
+            lastResultBanner = "${active.name} terminó su turno. Ahora juega $nextName.",
+            history = advanced.history + HistoryEntry(
+                id = nextId("th"),
+                turnNumber = advanced.turnNumber,
+                category = "TURNO",
+                actorName = active.name,
+                message = "${active.name} finalizó su turno. Turno de $nextName."
             )
         )
     }
@@ -221,13 +257,15 @@ object ToolMatchEngine {
         }
         val activator = state.players.find { it.id == activatorPlayerId } ?: return state
 
+        val displayPos = SkillLibrary.displayPosition(state.selectedSkillSlots, skill.slotNumber)
+        val shownNum = if (displayPos > 0) displayPos else skill.slotNumber
         val withActivationLog = state.copy(
             history = state.history + HistoryEntry(
                 id = nextId("th"),
                 turnNumber = state.turnNumber,
                 category = "HABILIDAD",
                 actorName = activator.name,
-                message = "Activó #${skill.slotNumber} ${skill.name}."
+                message = "Activó #$shownNum ${skill.name}."
             )
         )
 

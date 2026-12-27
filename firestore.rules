@@ -54,6 +54,13 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 24 &&
         data.avatarColorIndex is int && data.avatarColorIndex >= 0 && data.avatarColorIndex <= 7 &&
+        (!('defaultCharacterId' in data) || (data.defaultCharacterId is string && data.defaultCharacterId.size() >= 1 && data.defaultCharacterId.size() <= 40)) &&
+        (!('portraitIndex' in data) || (data.portraitIndex is int && data.portraitIndex >= 0 && data.portraitIndex <= 7)) &&
+        (!('animationsEnabled' in data) || data.animationsEnabled is bool) &&
+        (!('reducedMotion' in data) || data.reducedMotion is bool) &&
+        (!('muted' in data) || data.muted is bool) &&
+        (!('sfxVolume' in data) || (data.sfxVolume is number && data.sfxVolume >= 0 && data.sfxVolume <= 1)) &&
+        (!('turnReminderVibrationEnabled' in data) || data.turnReminderVibrationEnabled is bool) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -86,7 +93,7 @@ service cloud.firestore {
         data.drawsThisTurn is int && data.drawsThisTurn >= 0 && data.drawsThisTurn <= 4 &&
         data.hasPlayedCardThisTurn is bool &&
         data.hasDrawnThisTurn is bool &&
-        data.discardTop is list && data.discardTop.size() <= 3 &&
+        data.discardTop is list && data.discardTop.size() <= 4 &&
         (data.discardTop.size() == 0 || data.discardTop[0] is map) &&
         data.drawPileCount is int && data.drawPileCount >= 0 && data.drawPileCount <= 112 &&
         data.selectedSkillSlots is list && data.selectedSkillSlots.size() <= 16 &&
@@ -103,6 +110,12 @@ service cloud.firestore {
         (!('deckRecycleCount' in data) || (data.deckRecycleCount is int && data.deckRecycleCount >= 0 && data.deckRecycleCount <= 10000)) &&
         (!('lockedCards' in data) || (data.lockedCards is list && data.lockedCards.size() <= 32)) &&
         (!('lastPresentationEvent' in data) || data.lastPresentationEvent == null || data.lastPresentationEvent is map) &&
+        (!('lastWinningCards' in data) || (data.lastWinningCards is list && data.lastWinningCards.size() <= 8)) &&
+        (!('matchAwards' in data) || (data.matchAwards is list && data.matchAwards.size() <= 8)) &&
+        (!('finalScores' in data) || (data.finalScores is list && data.finalScores.size() <= 8)) &&
+        (!('winnerRecorded' in data) || data.winnerRecorded is bool) &&
+        (!('history' in data) || (data.history is list && data.history.size() <= 40)) &&
+        (!('playerStats' in data) || (data.playerStats is map && data.playerStats.size() <= 8)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -118,7 +131,7 @@ service cloud.firestore {
 
     function isValidActionType(t) {
       return t in [
-        'PLAY_CARDS', 'NORMAL_DRAW', 'END_TURN', 'BEGGAR_TRANSFER',
+        'PLAY_CARDS', 'NORMAL_DRAW', 'END_TURN', 'BEGGAR_TRANSFER', 'BEGGAR_DRAW_DECK',
         'RESOLVE_COLOR_WHEEL', 'RESOLVE_VINCULO', 'RESOLVE_BUSQUEDA',
         'RESOLVE_ROTACION', 'RESOLVE_DIVIDE', 'SELECT_OJO_TARGET',
         'RESOLVE_OJO_EXCHANGE', 'RESOLVE_BAJO_CERO', 'SUBMIT_MALA_SELECCION_COLOR',
@@ -158,6 +171,20 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidCareerStats(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 1000000 &&
+        data.wins is int && data.wins >= 0 && data.wins <= data.gamesPlayed &&
+        data.losses is int && data.losses >= 0 && data.losses <= data.gamesPlayed &&
+        data.totalCardsPlayed is int && data.totalCardsPlayed >= 0 && data.totalCardsPlayed <= 10000000 &&
+        data.totalSkillsUsed is int && data.totalSkillsUsed >= 0 && data.totalSkillsUsed <= 10000000 &&
+        data.totalTurnsSurvived is int && data.totalTurnsSurvived >= 0 && data.totalTurnsSurvived <= 10000000 &&
+        data.recordedMatchIds is list && data.recordedMatchIds.size() <= 60 &&
+        data.recentMatches is list && data.recentMatches.size() <= 20 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- USER PROFILES ---
     match /users/{userId} {
       allow get, list: if isSignedIn() && request.auth.uid == userId;
@@ -167,7 +194,11 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         request.auth.uid == userId &&
         incoming().keys().hasAll(['userId', 'displayName', 'avatarColorIndex', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'displayName', 'avatarColorIndex', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'avatarColorIndex', 'defaultCharacterId',
+          'portraitIndex', 'animationsEnabled', 'reducedMotion', 'muted',
+          'sfxVolume', 'turnReminderVibrationEnabled', 'createdAt', 'updatedAt'
+        ]) &&
         isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -176,9 +207,50 @@ service cloud.firestore {
         request.auth.uid == userId &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarColorIndex', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'avatarColorIndex', 'defaultCharacterId',
+          'portraitIndex', 'animationsEnabled', 'reducedMotion', 'muted',
+          'sfxVolume', 'turnReminderVibrationEnabled', 'updatedAt'
+        ]);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      // --- PERMANENT ONLINE CAREER STATS (owner-only!) ---
+      match /career/{docId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          docId == 'summary' &&
+          request.auth.uid == userId &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll([
+            'userId', 'gamesPlayed', 'wins', 'losses',
+            'totalCardsPlayed', 'totalSkillsUsed', 'totalTurnsSurvived',
+            'recordedMatchIds', 'recentMatches', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'gamesPlayed', 'wins', 'losses',
+            'totalCardsPlayed', 'totalSkillsUsed', 'totalTurnsSurvived',
+            'recordedMatchIds', 'recentMatches', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidCareerStats(incoming());
+
+        allow update: if isSignedIn() &&
+          isValidId(userId) &&
+          docId == 'summary' &&
+          request.auth.uid == userId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'gamesPlayed', 'wins', 'losses',
+            'totalCardsPlayed', 'totalSkillsUsed', 'totalTurnsSurvived',
+            'recordedMatchIds', 'recentMatches', 'updatedAt'
+          ]) &&
+          isValidCareerStats(incoming());
+
+        allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      }
     }
 
     // --- ONLINE ROOMS ---
@@ -211,7 +283,8 @@ service cloud.firestore {
           'discardTop', 'drawPileCount', 'selectedSkillSlots', 'activeEffects',
           'pendingProcedurePublic', 'winnerId', 'finishReason', 'lastEffectBanner',
           'lastActionId', 'version', 'manualEndTurnMode', 'deckRecycleCount', 'lockedCards',
-          'lastPresentationEvent', 'createdAt', 'updatedAt'
+          'lastPresentationEvent', 'lastWinningCards', 'matchAwards', 'finalScores',
+          'winnerRecorded', 'history', 'playerStats', 'createdAt', 'updatedAt'
         ]);
 
       allow update: if isSignedIn() &&
@@ -247,7 +320,8 @@ service cloud.firestore {
               'discardTop', 'drawPileCount', 'selectedSkillSlots', 'activeEffects',
               'pendingProcedurePublic', 'winnerId', 'finishReason', 'lastEffectBanner',
               'lastActionId', 'version', 'manualEndTurnMode', 'deckRecycleCount', 'lockedCards',
-              'lastPresentationEvent', 'updatedAt'
+              'lastPresentationEvent', 'lastWinningCards', 'matchAwards', 'finalScores',
+              'winnerRecorded', 'history', 'playerStats', 'updatedAt'
             ]))
         );
 
@@ -328,6 +402,135 @@ service cloud.firestore {
           isValidId(stateId) &&
           isRoomHost(roomCode);
       }
+
+      // --- ROOM / MATCH CHAT (members only) ---
+      match /messages/{messageId} {
+        allow get, list: if isRoomMember(roomCode);
+        allow create: if isRoomMember(roomCode) &&
+          isValidId(messageId) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().senderName is string && incoming().senderName.size() >= 1 && incoming().senderName.size() <= 24 &&
+          incoming().senderCharacterId is string && incoming().senderCharacterId.size() >= 1 && incoming().senderCharacterId.size() <= 40 &&
+          incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 300 &&
+          isValidTimestamp(incoming().createdAt) &&
+          incoming().keys().hasAll(['senderUid', 'senderName', 'senderCharacterId', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly(['senderUid', 'senderName', 'senderCharacterId', 'text', 'createdAt']);
+        allow update, delete: if false;
+      }
+    }
+
+    // --- PUBLIC USER DIRECTORY & REAL PRESENCE ---
+    match /publicUsers/{userId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 24 &&
+        incoming().displayNameLower is string && incoming().displayNameLower.size() >= 1 && incoming().displayNameLower.size() <= 24 &&
+        incoming().avatarColorIndex is int && incoming().avatarColorIndex >= 0 && incoming().avatarColorIndex <= 7 &&
+        incoming().defaultCharacterId is string && incoming().defaultCharacterId.size() >= 1 && incoming().defaultCharacterId.size() <= 40 &&
+        incoming().presenceStatus in ['ONLINE', 'OFFLINE', 'IN_GAME', 'BUSY'] &&
+        (!('activeRoomCode' in incoming()) || incoming().activeRoomCode == null || isValidRoomCode(incoming().activeRoomCode)) &&
+        isValidTimestamp(incoming().lastActiveAt) &&
+        isValidTimestamp(incoming().updatedAt) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'displayNameLower', 'avatarColorIndex',
+          'defaultCharacterId', 'presenceStatus', 'activeRoomCode', 'lastActiveAt', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // --- FRIEND REQUESTS (deterministic pairId prevents duplicates) ---
+    match /friendRequests/{pairId} {
+      allow get: if isSignedIn() &&
+        isValidId(pairId) &&
+        (!exists(/databases/$(database)/documents/friendRequests/$(pairId)) ||
+         existing().fromUid == request.auth.uid ||
+         existing().toUid == request.auth.uid);
+      allow list: if isSignedIn() && (
+        resource.data.fromUid == request.auth.uid ||
+        resource.data.toUid == request.auth.uid
+      );
+      allow create: if isSignedIn() &&
+        isValidId(pairId) &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().toUid is string && incoming().toUid != request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().fromName is string && incoming().fromName.size() >= 1 && incoming().fromName.size() <= 24 &&
+        incoming().toName is string && incoming().toName.size() >= 1 && incoming().toName.size() <= 24 &&
+        isValidTimestamp(incoming().createdAt) &&
+        isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() &&
+        isValidId(pairId) &&
+        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid) &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().toUid == existing().toUid &&
+        incoming().status in ['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'] &&
+        isValidTimestamp(incoming().updatedAt);
+      allow delete: if isSignedIn() && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // --- FRIENDSHIPS ---
+    match /friendships/{pairId} {
+      allow get: if isSignedIn() &&
+        isValidId(pairId) &&
+        (!exists(/databases/$(database)/documents/friendships/$(pairId)) ||
+         request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if isSignedIn() &&
+        isValidId(pairId) &&
+        incoming().memberUids is list &&
+        incoming().memberUids.size() == 2 &&
+        request.auth.uid in incoming().memberUids &&
+        isValidTimestamp(incoming().createdAt);
+      allow delete: if isSignedIn() && request.auth.uid in existing().memberUids;
+    }
+
+    // --- GAME INVITATIONS (deterministic roomCode_toUid prevents duplicates) ---
+    match /gameInvitations/{inviteId} {
+      allow get: if isSignedIn() &&
+        isValidId(inviteId) &&
+        (!exists(/databases/$(database)/documents/gameInvitations/$(inviteId)) ||
+         existing().fromUid == request.auth.uid ||
+         existing().toUid == request.auth.uid);
+      allow list: if isSignedIn() && (
+        resource.data.fromUid == request.auth.uid ||
+        resource.data.toUid == request.auth.uid
+      );
+      allow create: if isSignedIn() &&
+        isValidId(inviteId) &&
+        isValidRoomCode(incoming().roomCode) &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().toUid is string && incoming().toUid != request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        isValidTimestamp(incoming().createdAt) &&
+        isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() &&
+        isValidId(inviteId) &&
+        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid) &&
+        incoming().status in ['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'] &&
+        isValidTimestamp(incoming().updatedAt);
+      allow delete: if isSignedIn() && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // --- PRIVATE 1:1 FRIEND CHATS ---
+    match /directChats/{chatId}/messages/{messageId} {
+      allow get, list: if isSignedIn() &&
+        exists(/databases/$(database)/documents/friendships/$(chatId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/friendships/$(chatId)).data.memberUids;
+      allow create: if isSignedIn() &&
+        isValidId(messageId) &&
+        exists(/databases/$(database)/documents/friendships/$(chatId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/friendships/$(chatId)).data.memberUids &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().senderName is string && incoming().senderName.size() >= 1 && incoming().senderName.size() <= 24 &&
+        incoming().senderCharacterId is string && incoming().senderCharacterId.size() >= 1 && incoming().senderCharacterId.size() <= 40 &&
+        incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 300 &&
+        isValidTimestamp(incoming().createdAt) &&
+        incoming().keys().hasAll(['senderUid', 'senderName', 'senderCharacterId', 'text', 'createdAt']) &&
+        incoming().keys().hasOnly(['senderUid', 'senderName', 'senderCharacterId', 'text', 'createdAt']);
+      allow update, delete: if false;
     }
   }
 }

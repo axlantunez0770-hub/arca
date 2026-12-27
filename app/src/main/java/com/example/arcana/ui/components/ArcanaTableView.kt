@@ -10,10 +10,17 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Coronavirus
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Thunderstorm
+import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -142,7 +149,9 @@ fun ArcanaTableView(
         if (hiddenHandCardIds.isEmpty()) viewerPlayer?.hand.orEmpty()
         else viewerPlayer?.hand.orEmpty().filterNot { it.id in hiddenHandCardIds }
     }
-    val selectedCards = remember(hand, selectedCardIds) { hand.filter { it.id in selectedCardIds } }
+    val selectedCards = remember(hand, selectedCardIds) {
+        selectedCardIds.mapNotNull { id -> hand.firstOrNull { it.id == id } }
+    }
     val (selectionValid, selectionErr) = remember(game, viewerPlayer, selectedCards) {
         if (viewerPlayer != null && selectedCards.isNotEmpty()) {
             ArcanaGameEngine.canChainCards(game, viewerPlayer, selectedCards)
@@ -645,7 +654,7 @@ fun ArcanaTableView(
                 )
             }
 
-            // Discard Pile — physical overlapping staircase of last 3 cards + active color infusion!
+            // Discard Pile — top card + 3 previous cards stacked underneath as a staircase!
             val lastThree = game.discardPile.takeLast(4)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -854,18 +863,18 @@ fun ArcanaTableView(
                                 val card = unlockedHand[idx]
                                 val isSelected = card.id in selectedCardIds
                                 val canPlaySolo = card.id in playableCardIds
-                                val canStartChain = card.kind == CardKind.NUMERIC &&
-                                    card.number != null &&
-                                    activeEffectsSnapshot.bannedColor != card.color &&
-                                    card.number in chainStarterNumbers
                                 val canChainMatch = firstSelectedNumeric != null &&
                                     card.kind == CardKind.NUMERIC &&
                                     card.number == firstSelectedNumeric &&
                                     activeEffectsSnapshot.bannedColor != card.color
+                                val hasSameNumberPlayableStarter = card.kind == CardKind.NUMERIC &&
+                                    card.number != null &&
+                                    activeEffectsSnapshot.bannedColor != card.color &&
+                                    card.number in chainStarterNumbers
                                 val isCompatible = when {
                                     !isViewerTurn -> true
                                     isSelected -> true
-                                    selectedCardIds.isEmpty() -> canPlaySolo || canStartChain
+                                    selectedCardIds.isEmpty() -> canPlaySolo
                                     else -> canChainMatch
                                 }
                                 // Gentle fan curve for authentic held-cards feel
@@ -892,8 +901,10 @@ fun ArcanaTableView(
                                             if (isSelected) {
                                                 selectedCardIds = selectedCardIds - card.id
                                             } else if (selectedCardIds.isEmpty()) {
-                                                if (canPlaySolo || canStartChain) {
+                                                if (canPlaySolo) {
                                                     selectedCardIds = listOf(card.id)
+                                                } else if (hasSameNumberPlayableStarter) {
+                                                    transientError = "Primero selecciona tu carta ${card.number} compatible con ${game.activeColor.label} o ${game.topDiscard?.displayTitle()}."
                                                 } else {
                                                     transientError = "No puedes jugar ${card.shortLabel()} sobre ${game.activeColor.label} / ${game.topDiscard?.displayTitle()}."
                                                 }
@@ -961,6 +972,8 @@ fun ArcanaTableView(
                             HeroRearMageBadge(
                                 isActive = isAnchorActive,
                                 hasDome = viewerHasDome,
+                                isFrozen = viewerIsFrozen,
+                                hasBond = viewerHasBond,
                                 characterId = viewerPlayer.characterId,
                                 idlePhaseProvider = if (reducedMotion || isPaused) null else activeAuraPulseProvider,
                                 onAvatarTap = if (onAvatarClick != null) {
@@ -1024,25 +1037,96 @@ fun ArcanaTableView(
                                     )
                                     .then(heroBadgeClick)
                             ) {
+                                val viewerCharacter = ArcanaCharacters.resolve(viewerPlayer.characterId, 0)
+                                val viewerSeatTheme = TavernSeatThemes.forRelativeSeat(0)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
-                                    Text(
-                                        text = viewerPlayer.name,
-                                        color = if (isAnchorActive || isSelfSelected) Color.White else ParchmentText,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(viewerSeatTheme.glow)
+                                            .border(0.8.dp, Color.White.copy(alpha = 0.7f), CircleShape)
                                     )
-                                    Text(
-                                        text = "$anchorCardCount",
-                                        color = if (anchorCardCount <= 2) ArcaneCrimson else AntiqueGoldBright,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
+                                    Column(modifier = Modifier.widthIn(max = 128.dp)) {
+                                        Text(
+                                            text = viewerPlayer.name,
+                                            color = if (isAnchorActive || isSelfSelected) Color.White else ParchmentText,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            lineHeight = 11.5.sp
+                                        )
+                                        Text(
+                                            text = viewerCharacter.defaultName,
+                                            color = viewerCharacter.glow.copy(alpha = 0.90f),
+                                            fontSize = 8.2.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            lineHeight = 9.sp
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                if (anchorCardCount <= 2) ArcaneCrimson.copy(alpha = 0.35f)
+                                                else Color(0x66000000)
+                                            )
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = "$anchorCardCount",
+                                            color = if (anchorCardCount <= 2) Color(0xFFFFB2C1) else AntiqueGoldBright,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                    if (viewerIsFrozen) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AcUnit,
+                                            contentDescription = "Congelado",
+                                            tint = Color(0xFF9BEAFF),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
+                                    if (viewerHasDome) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Shield,
+                                            contentDescription = "Cúpula de protección activa",
+                                            tint = Color(0xFF6AE4FF),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
+                                    if (viewerHasChains) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "Cadenas Perpetuas activas",
+                                            tint = Color(0xFFE0B46B),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
+                                    if (viewerHasEpidemia) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Coronavirus,
+                                            contentDescription = "Epidemia activa",
+                                            tint = Color(0xFF8FF07E),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
+                                    if (viewerHasBeggar) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VolunteerActivism,
+                                            contentDescription = "Maldición del Mendigo activa",
+                                            tint = Color(0xFFFFC168),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
                                     if (viewerHasBond) {
                                         BloodBondDnaMiniIcon(tint = ArcaneCrimson, size = 11.dp)
                                     }
@@ -1313,6 +1397,7 @@ fun ArcanaTableView(
                 presentation = presentation,
                 players = game.players,
                 seatCoords = seatCoords,
+                drawPileCenter = drawPileCenter,
                 skillAudio = skillAudio,
                 reducedMotion = reducedMotion
             )
@@ -1373,32 +1458,81 @@ fun ArcanaTableView(
             )
         }
 
-        // 9. FLOATING RIGHT-EDGE RED SKIP-TURN BUTTON (Ø) — appears ONLY when canEndTurn == true!
-        AnimatedVisibility(
-            visible = canEndTurnNow,
-            enter = slideInHorizontally(initialOffsetX = { it + 40 }) + fadeIn(),
-            exit = slideOutHorizontally(targetOffsetX = { it + 40 }) + fadeOut(),
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 6.dp)
-        ) {
-            Surface(
-                onClick = onPassTurn,
-                shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = 12.dp, bottomEnd = 12.dp),
-                color = Color(0xFF9E1B2B),
-                border = BorderStroke(2.dp, AntiqueGoldBright),
+        // 9. END TURN CONTROL — Large ~half-screen TERMINÉ MI TURNO button in manual mode, or floating PASAR button otherwise
+        var lastEndedTurnKey by remember { mutableStateOf<String?>(null) }
+        val currentTurnKey = "${game.turnNumber}_${viewerPlayer?.id.orEmpty()}"
+        val notYetEndedThisTurn = lastEndedTurnKey != currentTurnKey
+
+        if (game.manualEndTurnMode) {
+            AnimatedVisibility(
+                visible = canEndTurnNow && notYetEndedThisTurn,
+                enter = fadeIn(),
+                exit = fadeOut(),
                 modifier = Modifier
-                    .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = ArcaneCrimson, spotColor = ArcaneCrimson)
-                    .heightIn(min = 56.dp)
-                    .testTag("end_turn_skip_button")
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 148.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                Button(
+                    onClick = {
+                        if (lastEndedTurnKey != currentTurnKey) {
+                            lastEndedTurnKey = currentTurnKey
+                            onPassTurn()
+                        }
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ArcaneShield,
+                        contentColor = ObsidianNight
+                    ),
+                    border = BorderStroke(2.dp, AntiqueGoldBright),
+                    modifier = Modifier
+                        .fillMaxWidth(0.54f)
+                        .heightIn(min = 58.dp)
+                        .shadow(14.dp, RoundedCornerShape(18.dp), ambientColor = ArcaneShield, spotColor = ArcaneShield)
+                        .testTag("manual_finish_my_turn_button")
                 ) {
-                    Icon(Icons.Rounded.Block, contentDescription = "Pasar turno", tint = Color(0xFFFDF6E8), modifier = Modifier.size(26.dp))
-                    Text("PASAR", color = Color(0xFFFDF6E8), fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Terminé mi turno", modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "TERMINÉ MI TURNO",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            AnimatedVisibility(
+                visible = canEndTurnNow && notYetEndedThisTurn,
+                enter = slideInHorizontally(initialOffsetX = { it + 40 }) + fadeIn(),
+                exit = slideOutHorizontally(targetOffsetX = { it + 40 }) + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 6.dp)
+            ) {
+                Surface(
+                    onClick = {
+                        if (lastEndedTurnKey != currentTurnKey) {
+                            lastEndedTurnKey = currentTurnKey
+                            onPassTurn()
+                        }
+                    },
+                    shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = 12.dp, bottomEnd = 12.dp),
+                    color = Color(0xFF9E1B2B),
+                    border = BorderStroke(2.dp, AntiqueGoldBright),
+                    modifier = Modifier
+                        .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = ArcaneCrimson, spotColor = ArcaneCrimson)
+                        .heightIn(min = 56.dp)
+                        .testTag("end_turn_skip_button")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(Icons.Rounded.Block, contentDescription = "Pasar turno", tint = Color(0xFFFDF6E8), modifier = Modifier.size(26.dp))
+                        Text("PASAR", color = Color(0xFFFDF6E8), fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
+                    }
                 }
             }
         }

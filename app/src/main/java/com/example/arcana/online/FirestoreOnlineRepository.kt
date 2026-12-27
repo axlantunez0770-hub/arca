@@ -43,34 +43,132 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
 
     // ---------------- PROFILE ----------------
 
-    suspend fun upsertUserProfile(displayName: String, avatarColorIndex: Int): Result<Unit> {
+    suspend fun loadUserProfile(): Result<AccountProfile?> {
         var path = "users"
         return try {
             val uid = requireUserId()
-            val cleanName = displayName.trim().ifBlank { "Arcano" }.take(24)
             val ref = db.collection("users").document(uid)
             path = ref.path
             val snap = ref.get().await()
+            if (!snap.exists()) return Result.success(null)
+            val data = snap.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return Result.success(null)
+            val profile = AccountProfile(
+                displayName = (data["displayName"] as? String).orEmpty().take(24),
+                avatarColorIndex = ((data["avatarColorIndex"] as? Number)?.toInt() ?: 0).coerceIn(0, 7),
+                defaultCharacterId = (data["defaultCharacterId"] as? String)?.takeIf { it.isNotBlank() } ?: "hechicero_astral",
+                portraitIndex = ((data["portraitIndex"] as? Number)?.toInt() ?: 0).coerceIn(0, 7),
+                animationsEnabled = (data["animationsEnabled"] as? Boolean) ?: true,
+                reducedMotion = (data["reducedMotion"] as? Boolean) ?: false,
+                muted = (data["muted"] as? Boolean) ?: false,
+                sfxVolume = ((data["sfxVolume"] as? Number)?.toFloat() ?: 0.90f).coerceIn(0f, 1f),
+                turnReminderVibrationEnabled = (data["turnReminderVibrationEnabled"] as? Boolean) ?: true,
+                updatedAtMs = System.currentTimeMillis()
+            )
+            Result.success(profile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OpType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertUserProfile(profile: AccountProfile): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val cleanName = profile.displayName.trim().ifBlank { "Arcano" }.take(24)
+            val cleanCharId = profile.defaultCharacterId.trim().ifBlank { "hechicero_astral" }.take(40)
+            val ref = db.collection("users").document(uid)
+            path = ref.path
+            val snap = ref.get().await()
+            val fields = mapOf(
+                "displayName" to cleanName,
+                "avatarColorIndex" to profile.avatarColorIndex.coerceIn(0, 7),
+                "defaultCharacterId" to cleanCharId,
+                "portraitIndex" to profile.portraitIndex.coerceIn(0, 7),
+                "animationsEnabled" to profile.animationsEnabled,
+                "reducedMotion" to profile.reducedMotion,
+                "muted" to profile.muted,
+                "sfxVolume" to profile.sfxVolume.coerceIn(0f, 1f).toDouble(),
+                "turnReminderVibrationEnabled" to profile.turnReminderVibrationEnabled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
             if (snap.exists()) {
-                ref.update(
-                    mapOf(
-                        "displayName" to cleanName,
-                        "avatarColorIndex" to avatarColorIndex.coerceIn(0, 7),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                ref.update(fields).await()
             } else {
                 ref.set(
-                    mapOf(
+                    fields + mapOf(
                         "userId" to uid,
-                        "displayName" to cleanName,
-                        "avatarColorIndex" to avatarColorIndex.coerceIn(0, 7),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OpType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ---------------- CAREER STATS (PERMANENT ONLINE HISTORY) ----------------
+
+    suspend fun loadCareerStats(): Result<AccountCareerStats?> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("career").document("summary")
+            path = ref.path
+            val snap = ref.get().await()
+            if (!snap.exists()) return Result.success(null)
+            val data = snap.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return Result.success(null)
+            Result.success(AccountCareerStats.fromMap(data))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OpType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordCareerMatchResult(summary: CareerMatchSummary): Result<AccountCareerStats> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("career").document("summary")
+            path = ref.path
+            val result = db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                val existingStats = if (snap.exists()) {
+                    snap.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.let { AccountCareerStats.fromMap(it) }
+                        ?: AccountCareerStats()
+                } else {
+                    AccountCareerStats()
+                }
+                val updatedStats = existingStats.recordMatch(summary)
+                if (snap.exists()) {
+                    if (updatedStats !== existingStats) {
+                        tx.update(
+                            ref,
+                            updatedStats.toMap() + mapOf("updatedAt" to FieldValue.serverTimestamp())
+                        )
+                    }
+                } else {
+                    tx.set(
+                        ref,
+                        updatedStats.toMap() + mapOf(
+                            "userId" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                updatedStats
+            }.await()
+            Result.success(result)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -194,7 +292,8 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
     suspend fun createRoom(
         displayName: String,
         maxPlayers: Int,
-        avatarColorIndex: Int
+        avatarColorIndex: Int,
+        preferredCharacterId: String? = null
     ): Result<String> {
         var path = "onlineRooms"
         return try {
@@ -218,7 +317,7 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                         handCount = 0,
                         avatarColorIndex = avatarColorIndex.coerceIn(0, 7),
                         lastSeenMs = System.currentTimeMillis(),
-                        characterId = ArcanaCharacters.resolve(null, avatarColorIndex).id
+                        characterId = ArcanaCharacters.resolve(preferredCharacterId, avatarColorIndex).id
                     )
                     val payload = mapOf(
                         "roomCode" to candidate,
@@ -263,7 +362,8 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
     suspend fun joinRoom(
         rawCode: String,
         displayName: String,
-        avatarColorIndex: Int
+        avatarColorIndex: Int,
+        preferredCharacterId: String? = null
     ): Result<String> {
         val code = rawCode.trim()
         if (!code.matches(Regex("^[0-9]{5}$"))) {
@@ -309,6 +409,7 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
             val occupiedIds = room.players.mapIndexed { idx, s ->
                 ArcanaCharacters.resolve(s.characterId.ifBlank { null }, idx).id
             }
+            val preferred = preferredCharacterId?.takeIf { it.isNotBlank() && it !in occupiedIds && ArcanaCharacters.byId(it) != null }
             val newSeat = OnlineSeat(
                 id = uid,
                 uid = uid,
@@ -319,7 +420,7 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                 handCount = 0,
                 avatarColorIndex = avatarColorIndex.coerceIn(0, 7),
                 lastSeenMs = System.currentTimeMillis(),
-                characterId = ArcanaCharacters.firstAvailableId(occupiedIds)
+                characterId = preferred ?: ArcanaCharacters.firstAvailableId(occupiedIds)
             )
             docRef.update(
                 mapOf(
@@ -617,7 +718,7 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                 put("drawsThisTurn", state.drawsThisTurn.coerceIn(0, 4))
                 put("hasPlayedCardThisTurn", state.hasPlayedCardThisTurn)
                 put("hasDrawnThisTurn", state.hasDrawnThisTurn)
-                put("discardTop", state.discardPile.takeLast(3).map { cardToMap(it) })
+                put("discardTop", state.discardPile.takeLast(4).map { cardToMap(it) })
                 put("drawPileCount", state.drawPile.size.coerceIn(0, 112))
                 put("selectedSkillSlots", state.selectedSkillSlots.take(16))
                 put("activeEffects", state.activeEffects.take(32).map { effectToMap(it) })
@@ -630,6 +731,14 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                 put("manualEndTurnMode", state.manualEndTurnMode)
                 put("deckRecycleCount", state.deckRecycleCount.coerceIn(0, 10000))
                 put("lockedCards", state.lockedCards.take(32).map { lockedCardToMap(it) })
+                put("lastWinningCards", state.lastWinningCards.take(8).map { cardToMap(it) })
+                put("matchAwards", state.matchAwards.take(8).map { matchAwardToMap(it) })
+                put("finalScores", state.finalScores.take(8).map { finalScoreToMap(it) })
+                put("winnerRecorded", state.winnerRecorded)
+                put("history", state.history.takeLast(40).map { historyEntryToMap(it) })
+                if (state.phase == GamePhase.FINISHED && state.playerStats.isNotEmpty()) {
+                    put("playerStats", state.playerStats.entries.take(8).associate { it.key to playerStatsToMap(it.value) })
+                }
                 if (presentationEvent != null) {
                     put("lastPresentationEvent", presentationEvent.toMap())
                 }

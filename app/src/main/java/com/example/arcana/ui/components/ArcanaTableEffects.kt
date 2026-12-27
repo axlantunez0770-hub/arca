@@ -393,23 +393,28 @@ fun TableVisualEventOverlay(
             val liftPx = with(density) { 46.dp.toPx() }
             val halfW = with(density) { 26.dp.toPx() }
             val halfH = with(density) { 38.dp.toPx() }
+            val cardsToAnimate = event.cards.ifEmpty { listOfNotNull(event.card) }
             Box(modifier = Modifier.fillMaxSize()) {
-                event.card?.let { c ->
+                cardsToAnimate.forEachIndexed { idx, c ->
+                    val count = cardsToAnimate.size.coerceAtLeast(1)
+                    val span = if (count == 1) 1f else 0.56f
+                    val startAt = if (count == 1) 0f else (idx.toFloat() / (count - 1).coerceAtLeast(1)) * (1f - span)
                     ArcanaCardView(
                         card = c,
                         width = 52.dp,
                         height = 76.dp,
                         playable = true,
                         modifier = Modifier.graphicsLayer {
-                            val p = progress.value
-                            val arcLift = sin(p * PI).toFloat() * liftPx
-                            translationX = start.x + (end.x - start.x) * p - halfW
-                            translationY = start.y + (end.y - start.y) * p - arcLift - halfH
-                            rotationZ = (1f - p) * 28f
-                            val sc = 0.86f + sin(p * PI).toFloat() * 0.25f
+                            val localP = ((progress.value - startAt) / span).coerceIn(0f, 1f)
+                            val arcLift = sin(localP * PI).toFloat() * liftPx
+                            translationX = start.x + (end.x - start.x) * localP - halfW + (idx * 6f)
+                            translationY = start.y + (end.y - start.y) * localP - arcLift - halfH - (idx * 3f)
+                            rotationZ = (1f - localP) * (24f + idx * 5f)
+                            val sc = 0.86f + sin(localP * PI).toFloat() * 0.25f
                             scaleX = sc
                             scaleY = sc
-                            shadowElevation = 10f
+                            shadowElevation = 10f + idx * 2f
+                            alpha = if (progress.value < startAt) 0f else 1f
                         }
                     )
                 }

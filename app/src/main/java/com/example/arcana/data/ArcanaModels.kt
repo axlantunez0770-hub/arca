@@ -362,6 +362,14 @@ data class EnCasaGameState(
     val lockedCards: List<LockedCardState> = emptyList(),
     // Number of times the discard pile has been recycled into drawPile (unlimited recycles)
     val deckRecycleCount: Int = 0,
+    // Last card(s) played by the winner (shown clearly in Phase 1 of Victory Cinematic)
+    val lastWinningCards: List<ArcanaCard> = emptyList(),
+    // Real live match statistics recorded during gameplay for REGISTRO DE LA PARTIDA
+    val playerStats: Map<String, PlayerMatchStats> = emptyMap(),
+    // Unique awards assigned once at match completion (never duplicated per participant)
+    val matchAwards: List<MatchAward> = emptyList(),
+    // Guard ensuring victory stats/awards are finalized exactly once per match
+    val winnerRecorded: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis()
 ) {
     val currentPlayer: Player?
@@ -544,6 +552,58 @@ data class PlayerScoreSummary(
     val isWinner: Boolean
 )
 
+@JsonClass(generateAdapter = true)
+data class PlayerMatchStats(
+    val playerId: String = "",
+    val cardsPlayed: Int = 0,
+    val cardsDrawn: Int = 0,
+    val penaltyCardsDrawn: Int = 0,
+    val attacksSent: Int = 0,
+    val attacksReceived: Int = 0,
+    val negativeEffectsReceived: Int = 0,
+    val specialCardsPlayed: Int = 0,
+    val protectionsBlocked: Int = 0,
+    val directionChanges: Int = 0,
+    val skipsSent: Int = 0,
+    val skipsReceived: Int = 0,
+    val turnsSurvived: Int = 0,
+    val validPlaysWithoutDraw: Int = 0,
+    val multiCardChainsPlayed: Int = 0,
+    val maxCardsInHand: Int = 0,
+    val timesLocked: Int = 0,
+    val rouletteHits: Int = 0,
+    val cardsTransferred: Int = 0,
+    val colorSearchesHit: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class MatchAward(
+    val playerId: String = "",
+    val playerName: String = "",
+    val characterId: String? = null,
+    val seatIndex: Int = 0,
+    val categoryId: String = "",
+    val title: String = "",
+    val description: String = "",
+    val statLabel: String = "",
+    val statValue: Int = 0,
+    val isWinner: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class AccountProfile(
+    val displayName: String = "",
+    val avatarColorIndex: Int = 0,
+    val defaultCharacterId: String = "hechicero_astral",
+    val portraitIndex: Int = 0,
+    val animationsEnabled: Boolean = true,
+    val reducedMotion: Boolean = false,
+    val muted: Boolean = false,
+    val sfxVolume: Float = 0.90f,
+    val turnReminderVibrationEnabled: Boolean = true,
+    val updatedAtMs: Long = 0L
+)
+
 enum class VisualEventType {
     CARD_PLAYED,
     CARD_DRAWN,
@@ -570,6 +630,7 @@ data class VisualEvent(
     val targetName: String = "",
     val amount: Int = 0,
     val card: ArcanaCard? = null,
+    val cards: List<ArcanaCard> = emptyList(),
     val color: CardColor? = null,
     val direction: TurnDirection? = null,
     val skillId: SkillId? = null,

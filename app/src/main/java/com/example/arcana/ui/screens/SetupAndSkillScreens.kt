@@ -481,12 +481,32 @@ fun SkillLibraryScreen(
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "#${slot.slotNumber.toString().padStart(2, '0')} · ${slot.name}",
-                                    color = if (slot.isReserved) MutedAsh else ParchmentText,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.5.sp
-                                )
+                                val displayPos = SkillLibrary.displayPosition(uiState.confirmedMatchSkills, slot.slotNumber)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (displayPos > 0) {
+                                        Surface(
+                                            color = AntiqueGold,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "$displayPos/16",
+                                                color = ObsidianNight,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = if (slot.isReserved) "Espacio reservado ${slot.slotNumber}" else slot.name,
+                                        color = if (slot.isReserved) MutedAsh else ParchmentText,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.5.sp
+                                    )
+                                }
                                 Text(
                                     text = if (slot.isReserved) "Espacio reservado vacío"
                                     else "${slot.confirmedColor?.label ?: "Sin color fijo"} · ${slot.durationLabel}${if (slot.hasColorChange) " · Cambio color" else ""}",
@@ -753,7 +773,7 @@ fun RandomizationCeremonyScreen(
                             }
                         }
                         Text(
-                            text = if (!rouletteSettled) "SELECCIONANDO…" else currentSkill.name.uppercase(),
+                            text = if (!rouletteSettled) "SELECCIONANDO…" else "$revealedCount. ${currentSkill.name.uppercase()}",
                             style = MaterialTheme.typography.headlineMedium,
                             color = if (!rouletteSettled) AntiqueGoldBright.copy(alpha = 0.85f) else AntiqueGoldBright,
                             textAlign = TextAlign.Center

@@ -8,10 +8,36 @@
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
         "displayName": { "type": "string", "description": "Player display name (1-24 chars)." },
         "avatarColorIndex": { "type": "integer", "description": "Preferred avatar accent index (0-7)." },
+        "defaultCharacterId": { "type": "string", "description": "Preferred default character ID for new matches." },
+        "portraitIndex": { "type": "integer", "description": "Preferred profile portrait accent index (0-7)." },
+        "animationsEnabled": { "type": "boolean", "description": "Whether table and skill animations are enabled." },
+        "reducedMotion": { "type": "boolean", "description": "Whether reduced motion mode is enabled." },
+        "muted": { "type": "boolean", "description": "Whether audio is muted." },
+        "sfxVolume": { "type": "number", "description": "Sound effects volume (0.0-1.0)." },
+        "turnReminderVibrationEnabled": { "type": "boolean", "description": "Whether turn reminder vibration is enabled." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
       "required": ["userId", "displayName", "avatarColorIndex", "createdAt", "updatedAt"]
+    },
+    "CareerStats": {
+      "title": "CareerStats",
+      "description": "Owner-only permanent online career statistics and recent finished match history.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "gamesPlayed": { "type": "integer", "description": "Total finished online matches." },
+        "wins": { "type": "integer", "description": "Total online victories." },
+        "losses": { "type": "integer", "description": "Total online losses." },
+        "totalCardsPlayed": { "type": "integer", "description": "Cumulative cards played across finished online matches." },
+        "totalSkillsUsed": { "type": "integer", "description": "Cumulative special/skill cards used." },
+        "totalTurnsSurvived": { "type": "integer", "description": "Cumulative turns survived." },
+        "recordedMatchIds": { "type": "array", "description": "Capped last 60 recorded match IDs for idempotency." },
+        "recentMatches": { "type": "array", "description": "Capped last 20 CareerMatchSummary records." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "gamesPlayed", "wins", "losses", "totalCardsPlayed", "totalSkillsUsed", "totalTurnsSurvived", "recordedMatchIds", "recentMatches", "createdAt", "updatedAt"]
     },
     "OnlineRoom": {
       "title": "OnlineRoom",
@@ -31,7 +57,7 @@
         "drawsThisTurn": { "type": "integer" },
         "hasPlayedCardThisTurn": { "type": "boolean" },
         "hasDrawnThisTurn": { "type": "boolean" },
-        "discardTop": { "type": "array", "description": "Last 3 public played cards." },
+        "discardTop": { "type": "array", "description": "Last 4 public played cards (top card + 3 beneath)." },
         "drawPileCount": { "type": "integer" },
         "selectedSkillSlots": { "type": "array", "description": "Up to 16 confirmed skill slot numbers." },
         "activeEffects": { "type": "array", "description": "Public active effects." },
@@ -42,6 +68,12 @@
         "lastActionId": { "type": "string" },
         "version": { "type": "integer" },
         "manualEndTurnMode": { "type": "boolean" },
+        "lastWinningCards": { "type": "array", "description": "Final winning card(s) played for the victory cinematic." },
+        "matchAwards": { "type": "array", "description": "Unique match awards for REGISTRO DE LA PARTIDA." },
+        "finalScores": { "type": "array", "description": "Final score breakdown per participant." },
+        "winnerRecorded": { "type": "boolean", "description": "Idempotency flag ensuring match outcome is recorded once." },
+        "history": { "type": "array", "description": "Capped last 40 public match history entries for REGISTRO DE LA PARTIDA." },
+        "playerStats": { "type": "object", "description": "Optional per-player match statistics published when the match finishes." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
@@ -94,6 +126,80 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["hostUid", "roomCode", "version", "stateData", "updatedAt"]
+    },
+    "PublicUser": {
+      "title": "PublicUser",
+      "description": "Public directory entry and real-time heartbeat presence for ARCANA social features.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "displayNameLower": { "type": "string" },
+        "avatarColorIndex": { "type": "integer" },
+        "defaultCharacterId": { "type": "string" },
+        "presenceStatus": { "type": "string", "enum": ["ONLINE", "OFFLINE", "IN_GAME", "BUSY"] },
+        "activeRoomCode": { "type": "string" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "displayNameLower", "avatarColorIndex", "defaultCharacterId", "presenceStatus", "lastActiveAt", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Deterministic friend request preventing duplicates (ID = sorted uidA_uidB).",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromCharacterId": { "type": "string" },
+        "toName": { "type": "string" },
+        "toCharacterId": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REJECTED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "fromName", "toName", "status", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Accepted mutual friendship (ID = sorted uidA_uidB).",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array" },
+        "profiles": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "createdAt"]
+    },
+    "GameInvitation": {
+      "title": "GameInvitation",
+      "description": "Room invitation preventing duplicates (ID = roomCode_toUid).",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string" },
+        "fromUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromCharacterId": { "type": "string" },
+        "toUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REJECTED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomCode", "fromUid", "toUid", "status", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Chat message used for both private friend chats and room/match chats.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderCharacterId": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "senderCharacterId", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -101,9 +207,37 @@
       "schema": "UserProfile",
       "description": "Authenticated user's own private profile."
     },
+    "/users/{userId}/career/{docId}": {
+      "schema": "CareerStats",
+      "description": "Owner-only permanent online career stats summary (docId = 'summary')."
+    },
+    "/publicUsers/{userId}": {
+      "schema": "PublicUser",
+      "description": "Public profile directory and real-time heartbeat presence."
+    },
+    "/friendRequests/{pairId}": {
+      "schema": "FriendRequest",
+      "description": "Pending and resolved friend requests with deterministic pair IDs."
+    },
+    "/friendships/{pairId}": {
+      "schema": "Friendship",
+      "description": "Mutual friendships between ARCANA accounts."
+    },
+    "/gameInvitations/{inviteId}": {
+      "schema": "GameInvitation",
+      "description": "Game room invitations with deterministic roomCode_toUid IDs."
+    },
+    "/directChats/{chatId}/messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Private 1:1 messages between confirmed friends."
+    },
     "/onlineRooms/{roomCode}": {
       "schema": "OnlineRoom",
       "description": "Public state of private 5-digit online rooms."
+    },
+    "/onlineRooms/{roomCode}/messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Room and match chat scoped strictly to room members."
     },
     "/onlineRooms/{roomCode}/privateHands/{playerUid}": {
       "schema": "PrivateHand",

@@ -795,6 +795,8 @@ fun TavernPlayerSeat(
 fun HeroRearMageBadge(
     isActive: Boolean,
     hasDome: Boolean = false,
+    isFrozen: Boolean = false,
+    hasBond: Boolean = false,
     characterId: String? = null,
     idlePhaseProvider: (() -> Float)? = null,
     onAvatarTap: (() -> Unit)? = null,
@@ -847,6 +849,20 @@ fun HeroRearMageBadge(
                 }
             }
     ) {
+        if (isFrozen || hasBond) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawNameplateEffectsOverlay(
+                    isFrozen = isFrozen,
+                    hasDome = false,
+                    hasBond = hasBond,
+                    hasChains = false,
+                    hasEpidemia = false,
+                    hasJinx = false,
+                    hasBeggar = false,
+                    pulse = activeAuraPulseProvider()
+                )
+            }
+        }
         if (hasDome) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawMagicalBlueDome(orbitDeg = shieldOrbitProvider())
