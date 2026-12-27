@@ -8,6 +8,7 @@ import com.example.arcana.audio.ArcanaSfx
 import com.example.arcana.data.*
 import com.example.arcana.engine.ArcanaBotEngine
 import com.example.arcana.engine.ArcanaGameEngine
+import com.example.arcana.engine.ArcanaPaceController
 import com.example.arcana.engine.SkillPresentationBuilder
 import com.example.arcana.engine.SkillSelectorEngine
 import kotlinx.coroutines.CancellationException
@@ -15,18 +16,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class OnlineUiState(
     val displayName: String = "",
     val avatarColorIndex: Int = 0,
-    val defaultCharacterId: String = "hechicero_astral",
-    val portraitIndex: Int = 0,
-    val animationsEnabled: Boolean = true,
-    val reducedMotion: Boolean = false,
-    val muted: Boolean = false,
-    val sfxVolume: Float = 0.90f,
-    val turnReminderVibrationEnabled: Boolean = true,
-    val isProfileSaving: Boolean = false,
     val maxPlayersToCreate: Int = 8,
     val joinCodeInput: String = "",
     val activeRoomCode: String? = null,
@@ -36,43 +31,29 @@ data class OnlineUiState(
     val activeSkillPresentation: SkillPresentationState? = null,
     val activeTurnTransfer: TurnTransferState? = null,
     val activeMezclaAnim: MezclaImperfectaAnimState? = null,
+    val activeReactions: Map<String, PlayerReactionEvent> = emptyMap(),
     val isBusy: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
-    val isConnected: Boolean = true,
-    val manualEndTurnDraft: Boolean = false,
-    val careerStats: AccountCareerStats = AccountCareerStats()
+    val isConnected: Boolean = true
 )
 
 class OnlineViewModel(
     context: Context,
     val selfUid: String,
     initialName: String,
-    private val audio: ArcanaAudio,
-    private val onSettingsChanged: ((AccountProfile) -> Unit)? = null
+    private val audio: ArcanaAudio
 ) : ViewModel() {
 
     private val repo = FirestoreOnlineRepository(context)
-    private val settingsRepo = GameSettingsRepository(context)
-    private val initialProfile = settingsRepo.loadAccountProfile()
-    private val initialSettings = settingsRepo.load()
-    private val initialCareerStats = settingsRepo.loadCareerStats()
-    private val resolvedInitialName = (initialProfile?.displayName?.takeIf { it.isNotBlank() }
-        ?: initialName.trim().takeIf { it.isNotBlank() }
-        ?: "Arcano").take(24)
-
+    private val settingsRepo = GameSettingsRepository(context.applicationContext)
+    private val savedInitialSettings = settingsRepo.load()
     private val _uiState = MutableStateFlow(
         OnlineUiState(
-            displayName = resolvedInitialName,
-            avatarColorIndex = initialProfile?.avatarColorIndex ?: 0,
-            defaultCharacterId = initialProfile?.defaultCharacterId?.ifBlank { "hechicero_astral" } ?: "hechicero_astral",
-            portraitIndex = initialProfile?.portraitIndex ?: 0,
-            animationsEnabled = initialProfile?.animationsEnabled ?: initialSettings.animationsEnabled,
-            reducedMotion = initialProfile?.reducedMotion ?: initialSettings.reducedMotion,
-            muted = initialProfile?.muted ?: initialSettings.muted,
-            sfxVolume = initialProfile?.sfxVolume ?: initialSettings.sfxVolume,
-            turnReminderVibrationEnabled = initialProfile?.turnReminderVibrationEnabled ?: initialSettings.turnReminderVibrationEnabled,
-            careerStats = initialCareerStats
+            displayName = savedInitialSettings.accountDisplayName.trim()
+                .ifBlank { initialName.trim() }
+                .ifBlank { ArcanaNames.randomUnique(emptyList()) }
+                .take(24)
         )
     )
     val uiState: StateFlow<OnlineUiState> = _uiState.asStateFlow()
@@ -85,47 +66,49 @@ class OnlineViewModel(
     private var turnTransferClearJob: Job? = null
     private var mezclaAnimClearJob: Job? = null
     private var hostEngineState: EnCasaGameState? = null
+    private val stateMutex = Mutex()
+    private var lastCommittedRoomSnapshot: OnlineRoomSnapshot? = null
+    private var isSubmittingAction = false
     private var presentationEventSeq = 0L
     private var lastSeenPresentationId = 0L
+    private var lastSeenReactionId = 0L
+    private var lastBotReactionMs = 0L
+    private val reactionClearJobs = mutableMapOf<String, Job>()
     private var blockingPresentationUntilMs = 0L
-    private var pausedAtRoomVersion: Int? = null
-    private var pausedAtTurnNumber: Int? = null
-    private val processedNonces = mutableSetOf<String>()
-    private val recordedVictoryRooms = mutableSetOf<String>()
+    private val processedNonces = LinkedHashSet<String>()
+
+    private fun recordProcessedNonce(nonce: String) {
+        if (nonce.isBlank()) return
+        processedNonces.remove(nonce)
+        processedNonces.add(nonce)
+        while (processedNonces.size > 500) {
+            val it = processedNonces.iterator()
+            if (it.hasNext()) {
+                it.next()
+                it.remove()
+            } else break
+        }
+    }
+
+    private fun latestRoomForCommit(fallback: OnlineRoomSnapshot): OnlineRoomSnapshot {
+        val last = lastCommittedRoomSnapshot
+        return if (last != null && last.roomCode == fallback.roomCode && last.version >= fallback.version) {
+            last
+        } else fallback
+    }
+
+    private fun markRoomCommitted(base: OnlineRoomSnapshot, state: EnCasaGameState, lastActionId: String?) {
+        lastCommittedRoomSnapshot = base.copy(
+            status = when (state.phase) {
+                GamePhase.FINISHED -> OnlineRoomStatus.FINISHED
+                else -> OnlineRoomStatus.PLAYING
+            },
+            version = base.version + 1,
+            lastActionId = lastActionId ?: base.lastActionId
+        )
+    }
 
     init {
-        viewModelScope.launch {
-            // Recupera el perfil guardado en la nube sin sobrescribir el nombre local si la nube está vacía
-            repo.loadUserProfile().onSuccess { remote ->
-                if (remote != null) {
-                    val merged = remote.copy(
-                        displayName = remote.displayName.trim().ifBlank { _uiState.value.displayName }.take(24)
-                    )
-                    settingsRepo.saveAccountProfile(merged)
-                    _uiState.update {
-                        it.copy(
-                            displayName = merged.displayName,
-                            avatarColorIndex = merged.avatarColorIndex,
-                            defaultCharacterId = merged.defaultCharacterId,
-                            portraitIndex = merged.portraitIndex,
-                            animationsEnabled = merged.animationsEnabled,
-                            reducedMotion = merged.reducedMotion,
-                            muted = merged.muted,
-                            sfxVolume = merged.sfxVolume,
-                            turnReminderVibrationEnabled = merged.turnReminderVibrationEnabled
-                        )
-                    }
-                    onSettingsChanged?.invoke(merged)
-                }
-            }
-            repo.loadCareerStats().onSuccess { remoteStats ->
-                if (remoteStats != null) {
-                    val merged = _uiState.value.careerStats.mergeWith(remoteStats)
-                    settingsRepo.saveCareerStats(merged)
-                    _uiState.update { it.copy(careerStats = merged) }
-                }
-            }
-        }
         viewModelScope.launch {
             repo.observeMyActiveRooms()
                 .catch { error ->
@@ -141,95 +124,16 @@ class OnlineViewModel(
         }
     }
 
-    private fun currentProfileFromState(st: OnlineUiState): AccountProfile = AccountProfile(
-        displayName = st.displayName.trim().ifBlank { "Arcano" }.take(24),
-        avatarColorIndex = st.avatarColorIndex.coerceIn(0, 7),
-        defaultCharacterId = st.defaultCharacterId.trim().ifBlank { "hechicero_astral" },
-        portraitIndex = st.portraitIndex.coerceIn(0, 7),
-        animationsEnabled = st.animationsEnabled,
-        reducedMotion = st.reducedMotion,
-        muted = st.muted,
-        sfxVolume = st.sfxVolume.coerceIn(0f, 1f),
-        turnReminderVibrationEnabled = st.turnReminderVibrationEnabled,
-        updatedAtMs = System.currentTimeMillis()
-    )
-
-    private fun persistLocalProfile(st: OnlineUiState): AccountProfile {
-        val profile = currentProfileFromState(st)
-        settingsRepo.saveAccountProfile(profile)
-        onSettingsChanged?.invoke(profile)
-        return profile
-    }
-
     fun updateDisplayName(name: String) {
-        val clean = name.take(24)
-        _uiState.update { it.copy(displayName = clean, errorMessage = null) }
-        persistLocalProfile(_uiState.value)
+        _uiState.update { it.copy(displayName = name.take(24), errorMessage = null) }
     }
 
     fun updateAvatarColor(index: Int) {
         _uiState.update { it.copy(avatarColorIndex = index.coerceIn(0, 7)) }
-        persistLocalProfile(_uiState.value)
-    }
-
-    fun updateDefaultCharacter(characterId: String) {
-        if (ArcanaCharacters.byId(characterId) == null) return
-        _uiState.update { it.copy(defaultCharacterId = characterId) }
-        persistLocalProfile(_uiState.value)
-    }
-
-    fun updatePortraitIndex(index: Int) {
-        _uiState.update { it.copy(portraitIndex = index.coerceIn(0, 7)) }
-        persistLocalProfile(_uiState.value)
-    }
-
-    fun updateVisualPreferences(animationsEnabled: Boolean? = null, reducedMotion: Boolean? = null) {
-        _uiState.update {
-            it.copy(
-                animationsEnabled = animationsEnabled ?: it.animationsEnabled,
-                reducedMotion = reducedMotion ?: it.reducedMotion
-            )
-        }
-        persistLocalProfile(_uiState.value)
-    }
-
-    fun updateAudioPreferences(muted: Boolean? = null, sfxVolume: Float? = null, vibrationEnabled: Boolean? = null) {
-        _uiState.update {
-            it.copy(
-                muted = muted ?: it.muted,
-                sfxVolume = sfxVolume?.coerceIn(0f, 1f) ?: it.sfxVolume,
-                turnReminderVibrationEnabled = vibrationEnabled ?: it.turnReminderVibrationEnabled
-            )
-        }
-        persistLocalProfile(_uiState.value)
-    }
-
-    fun saveProfileToCloud() {
-        val profile = persistLocalProfile(_uiState.value)
-        viewModelScope.launch {
-            _uiState.update { it.copy(isProfileSaving = true, errorMessage = null) }
-            repo.upsertUserProfile(profile)
-                .onSuccess {
-                    audio.play(ArcanaSfx.CONFIRM)
-                    _uiState.update { it.copy(isProfileSaving = false, infoMessage = "Perfil y preferencias guardados.") }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isProfileSaving = false,
-                            errorMessage = err.localizedMessage ?: "Guardado local listo; no se pudo sincronizar en la nube."
-                        )
-                    }
-                }
-        }
     }
 
     fun updateMaxPlayers(max: Int) {
         _uiState.update { it.copy(maxPlayersToCreate = max.coerceIn(2, 8)) }
-    }
-
-    fun updateManualEndTurnDraft(enabled: Boolean) {
-        _uiState.update { it.copy(manualEndTurnDraft = enabled) }
     }
 
     fun updateJoinCode(raw: String) {
@@ -245,39 +149,14 @@ class OnlineViewModel(
         _uiState.update { it.copy(infoMessage = null) }
     }
 
-    fun markPaused() {
-        val room = _uiState.value.room ?: return
-        pausedAtRoomVersion = room.version
-        pausedAtTurnNumber = room.turnNumber
-    }
-
-    fun onResumedFromBackground() {
-        val room = _uiState.value.room ?: run {
-            pausedAtRoomVersion = null
-            pausedAtTurnNumber = null
-            return
-        }
-        val prevVer = pausedAtRoomVersion
-        val prevTurn = pausedAtTurnNumber
-        pausedAtRoomVersion = null
-        pausedAtTurnNumber = null
-        if (prevVer != null && prevTurn != null && (room.version > prevVer || room.turnNumber > prevTurn)) {
-            _uiState.update {
-                it.copy(
-                    infoMessage = "Sincronizado: hubo cambios mientras estabas ausente (turno ${room.turnNumber})."
-                )
-            }
-        }
-    }
-
     fun createRoom() {
         val st = _uiState.value
         val name = st.displayName.trim().ifBlank { "Anfitrión" }
-        val profile = persistLocalProfile(st)
+        val preferredCharId = settingsRepo.load().accountCharacterId
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repo.upsertUserProfile(profile)
-            repo.createRoom(name, st.maxPlayersToCreate, st.avatarColorIndex, st.defaultCharacterId)
+            repo.upsertUserProfile(name, st.avatarColorIndex)
+            repo.createRoom(name, st.maxPlayersToCreate, st.avatarColorIndex, preferredCharId)
                 .onSuccess { code ->
                     audio.play(ArcanaSfx.CONFIRM)
                     _uiState.update { it.copy(isBusy = false, infoMessage = "Sala $code creada. Comparte el código.") }
@@ -293,11 +172,11 @@ class OnlineViewModel(
         val st = _uiState.value
         val code = (overrideCode ?: st.joinCodeInput).trim()
         val name = st.displayName.trim().ifBlank { "Jugador" }
-        val profile = persistLocalProfile(st)
+        val preferredCharId = settingsRepo.load().accountCharacterId
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repo.upsertUserProfile(profile)
-            repo.joinRoom(code, name, st.avatarColorIndex, st.defaultCharacterId)
+            repo.upsertUserProfile(name, st.avatarColorIndex)
+            repo.joinRoom(code, name, st.avatarColorIndex, preferredCharId)
                 .onSuccess { joinedCode ->
                     audio.play(ArcanaSfx.CONFIRM)
                     _uiState.update { it.copy(isBusy = false, joinCodeInput = "", infoMessage = "Conectado a la sala $joinedCode.") }
@@ -371,10 +250,7 @@ class OnlineViewModel(
         }
     }
 
-    fun startOnlineMatch(
-        manualEndTurn: Boolean = _uiState.value.manualEndTurnDraft,
-        customSkillSlots: List<Int> = emptyList()
-    ) {
+    fun startOnlineMatch(manualEndTurn: Boolean = false) {
         val room = _uiState.value.room ?: return
         if (room.hostUid != selfUid) return
         if (room.players.size < 2) {
@@ -383,43 +259,41 @@ class OnlineViewModel(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            val validCustom = customSkillSlots
-                .distinct()
-                .filter { slot -> SkillLibrary.bySlot(slot)?.let { !it.isReserved && it.enabled } == true }
-            val pickedSkills = if (validCustom.size == SkillLibrary.REQUIRED_MATCH_SKILLS) {
-                validCustom
-            } else {
-                SkillSelectorEngine.drawRandom16(SkillLibrary.officialSlots(), emptySet()).first
-            }
-            val players = room.players.mapIndexed { idx, seat ->
+            val (pickedSkills, _) = SkillSelectorEngine.drawRandom16(SkillLibrary.officialSlots(), emptySet())
+            val players = room.players.map { seat ->
                 Player(
                     id = seat.id,
                     name = seat.name,
                     type = if (seat.isBot) PlayerType.BOT else PlayerType.HUMAN,
                     difficulty = seat.difficulty,
                     isConnected = seat.connected,
-                    characterId = seat.characterId.ifBlank { ArcanaCharacters.resolve(null, idx).id }
+                    characterId = seat.characterId.ifBlank { null }
                 )
             }
+            val startingIdx = kotlin.random.Random.nextInt(players.size.coerceAtLeast(1))
+            val starterName = players.getOrNull(startingIdx)?.name ?: "Jugador 1"
             val started = ArcanaGameEngine.startNewGame(
                 playersInput = players,
                 selectedSkillSlots = pickedSkills,
-                startingPlayerIndex = 0,
+                startingPlayerIndex = startingIdx,
                 direction = TurnDirection.CLOCKWISE,
                 manualEndTurnMode = manualEndTurn
             ).copy(
                 phase = GamePhase.PLAYING,
-                handRevealedForCurrentPlayer = true
+                handRevealedForCurrentPlayer = true,
+                lastEffectBanner = "Sorteo inicial: empieza $starterName"
             )
-            hostEngineState = started
-            presentationEventSeq = 0L
-            lastSeenPresentationId = 0L
-            blockingPresentationUntilMs = 0L
-            processedNonces.clear()
-            repo.commitEngineState(room, started, lastActionId = "start")
+            val commitBase = latestRoomForCommit(room)
+            repo.commitEngineState(commitBase, started, lastActionId = "start")
                 .onSuccess {
+                    hostEngineState = started
+                    markRoomCommitted(commitBase, started, "start")
+                    presentationEventSeq = 0L
+                    lastSeenPresentationId = 0L
+                    blockingPresentationUntilMs = 0L
+                    processedNonces.clear()
                     audio.play(ArcanaSfx.SHUFFLE)
-                    _uiState.update { it.copy(isBusy = false, infoMessage = "¡Partida iniciada! ${DeckFactory.CARDS_PER_PLAYER} cartas repartidas.") }
+                    _uiState.update { it.copy(isBusy = false, infoMessage = "¡Partida iniciada! Sorteo: empieza $starterName.") }
                     scheduleHostBotsIfNeeded()
                 }
                 .onFailure { err ->
@@ -450,16 +324,11 @@ class OnlineViewModel(
                     val prevSnap = _uiState.value.room
                     val wasHost = prevSnap?.hostUid == selfUid
                     val isHostNow = snap.hostUid == selfUid
-                    _uiState.update { it.copy(room = snap, isConnected = true) }
-
-                    // Reproducir victoria y registrar historial permanente exactamente UNA vez por partida online finalizada
-                    if (snap.status == OnlineRoomStatus.FINISHED &&
-                        prevSnap?.status != OnlineRoomStatus.FINISHED &&
-                        recordedVictoryRooms.add("${snap.roomCode}_${snap.winnerId.orEmpty()}")
-                    ) {
-                        audio.play(ArcanaSfx.VICTORY)
-                        recordOnlineCareerMatch(snap)
+                    val lastComm = lastCommittedRoomSnapshot
+                    if (lastComm == null || lastComm.roomCode != snap.roomCode || snap.version >= lastComm.version) {
+                        lastCommittedRoomSnapshot = snap
                     }
+                    _uiState.update { it.copy(room = snap, isConnected = true) }
 
                     // Trigger authoritative online turn-transfer gate on seat change (with safe timeout clear)
                     val prevSeatId = prevSnap?.currentSeat?.id
@@ -572,6 +441,16 @@ class OnlineViewModel(
                         }
                     }
 
+                    // Consume synchronized reaction events (deduplicated, brief animated lifetime, max 1 per seat)
+                    val incomingReaction = snap.lastReaction
+                    if (incomingReaction != null && incomingReaction.id > lastSeenReactionId) {
+                        val ageMs = System.currentTimeMillis() - incomingReaction.timestampMs
+                        lastSeenReactionId = incomingReaction.id
+                        if (ageMs < BotReactionPolicy.REACTION_DURATION_MS + 4000L) {
+                            displayReaction(incomingReaction)
+                        }
+                    }
+
                     // Host coordinator listener (also handles seamless host transfer!)
                     if (isHostNow && (!wasHost || actionsJob == null)) {
                         attachHostCoordinator(snap)
@@ -623,136 +502,136 @@ class OnlineViewModel(
     }
 
     private suspend fun processActionAsHost(cmd: OnlineActionCommand) {
-        val room = _uiState.value.room ?: return
-        if (room.hostUid != selfUid) return
-        if (cmd.clientNonce in processedNonces) {
-            repo.markActionStatus(room.roomCode, cmd.id, "PROCESSED")
-            return
-        }
-        val curr = hostEngineState ?: run {
-            repo.loadHostEngineState(room.roomCode).getOrNull()?.also { hostEngineState = it }
-        } ?: return
+        if (cmd.status != "PENDING") return
+        val resultToFollow = stateMutex.withLock {
+            val room = _uiState.value.room ?: return@withLock false
+            if (room.hostUid != selfUid) return@withLock false
+            if (cmd.clientNonce in processedNonces) {
+                repo.markActionStatus(room.roomCode, cmd.id, "PROCESSED")
+                return@withLock false
+            }
+            val curr = hostEngineState ?: run {
+                repo.loadHostEngineState(room.roomCode).getOrNull()?.also { hostEngineState = it }
+            } ?: return@withLock false
 
-        val actorSeat = room.players.find { it.uid == cmd.actorUid } ?: run {
-            repo.markActionStatus(room.roomCode, cmd.id, "REJECTED", "Jugador no pertenece a la sala.")
-            return
-        }
+            if (curr.phase == GamePhase.FINISHED) {
+                repo.markActionStatus(room.roomCode, cmd.id, "REJECTED", "La partida ya finalizó.")
+                return@withLock false
+            }
 
-        val isTurnOwner = curr.currentPlayer?.id == actorSeat.id
-        val proc = curr.pendingProcedure
-        val isResponder = proc != null && (
-            proc.currentResponderId == actorSeat.id ||
-                (proc.revealReady && proc.activatorPlayerId == actorSeat.id) ||
-                (proc.type == PendingProcedureType.CHOOSE_COLOR_WHEEL && proc.activatorPlayerId == actorSeat.id)
-            )
+            val actorSeat = room.players.find { it.uid == cmd.actorUid } ?: run {
+                repo.markActionStatus(room.roomCode, cmd.id, "REJECTED", "Jugador no pertenece a la sala.")
+                return@withLock false
+            }
 
-        val nextState = when (cmd.actionType) {
-            OnlineActionType.PLAY_CARDS -> if (isTurnOwner) ArcanaGameEngine.playCards(curr, cmd.cardIds.orEmpty()) else curr
-            OnlineActionType.NORMAL_DRAW -> if (isTurnOwner) ArcanaGameEngine.normalDraw(curr, 1) else curr
-            OnlineActionType.END_TURN -> if (isTurnOwner) ArcanaGameEngine.passOrEndTurn(curr) else curr
-            OnlineActionType.BEGGAR_TRANSFER -> if (isTurnOwner && cmd.targetId != null) {
-                val requestedCardId = cmd.cardIds?.firstOrNull()
-                val donorHand = curr.players.find { it.id == cmd.targetId }?.hand.orEmpty()
-                val resolvedCardId = requestedCardId
-                    ?.takeIf { id -> donorHand.any { it.id == id && !curr.isCardLocked(it.id) } }
-                    ?: donorHand.lastOrNull { !curr.isCardLocked(it.id) }?.id
-                if (resolvedCardId != null) {
-                    ArcanaGameEngine.beggarReceiveCard(curr, cmd.targetId, resolvedCardId)
-                } else if (ArcanaGameEngine.canBeggarDrawFromDeck(curr, actorSeat.id)) {
-                    ArcanaGameEngine.beggarDrawFromDeck(curr, 1)
+            val isTurnOwner = curr.currentPlayer?.id == actorSeat.id
+            val isPlayingTurn = curr.phase == GamePhase.PLAYING && isTurnOwner
+            val proc = curr.pendingProcedure
+            val isResponder = proc != null && (
+                proc.currentResponderId == actorSeat.id ||
+                    (proc.revealReady && proc.activatorPlayerId == actorSeat.id) ||
+                    (proc.type == PendingProcedureType.CHOOSE_COLOR_WHEEL && proc.activatorPlayerId == actorSeat.id)
+                )
+            fun isProc(expected: PendingProcedureType): Boolean =
+                curr.phase == GamePhase.PROCEDURE_PAUSED && isResponder && proc?.type == expected
+
+            val nextState = when (cmd.actionType) {
+                OnlineActionType.PLAY_CARDS -> if (isPlayingTurn) ArcanaGameEngine.playCards(curr, cmd.cardIds.orEmpty()) else curr
+                OnlineActionType.NORMAL_DRAW -> if (isPlayingTurn) ArcanaGameEngine.normalDraw(curr, 1) else curr
+                OnlineActionType.END_TURN -> if (isPlayingTurn) ArcanaGameEngine.passOrEndTurn(curr) else curr
+                OnlineActionType.BEGGAR_TRANSFER -> if (isPlayingTurn && cmd.targetId != null && cmd.cardIds?.firstOrNull() != null) {
+                    ArcanaGameEngine.beggarReceiveCard(curr, cmd.targetId, cmd.cardIds.first())
                 } else curr
-            } else curr
-            OnlineActionType.BEGGAR_DRAW_DECK -> if (isTurnOwner) ArcanaGameEngine.beggarDrawFromDeck(curr, 1) else curr
-            OnlineActionType.RESOLVE_COLOR_WHEEL -> if (isResponder && cmd.color != null) ArcanaGameEngine.resolveColorWheel(curr, cmd.color) else curr
-            OnlineActionType.RESOLVE_VINCULO -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveVinculoDeSangre(curr, cmd.targetId) else curr
-            OnlineActionType.RESOLVE_BUSQUEDA -> if (isResponder && cmd.color != null && cmd.targetId != null) ArcanaGameEngine.resolveBusquedaColorida(curr, cmd.color, cmd.targetId) else curr
-            OnlineActionType.RESOLVE_ROTACION -> if (isResponder && cmd.direction != null) ArcanaGameEngine.resolveRotacionDeMazos(curr, cmd.direction) else curr
-            OnlineActionType.RESOLVE_DIVIDE -> if (isResponder) ArcanaGameEngine.resolveDivideYVenceras(curr, cmd.cardIds.orEmpty()) else curr
-            OnlineActionType.SELECT_OJO_TARGET -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.selectOjoDeSenuTarget(curr, cmd.targetId) else curr
-            OnlineActionType.RESOLVE_OJO_EXCHANGE -> if (isResponder) {
-                ArcanaGameEngine.resolveOjoDeSenuExchange(curr, listOfNotNull(cmd.targetId), cmd.cardIds.orEmpty())
-            } else curr
-            OnlineActionType.RESOLVE_BAJO_CERO -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveBajoCero(curr, cmd.targetId) else curr
-            OnlineActionType.SUBMIT_MALA_SELECCION_COLOR -> if (isResponder && cmd.color != null) ArcanaGameEngine.submitMalaSeleccionActivatorColor(curr, cmd.color) else curr
-            OnlineActionType.SUBMIT_MALA_SELECCION_CARD -> if (isResponder) ArcanaGameEngine.submitMalaSeleccionCard(curr, actorSeat.id, cmd.cardIds?.firstOrNull() ?: "NONE") else curr
-            OnlineActionType.RESOLVE_COLOR_PROHIBIDO -> if (isResponder && cmd.color != null) ArcanaGameEngine.resolveColorProhibido(curr, cmd.color) else curr
-            OnlineActionType.RESOLVE_MEZCLA -> if (isResponder) ArcanaGameEngine.resolveMezclaImperfecta(curr, actorSeat.id, cmd.cardIds.orEmpty()) else curr
-            OnlineActionType.RESOLVE_MENDIGO -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveMaldicionDelMendigo(curr, cmd.targetId) else curr
-            OnlineActionType.SET_ROULETTE_STARTER -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.setRouletteStarter(curr, cmd.targetId) else curr
-            OnlineActionType.FIRE_ROULETTE -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.fireRoulette(curr, cmd.targetId) else curr
-            OnlineActionType.RESOLVE_EL_ULTIMO -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveElUltimo(curr, cmd.targetId, cmd.secondTargetId) else curr
-            OnlineActionType.SUBMIT_QUIEN_DA_MAS -> if (isResponder) ArcanaGameEngine.submitQuienDaMas(curr, actorSeat.id, cmd.cardIds.orEmpty()) else curr
-            OnlineActionType.SUBMIT_MENTIRA_SETUP -> if (isResponder && cmd.targetId != null && cmd.color != null) ArcanaGameEngine.submitMentiraSetup(curr, cmd.targetId, cmd.color) else curr
-            OnlineActionType.SUBMIT_MENTIRA_CLAIM -> if (isResponder && cmd.flag != null) ArcanaGameEngine.submitMentiraClaim(curr, cmd.flag) else curr
-            OnlineActionType.RESOLVE_MENTIRA -> if (isResponder && cmd.flag != null) ArcanaGameEngine.resolveLaUltimaMentira(curr, cmd.flag) else curr
-            OnlineActionType.SELECT_JUICIO_PLAYERS -> if (isResponder && cmd.targetId != null && cmd.secondTargetId != null) ArcanaGameEngine.selectJuicioPlayers(curr, cmd.targetId, cmd.secondTargetId) else curr
-            OnlineActionType.SUBMIT_JUICIO_CHOICE -> if (isResponder && cmd.flag != null) ArcanaGameEngine.submitJuicioChoice(curr, actorSeat.id, cmd.flag) else curr
-            OnlineActionType.RESOLVE_DOMO -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveDomoImpenetrable(curr, cmd.targetId) else curr
-            OnlineActionType.START_GOLPE_CADENA -> if (isResponder && cmd.direction != null) ArcanaGameEngine.startGolpeEnCadena(curr, cmd.direction) else curr
-            OnlineActionType.STEP_GOLPE_CADENA -> if (isResponder && cmd.flag != null) ArcanaGameEngine.stepGolpeEnCadena(curr, cmd.flag) else curr
-            OnlineActionType.SUBMIT_EL_MAS_AMADO_VOTE -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.submitElMasAmadoVote(curr, actorSeat.id, cmd.targetId) else curr
-            OnlineActionType.RESOLVE_MALA_FORTUNA -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.resolveMalaFortuna(curr, cmd.targetId) else curr
-            OnlineActionType.SELECT_CADENAS_TARGET -> if (isResponder && cmd.targetId != null) ArcanaGameEngine.selectCadenasTarget(curr, cmd.targetId) else curr
-            OnlineActionType.RESOLVE_CADENAS_LOCK -> if (isResponder) ArcanaGameEngine.resolveCadenasPerpetuasLockCards(curr, cmd.cardIds.orEmpty()) else curr
-            OnlineActionType.SUBMIT_EQUILIBRIO_CHOICE -> if (isResponder) ArcanaGameEngine.submitEquilibrioPerfectoChoice(curr, actorSeat.id, cmd.cardIds.orEmpty()) else curr
-            OnlineActionType.ACK_PROCEDURE_REVEAL -> if (isResponder) ArcanaGameEngine.acknowledgeProcedureReveal(curr) else curr
-            OnlineActionType.REGISTER_UNO_RESPONSE -> if (proc != null && proc.type == PendingProcedureType.EL_ULTIMO) {
-                ArcanaGameEngine.registerUnoResponse(curr, actorSeat.id)
-            } else curr
-        }
+                OnlineActionType.RESOLVE_COLOR_WHEEL -> if (isProc(PendingProcedureType.CHOOSE_COLOR_WHEEL) && cmd.color != null) ArcanaGameEngine.resolveColorWheel(curr, cmd.color) else curr
+                OnlineActionType.RESOLVE_VINCULO -> if (isProc(PendingProcedureType.VINCULO_DE_SANGRE) && cmd.targetId != null) ArcanaGameEngine.resolveVinculoDeSangre(curr, cmd.targetId) else curr
+                OnlineActionType.RESOLVE_BUSQUEDA -> if (isProc(PendingProcedureType.BUSQUEDA_COLORIDA) && cmd.color != null && cmd.targetId != null) ArcanaGameEngine.resolveBusquedaColorida(curr, cmd.color, cmd.targetId) else curr
+                OnlineActionType.RESOLVE_ROTACION -> if (isProc(PendingProcedureType.ROTACION_DE_MAZOS) && cmd.direction != null) ArcanaGameEngine.resolveRotacionDeMazos(curr, cmd.direction) else curr
+                OnlineActionType.RESOLVE_DIVIDE -> if (isProc(PendingProcedureType.DIVIDE_Y_VENCERAS)) ArcanaGameEngine.resolveDivideYVenceras(curr, cmd.cardIds.orEmpty()) else curr
+                OnlineActionType.SELECT_OJO_TARGET -> if (isProc(PendingProcedureType.OJO_DE_SENU) && cmd.targetId != null) ArcanaGameEngine.selectOjoDeSenuTarget(curr, cmd.targetId) else curr
+                OnlineActionType.RESOLVE_OJO_EXCHANGE -> if (isProc(PendingProcedureType.OJO_DE_SENU)) {
+                    val giveIds = cmd.cardIds.orEmpty().distinct()
+                    val explicitStealIds = listOfNotNull(cmd.targetId, cmd.secondTargetId).distinct()
+                    val stealIds = if (explicitStealIds.isNotEmpty() || giveIds.isEmpty()) {
+                        explicitStealIds
+                    } else {
+                        // Online clients cannot view the target's private hand; select matching count blindly on host.
+                        val targetHand = curr.players.find { it.id == proc?.targetPlayerId }
+                            ?.hand
+                            ?.filterNot { curr.isCardLocked(it.id) }
+                            .orEmpty()
+                        if (targetHand.size >= giveIds.size) {
+                            targetHand.shuffled().take(giveIds.size).map { it.id }
+                        } else emptyList()
+                    }
+                    ArcanaGameEngine.resolveOjoDeSenuExchange(curr, stealIds, giveIds)
+                } else curr
+                OnlineActionType.RESOLVE_BAJO_CERO -> if (isProc(PendingProcedureType.BAJO_CERO) && cmd.targetId != null) ArcanaGameEngine.resolveBajoCero(curr, cmd.targetId) else curr
+                OnlineActionType.SUBMIT_MALA_SELECCION_COLOR -> if (isProc(PendingProcedureType.MALA_SELECCION) && cmd.color != null) ArcanaGameEngine.submitMalaSeleccionActivatorColor(curr, cmd.color) else curr
+                OnlineActionType.SUBMIT_MALA_SELECCION_CARD -> if (isProc(PendingProcedureType.MALA_SELECCION)) ArcanaGameEngine.submitMalaSeleccionCard(curr, actorSeat.id, cmd.cardIds?.firstOrNull() ?: "NONE") else curr
+                OnlineActionType.RESOLVE_COLOR_PROHIBIDO -> if (isProc(PendingProcedureType.COLOR_PROHIBIDO) && cmd.color != null) ArcanaGameEngine.resolveColorProhibido(curr, cmd.color) else curr
+                OnlineActionType.RESOLVE_MEZCLA -> if (isProc(PendingProcedureType.MEZCLA_IMPERFECTA)) ArcanaGameEngine.resolveMezclaImperfecta(curr, actorSeat.id, cmd.cardIds.orEmpty()) else curr
+                OnlineActionType.RESOLVE_MENDIGO -> if (isProc(PendingProcedureType.MALDICION_DEL_MENDIGO) && cmd.targetId != null) ArcanaGameEngine.resolveMaldicionDelMendigo(curr, cmd.targetId) else curr
+                OnlineActionType.SET_ROULETTE_STARTER -> if (isProc(PendingProcedureType.RULETA_RUSA) && cmd.targetId != null) ArcanaGameEngine.setRouletteStarter(curr, cmd.targetId) else curr
+                OnlineActionType.FIRE_ROULETTE -> if (isProc(PendingProcedureType.RULETA_RUSA) && cmd.targetId != null) ArcanaGameEngine.fireRoulette(curr, cmd.targetId) else curr
+                OnlineActionType.RESOLVE_EL_ULTIMO -> if (isProc(PendingProcedureType.EL_ULTIMO) && cmd.targetId != null) ArcanaGameEngine.resolveElUltimo(curr, cmd.targetId, cmd.secondTargetId) else curr
+                OnlineActionType.SUBMIT_QUIEN_DA_MAS -> if (isProc(PendingProcedureType.QUIEN_DA_MAS)) ArcanaGameEngine.submitQuienDaMas(curr, actorSeat.id, cmd.cardIds.orEmpty()) else curr
+                OnlineActionType.SUBMIT_MENTIRA_SETUP -> if (isProc(PendingProcedureType.LA_ULTIMA_MENTIRA) && cmd.targetId != null && cmd.color != null) ArcanaGameEngine.submitMentiraSetup(curr, cmd.targetId, cmd.color) else curr
+                OnlineActionType.SUBMIT_MENTIRA_SELECT_CARD -> if (isProc(PendingProcedureType.LA_ULTIMA_MENTIRA) && !cmd.cardIds.isNullOrEmpty()) ArcanaGameEngine.submitMentiraSelectCard(curr, cmd.cardIds.first()) else curr
+                OnlineActionType.SUBMIT_MENTIRA_DECLARE_COLOR -> if (isProc(PendingProcedureType.LA_ULTIMA_MENTIRA) && cmd.color != null) ArcanaGameEngine.submitMentiraDeclareColor(curr, cmd.color) else curr
+                OnlineActionType.SUBMIT_MENTIRA_CLAIM -> if (isProc(PendingProcedureType.LA_ULTIMA_MENTIRA) && cmd.flag != null) ArcanaGameEngine.submitMentiraClaim(curr, cmd.flag) else curr
+                OnlineActionType.RESOLVE_MENTIRA -> if (isProc(PendingProcedureType.LA_ULTIMA_MENTIRA) && cmd.flag != null) ArcanaGameEngine.resolveLaUltimaMentira(curr, cmd.flag) else curr
+                OnlineActionType.SELECT_JUICIO_PLAYERS -> if (isProc(PendingProcedureType.JUICIO_FINAL) && cmd.targetId != null && cmd.secondTargetId != null) ArcanaGameEngine.selectJuicioPlayers(curr, cmd.targetId, cmd.secondTargetId) else curr
+                OnlineActionType.SUBMIT_JUICIO_CHOICE -> if (isProc(PendingProcedureType.JUICIO_FINAL) && cmd.flag != null) ArcanaGameEngine.submitJuicioChoice(curr, actorSeat.id, cmd.flag) else curr
+                OnlineActionType.RESOLVE_DOMO -> if (isProc(PendingProcedureType.DOMO_IMPENETRABLE) && cmd.targetId != null) ArcanaGameEngine.resolveDomoImpenetrable(curr, cmd.targetId) else curr
+                OnlineActionType.START_GOLPE_CADENA -> if (isProc(PendingProcedureType.GOLPE_EN_CADENA) && cmd.direction != null) ArcanaGameEngine.startGolpeEnCadena(curr, cmd.direction) else curr
+                OnlineActionType.STEP_GOLPE_CADENA -> if (isProc(PendingProcedureType.GOLPE_EN_CADENA) && cmd.flag != null) ArcanaGameEngine.stepGolpeEnCadena(curr, cmd.flag) else curr
+                OnlineActionType.SUBMIT_EL_MAS_AMADO_VOTE -> if (isProc(PendingProcedureType.EL_MAS_AMADO) && cmd.targetId != null) ArcanaGameEngine.submitElMasAmadoVote(curr, actorSeat.id, cmd.targetId) else curr
+                OnlineActionType.RESOLVE_MALA_FORTUNA -> if (isProc(PendingProcedureType.MALA_FORTUNA) && cmd.targetId != null) ArcanaGameEngine.resolveMalaFortuna(curr, cmd.targetId) else curr
+                OnlineActionType.SELECT_CADENAS_TARGET -> if (isProc(PendingProcedureType.CADENAS_PERPETUAS) && cmd.targetId != null) ArcanaGameEngine.selectCadenasTarget(curr, cmd.targetId) else curr
+                OnlineActionType.RESOLVE_CADENAS_LOCK -> if (isProc(PendingProcedureType.CADENAS_PERPETUAS)) ArcanaGameEngine.resolveCadenasPerpetuasLockCards(curr, cmd.cardIds.orEmpty()) else curr
+                OnlineActionType.SUBMIT_EQUILIBRIO_CHOICE -> if (isProc(PendingProcedureType.EQUILIBRIO_PERFECTO)) ArcanaGameEngine.submitEquilibrioPerfectoChoice(curr, actorSeat.id, cmd.cardIds.orEmpty()) else curr
+                OnlineActionType.ACK_PROCEDURE_REVEAL -> if (isResponder && proc?.revealReady == true) ArcanaGameEngine.acknowledgeProcedureReveal(curr) else curr
+                OnlineActionType.REGISTER_UNO_RESPONSE -> if (curr.phase == GamePhase.PROCEDURE_PAUSED && proc?.type == PendingProcedureType.EL_ULTIMO) {
+                    ArcanaGameEngine.registerUnoResponse(curr, actorSeat.id)
+                } else curr
+            }
 
-        processedNonces.add(cmd.clientNonce)
-        if (nextState == curr) {
-            repo.markActionStatus(room.roomCode, cmd.id, "REJECTED", nextState.lastEffectBanner ?: "Acción inválida.")
-        } else {
+            if (nextState == curr) {
+                recordProcessedNonce(cmd.clientNonce)
+                repo.markActionStatus(room.roomCode, cmd.id, "REJECTED", nextState.lastEffectBanner ?: "Acción inválida.")
+                return@withLock false
+            }
+
             // Auto-skip device pass veil in Online mode (each player has their own device!)
             val normalized = if (nextState.phase == GamePhase.AWAITING_PASS_DEVICE) {
                 nextState.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
             } else nextState
-            hostEngineState = normalized
-            val sharedEv = buildHostPresentation(curr, normalized, actionType = cmd.actionType, colorParam = cmd.color, targetId = cmd.targetId)
-            repo.commitEngineState(room, normalized, lastActionId = cmd.id, presentationEvent = sharedEv)
-            repo.markActionStatus(room.roomCode, cmd.id, "PROCESSED")
-            val addedCards = (normalized.discardPile.size - curr.discardPile.size).coerceAtLeast(0)
-            if (normalized.phase == GamePhase.FINISHED) {
-                audio.play(ArcanaSfx.VICTORY)
-            } else if (addedCards > 0) {
-                viewModelScope.launch {
-                    repeat(addedCards) { idx ->
-                        audio.play(if (idx == addedCards - 1) ArcanaSfx.TABLE_HIT else ArcanaSfx.PLAY_CARD)
-                        if (idx < addedCards - 1) delay(150L)
-                    }
+            val sharedEv = buildHostPresentation(curr, normalized)
+            val commitBase = latestRoomForCommit(room)
+            val commitRes = repo.commitEngineState(commitBase, normalized, lastActionId = cmd.id, presentationEvent = sharedEv)
+            if (commitRes.isSuccess) {
+                hostEngineState = normalized
+                markRoomCommitted(commitBase, normalized, cmd.id)
+                recordProcessedNonce(cmd.clientNonce)
+                repo.markActionStatus(room.roomCode, cmd.id, "PROCESSED")
+                maybeBroadcastBotReaction(room.roomCode, curr, normalized)
+                audio.play(if (normalized.phase == GamePhase.FINISHED) ArcanaSfx.VICTORY else ArcanaSfx.PLAY_CARD)
+                true
+            } else {
+                _uiState.update {
+                    it.copy(errorMessage = commitRes.exceptionOrNull()?.localizedMessage ?: "No se pudo sincronizar la jugada.")
                 }
-            } else if (cmd.actionType == OnlineActionType.NORMAL_DRAW || cmd.actionType == OnlineActionType.BEGGAR_DRAW_DECK) {
-                audio.play(ArcanaSfx.DRAW)
+                false
             }
+        }
+        if (resultToFollow) {
             scheduleHostBotsIfNeeded()
         }
     }
 
-    private fun buildHostPresentation(
-        prev: EnCasaGameState,
-        next: EnCasaGameState,
-        actionType: OnlineActionType? = null,
-        colorParam: CardColor? = null,
-        targetId: String? = null
-    ): SharedPresentationEvent? {
+    private fun buildHostPresentation(prev: EnCasaGameState, next: EnCasaGameState): SharedPresentationEvent? {
         val nextId = maxOf(presentationEventSeq, lastSeenPresentationId) + 1L
-        val ev = if (actionType == OnlineActionType.RESOLVE_BUSQUEDA && colorParam != null && targetId != null) {
-            val activatorId = prev.pendingProcedure?.activatorPlayerId ?: prev.currentPlayer?.id.orEmpty()
-            val activatorName = prev.players.find { it.id == activatorId }?.name ?: "Jugador"
-            val targetName = prev.players.find { it.id == targetId }?.name ?: "Jugador"
-            SkillPresentationBuilder.forColorSearch(
-                eventId = nextId,
-                activatorId = activatorId,
-                activatorName = activatorName,
-                targetId = targetId,
-                targetName = targetName,
-                color = colorParam
-            ).copy(durationMs = 2800L)
-        } else {
-            SkillPresentationBuilder.buildSharedEvent(prev, next, nextId)
-        } ?: return null
+        val ev = SkillPresentationBuilder.buildSharedEvent(prev, next, nextId) ?: return null
         presentationEventSeq = nextId
         if (ev.playbackState == AnimationPlaybackState.BLOCKING) {
             blockingPresentationUntilMs = maxOf(
@@ -797,16 +676,23 @@ class OnlineViewModel(
                         if (chosen != null) {
                             val (botPlayer, waitMs) = chosen
                             delay(waitMs)
-                            val latest = hostEngineState ?: break
-                            val latestProc = latest.pendingProcedure ?: continue
-                            if (latestProc.id != proc.id || latestProc.type != PendingProcedureType.EL_ULTIMO || latestProc.revealReady) continue
-                            if (botPlayer.id in latestProc.unoResponseOrder) continue
-                            val updated = ArcanaGameEngine.registerUnoResponse(latest, botPlayer.id)
-                            if (updated != latest) {
-                                hostEngineState = updated
-                                repo.commitEngineState(_uiState.value.room ?: break, updated)
-                                continue
+                            val committed = stateMutex.withLock {
+                                val latest = hostEngineState ?: return@withLock false
+                                val latestRoom = _uiState.value.room ?: return@withLock false
+                                val latestProc = latest.pendingProcedure ?: return@withLock false
+                                if (latestProc.id != proc.id || latestProc.type != PendingProcedureType.EL_ULTIMO || latestProc.revealReady) return@withLock false
+                                if (botPlayer.id in latestProc.unoResponseOrder) return@withLock false
+                                val updated = ArcanaGameEngine.registerUnoResponse(latest, botPlayer.id)
+                                if (updated == latest) return@withLock false
+                                val commitBase = latestRoomForCommit(latestRoom)
+                                val res = repo.commitEngineState(commitBase, updated)
+                                if (res.isSuccess) {
+                                    hostEngineState = updated
+                                    markRoomCommitted(commitBase, updated, null)
+                                    true
+                                } else false
                             }
+                            if (committed) continue
                         }
                         break
                     }
@@ -817,29 +703,34 @@ class OnlineViewModel(
                     }
                     if (responder?.type == PlayerType.BOT) {
                         awaitBlockingPresentation()
-                        val waitMs = when (responder.difficulty) {
-                            BotDifficulty.FACIL -> 450L
-                            BotDifficulty.MEDIO -> 600L
-                            BotDifficulty.EXPERTO -> 750L
-                        }
+                        val waitMs = ArcanaPaceController.botThinkDelayMs(responder.difficulty, settingsRepo.load()).coerceIn(600L, 2600L)
                         delay(waitMs)
                         awaitBlockingPresentation()
-                        val latest = hostEngineState ?: break
-                        val latestProc = latest.pendingProcedure ?: continue
-                        if (latestProc.id != proc.id || latestProc.step != proc.step) continue
-                        var next = ArcanaBotEngine.resolveBotProcedureStep(latest)
-                        if (next == latest) {
-                            next = ArcanaGameEngine.acknowledgeProcedureReveal(
-                                latest.copy(pendingProcedure = latestProc.copy(revealReady = true))
-                            )
+                        val outcome = stateMutex.withLock {
+                            val latest = hostEngineState ?: return@withLock -1
+                            val latestRoom = _uiState.value.room ?: return@withLock -1
+                            val latestProc = latest.pendingProcedure ?: return@withLock 0
+                            if (latestProc.id != proc.id || latestProc.step != proc.step) return@withLock 0
+                            var next = ArcanaBotEngine.resolveBotProcedureStep(latest)
+                            if (next == latest) {
+                                next = ArcanaGameEngine.acknowledgeProcedureReveal(
+                                    latest.copy(pendingProcedure = latestProc.copy(revealReady = true))
+                                )
+                            }
+                            if (next == latest) return@withLock -1
+                            val norm = if (next.phase == GamePhase.AWAITING_PASS_DEVICE) {
+                                next.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
+                            } else next
+                            val sharedEv = buildHostPresentation(latest, norm)
+                            val commitBase = latestRoomForCommit(latestRoom)
+                            val res = repo.commitEngineState(commitBase, norm, presentationEvent = sharedEv)
+                            if (res.isSuccess) {
+                                hostEngineState = norm
+                                markRoomCommitted(commitBase, norm, null)
+                                1
+                            } else -1
                         }
-                        if (next == latest) break
-                        val norm = if (next.phase == GamePhase.AWAITING_PASS_DEVICE) {
-                            next.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
-                        } else next
-                        hostEngineState = norm
-                        val sharedEv = buildHostPresentation(latest, norm)
-                        repo.commitEngineState(_uiState.value.room ?: break, norm, presentationEvent = sharedEv)
+                        if (outcome == -1) break
                         continue
                     }
                     break
@@ -848,39 +739,32 @@ class OnlineViewModel(
                 val active = g.currentPlayer
                 if (g.phase == GamePhase.PLAYING && active?.type == PlayerType.BOT) {
                     awaitBlockingPresentation()
-                    val waitMs = when (active.difficulty) {
-                        BotDifficulty.FACIL -> 450L
-                        BotDifficulty.MEDIO -> 600L
-                        BotDifficulty.EXPERTO -> 750L
-                    }
+                    val waitMs = ArcanaPaceController.botThinkDelayMs(active.difficulty, settingsRepo.load()).coerceIn(600L, 2600L)
                     delay(waitMs)
                     awaitBlockingPresentation()
-                    val latest = hostEngineState ?: break
-                    if (latest.phase != GamePhase.PLAYING || latest.currentPlayer?.id != active.id) continue
-                    // Strict sequential step: bot draws 1 card OR plays/passes — NEVER both simultaneously!
-                    var next = ArcanaBotEngine.performBotTurnStep(latest)
-                    if (next == latest) {
-                        next = ArcanaGameEngine.passOrEndTurn(latest, forceSystemSkip = true)
-                    }
-                    if (next == latest) break
-                    val norm = if (next.phase == GamePhase.AWAITING_PASS_DEVICE) {
-                        next.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
-                    } else next
-                    val addedCards = (norm.discardPile.size - latest.discardPile.size).coerceAtLeast(0)
-                    val drewCount = (norm.players.firstOrNull { it.id == active.id }?.hand?.size ?: 0) - active.hand.size
-                    hostEngineState = norm
-                    val sharedEv = buildHostPresentation(latest, norm)
-                    repo.commitEngineState(_uiState.value.room ?: break, norm, presentationEvent = sharedEv)
-                    if (addedCards > 0) {
-                        repeat(addedCards) { idx ->
-                            audio.play(if (idx == addedCards - 1) ArcanaSfx.TABLE_HIT else ArcanaSfx.PLAY_CARD)
-                            if (idx < addedCards - 1) delay(150L)
+                    val outcome = stateMutex.withLock {
+                        val latest = hostEngineState ?: return@withLock -1
+                        val latestRoom = _uiState.value.room ?: return@withLock -1
+                        if (latest.phase != GamePhase.PLAYING || latest.currentPlayer?.id != active.id) return@withLock 0
+                        var next = ArcanaBotEngine.performBotTurn(latest)
+                        if (next == latest) {
+                            next = ArcanaGameEngine.passOrEndTurn(latest, forceSystemSkip = true)
                         }
-                    } else if (drewCount > 0) {
-                        audio.play(ArcanaSfx.DRAW)
-                        // Let draw animation & count update settle completely on all clients before next step
-                        delay(520L)
+                        if (next == latest) return@withLock -1
+                        val norm = if (next.phase == GamePhase.AWAITING_PASS_DEVICE) {
+                            next.copy(phase = GamePhase.PLAYING, handRevealedForCurrentPlayer = true)
+                        } else next
+                        val sharedEv = buildHostPresentation(latest, norm)
+                        val commitBase = latestRoomForCommit(latestRoom)
+                        val res = repo.commitEngineState(commitBase, norm, presentationEvent = sharedEv)
+                        if (res.isSuccess) {
+                            hostEngineState = norm
+                            markRoomCommitted(commitBase, norm, null)
+                            maybeBroadcastBotReaction(latestRoom.roomCode, latest, norm)
+                            1
+                        } else -1
                     }
+                    if (outcome == -1) break
                     continue
                 }
                 break
@@ -901,48 +785,79 @@ class OnlineViewModel(
     ) {
         val st = _uiState.value
         val room = st.room ?: return
-        if (type != OnlineActionType.REGISTER_UNO_RESPONSE &&
-            (st.activeTurnTransfer != null || st.activeMezclaAnim != null)
-        ) {
-            return
+        if (type != OnlineActionType.REGISTER_UNO_RESPONSE) {
+            if (isSubmittingAction || st.activeTurnTransfer != null || st.activeMezclaAnim != null) {
+                return
+            }
+            isSubmittingAction = true
         }
         viewModelScope.launch {
-            audio.play(ArcanaSfx.SELECT)
-            repo.submitAction(room, type, cardIds, targetId, secondTargetId, color, direction, flag)
-                .onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.localizedMessage ?: "No se pudo enviar la acción.") }
+            try {
+                audio.play(ArcanaSfx.SELECT)
+                repo.submitAction(room, type, cardIds, targetId, secondTargetId, color, direction, flag)
+                    .onFailure { err ->
+                        _uiState.update { it.copy(errorMessage = err.localizedMessage ?: "No se pudo enviar la acción.") }
+                    }
+            } finally {
+                if (type != OnlineActionType.REGISTER_UNO_RESPONSE) {
+                    isSubmittingAction = false
                 }
+            }
         }
     }
 
-    private fun recordOnlineCareerMatch(snap: OnlineRoomSnapshot) {
-        val selfSeat = snap.players.find { it.uid == selfUid } ?: return
-        val seatStats = snap.playerStats[selfSeat.id]
-        val won = snap.winnerId == selfSeat.id || snap.finalScores.any { it.playerId == selfSeat.id && it.isWinner }
-        val awardTitle = snap.matchAwards.find { it.playerId == selfSeat.id }?.title.orEmpty()
-        val matchId = "${snap.roomCode}_${snap.winnerId.orEmpty()}_${snap.turnNumber}"
-        val summary = CareerMatchSummary(
-            matchId = matchId,
-            roomCode = snap.roomCode,
-            finishedAtMs = System.currentTimeMillis(),
-            won = won,
-            playerCount = snap.players.size.coerceIn(2, 8),
-            cardsPlayed = seatStats?.cardsPlayed ?: 0,
-            skillsUsed = seatStats?.specialCardsPlayed ?: 0,
-            turnsSurvived = seatStats?.turnsSurvived ?: snap.turnNumber,
-            awardTitle = awardTitle,
-            finishReason = snap.finishReason.take(160)
+    fun sendReaction(type: ReactionType) {
+        val room = _uiState.value.room ?: return
+        val selfSeat = room.players.find { it.uid == selfUid } ?: return
+        val now = System.currentTimeMillis()
+        val id = maxOf(now, lastSeenReactionId + 1L)
+        val event = PlayerReactionEvent(
+            id = id,
+            playerId = selfSeat.id,
+            playerName = selfSeat.name,
+            reaction = type,
+            timestampMs = now
         )
-        val updatedLocal = _uiState.value.careerStats.recordMatch(summary)
-        if (updatedLocal !== _uiState.value.careerStats) {
-            settingsRepo.saveCareerStats(updatedLocal)
-            _uiState.update { it.copy(careerStats = updatedLocal) }
-        }
+        lastSeenReactionId = id
+        displayReaction(event)
         viewModelScope.launch {
-            repo.recordCareerMatchResult(summary).onSuccess { remoteUpdated ->
-                val merged = _uiState.value.careerStats.mergeWith(remoteUpdated)
-                settingsRepo.saveCareerStats(merged)
-                _uiState.update { it.copy(careerStats = merged) }
+            repo.sendReaction(room.roomCode, event)
+        }
+    }
+
+    private fun maybeBroadcastBotReaction(roomCode: String, prev: EnCasaGameState, next: EnCasaGameState) {
+        val now = System.currentTimeMillis()
+        val event = BotReactionPolicy.maybePickReaction(
+            prev = prev,
+            next = next,
+            lastGlobalBotReactionMs = lastBotReactionMs,
+            nowMs = now,
+            eventId = maxOf(now, lastSeenReactionId + 1L)
+        ) ?: return
+        lastBotReactionMs = now
+        lastSeenReactionId = event.id
+        displayReaction(event)
+        viewModelScope.launch {
+            repo.sendReaction(roomCode, event)
+        }
+    }
+
+    private fun displayReaction(event: PlayerReactionEvent) {
+        reactionClearJobs[event.playerId]?.cancel()
+        _uiState.update { cur ->
+            cur.copy(activeReactions = cur.activeReactions + (event.playerId to event))
+        }
+        reactionClearJobs[event.playerId] = viewModelScope.launch {
+            try {
+                delay(BotReactionPolicy.REACTION_DURATION_MS)
+            } finally {
+                _uiState.update { cur ->
+                    val existing = cur.activeReactions[event.playerId]
+                    if (existing?.id == event.id) {
+                        cur.copy(activeReactions = cur.activeReactions - event.playerId)
+                    } else cur
+                }
+                reactionClearJobs.remove(event.playerId)
             }
         }
     }
@@ -955,11 +870,15 @@ class OnlineViewModel(
         presentationClearJob?.cancel(); presentationClearJob = null
         turnTransferClearJob?.cancel(); turnTransferClearJob = null
         mezclaAnimClearJob?.cancel(); mezclaAnimClearJob = null
+        reactionClearJobs.values.forEach { it.cancel() }
+        reactionClearJobs.clear()
         hostEngineState = null
+        lastCommittedRoomSnapshot = null
+        isSubmittingAction = false
         lastSeenPresentationId = 0L
+        lastSeenReactionId = 0L
+        lastBotReactionMs = 0L
         blockingPresentationUntilMs = 0L
-        pausedAtRoomVersion = null
-        pausedAtTurnNumber = null
         processedNonces.clear()
         _uiState.update {
             it.copy(
@@ -968,7 +887,8 @@ class OnlineViewModel(
                 myPrivateHand = emptyList(),
                 activeSkillPresentation = null,
                 activeTurnTransfer = null,
-                activeMezclaAnim = null
+                activeMezclaAnim = null,
+                activeReactions = emptyMap()
             )
         }
     }

@@ -209,6 +209,21 @@ data class ActiveEffect(
     val note: String = ""
 )
 
+enum class HistoryEventKind(val label: String) {
+    CARD_PLAYED("Cartas"),
+    SKILL_ACTIVATED("Habilidades"),
+    PENALTY("Castigos"),
+    SWAP("Intercambios"),
+    DIRECTION_CHANGE("Dirección"),
+    FROZEN("Congelación"),
+    UNFROZEN("Liberación"),
+    TURN_SKIPPED("Turnos perdidos"),
+    EFFECT_ENDED("Fin de efecto"),
+    VICTORY("Resultado"),
+    DRAW("Robo"),
+    SYSTEM("Mesa")
+}
+
 @JsonClass(generateAdapter = true)
 data class HistoryEntry(
     val id: String,
@@ -216,7 +231,40 @@ data class HistoryEntry(
     val category: String,
     val actorName: String,
     val message: String,
-    val timestampMs: Long = System.currentTimeMillis()
+    val timestampMs: Long = System.currentTimeMillis(),
+    // Optional structured metadata for redesigned chronological history (backward-compatible)
+    val targetNames: List<String> = emptyList(),
+    val result: String = "",
+    val consequence: String = "",
+    val eventKind: HistoryEventKind? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class MatchPlayerStats(
+    val cardsDrawn: Int = 0,
+    val cardsPlayed: Int = 0,
+    val maxHandSize: Int = 0,
+    val skillsActivated: Int = 0,
+    val penaltiesReceived: Int = 0,
+    val penaltiesBlocked: Int = 0,
+    val swapsParticipated: Int = 0,
+    val frozenTurnsSpent: Int = 0,
+    val risksTaken: Int = 0,
+    val turnsSkipped: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class EpidemiaChainEvent(
+    val id: Long,
+    val ownerId: String,
+    val ownerName: String,
+    val casterId: String,
+    val casterName: String,
+    val kind: String, // "+2" o "Pierde Turno"
+    val primaryVictimId: String,
+    val orderedVictimIds: List<String>,
+    val blockedVictimIds: List<String> = emptyList(),
+    val issuedAtMs: Long = System.currentTimeMillis()
 )
 
 enum class PendingProcedureType {
@@ -273,6 +321,7 @@ data class PendingProcedure(
     val chainCurrentIndex: Int = 0,
     // For La Última Mentira
     val claimedHasColor: Boolean? = null,
+    val claimedColor: CardColor? = null,
     // For black color-change card applied after mandatory effect
     val triggerColorWheelAfter: Boolean = false,
     // For ambiguous/pending definition states
@@ -362,14 +411,12 @@ data class EnCasaGameState(
     val lockedCards: List<LockedCardState> = emptyList(),
     // Number of times the discard pile has been recycled into drawPile (unlimited recycles)
     val deckRecycleCount: Int = 0,
-    // Last card(s) played by the winner (shown clearly in Phase 1 of Victory Cinematic)
-    val lastWinningCards: List<ArcanaCard> = emptyList(),
-    // Real live match statistics recorded during gameplay for REGISTRO DE LA PARTIDA
-    val playerStats: Map<String, PlayerMatchStats> = emptyMap(),
-    // Unique awards assigned once at match completion (never duplicated per participant)
-    val matchAwards: List<MatchAward> = emptyList(),
-    // Guard ensuring victory stats/awards are finalized exactly once per match
-    val winnerRecorded: Boolean = false,
+    // Per-match measurable behavior statistics (never alters permanent account stats)
+    val playerStats: Map<String, MatchPlayerStats> = emptyMap(),
+    // Authoritative last Epidemia chain propagation event for exact step-by-step animation
+    val lastEpidemiaChain: EpidemiaChainEvent? = null,
+    // Origin reason for each player's queued skip turns (e.g. "Epidemia", "Mala Fortuna")
+    val pendingSkipReasons: Map<String, String> = emptyMap(),
     val createdAtMs: Long = System.currentTimeMillis()
 ) {
     val currentPlayer: Player?
@@ -493,42 +540,123 @@ data class SkillOverride(
     val introMs: Long? = null
 )
 
+enum class GamePaceMode(val label: String, val description: String) {
+    TRANQUILO("Tranquilo", "Recomendado para principiantes y partidas familiares."),
+    NORMAL("Normal", "Ritmo equilibrado con pausas moderadas."),
+    RAPIDO("Rápido", "Menor espera manteniendo visibles los eventos clave.")
+}
+
 @JsonClass(generateAdapter = true)
 data class GameSettings(
+    // Centralized pace mode (coordinates bots, animations, and event pauses)
+    val paceMode: GamePaceMode = GamePaceMode.TRANQUILO,
     // 10 independent configurable timing sliders (milliseconds)
-    val cardAnimMs: Long = 360L,
-    val dealCardMs: Long = 200L,
-    val botDelayMs: Long = 650L,
-    val hudMessageMs: Long = 3800L,
-    val skillIntroMs: Long = 1600L,
-    val penaltyAnimMs: Long = 440L,
-    val colorChangeMs: Long = 620L,
-    val skipTurnMs: Long = 700L,
-    val drawCardMs: Long = 300L,
-    val specialSkillAnimMs: Long = 1100L,
+    val cardAnimMs: Long = 760L,
+    val dealCardMs: Long = 360L,
+    val botDelayMs: Long = 2050L,
+    val hudMessageMs: Long = 6800L,
+    val skillIntroMs: Long = 3000L,
+    val penaltyAnimMs: Long = 1050L,
+    val colorChangeMs: Long = 1250L,
+    val skipTurnMs: Long = 1450L,
+    val drawCardMs: Long = 650L,
+    val specialSkillAnimMs: Long = 2100L,
+    // Reading pause after important events before bots/next turn advance
+    val eventReadPauseMs: Long = 1600L,
+    // Coherent animation speed multiplier (0.6x = slower/calmer, 1.0x = normal, 1.6x = faster)
+    val animationSpeedMultiplier: Float = 0.75f,
     // Audio settings
     val masterVolume: Float = 1.0f,
     val sfxVolume: Float = 0.85f,
     val musicVolume: Float = 0.45f,
     val muted: Boolean = false,
     // Per-difficulty bot thinking delays (independent from visual animation durations)
-    val botEasyDelayMs: Long = 300L,
-    val botMediumDelayMs: Long = 360L,
-    val botExpertDelayMs: Long = 420L,
+    val botEasyDelayMs: Long = 1700L,
+    val botMediumDelayMs: Long = 2050L,
+    val botExpertDelayMs: Long = 2400L,
     // Independent toggle for visual animations (never tied to audio mute)
     val animationsEnabled: Boolean = true,
     // Accessibility reduced-motion toggle (softens transitions/particles without removing clarity)
     val reducedMotion: Boolean = false,
     // Smart 4s inactivity haptic reminder on local player's active turn
     val turnReminderVibrationEnabled: Boolean = true,
+    // Learning mode for new players (brief real-rule hints, extra read time, calmer bots)
+    val learningModeEnabled: Boolean = true,
+    // Local privacy mode when multiple humans share one device
+    val localPrivacyModeEnabled: Boolean = true,
+    // Optional pause automatically at each turn change
+    val autoPauseBetweenTurns: Boolean = false,
+    // Auto-continue after important events (false = wait for manual Continuar)
+    val autoContinueAfterEvent: Boolean = true,
     // Per-skill customization keyed by slotNumber (1..23)
-    val skillOverrides: Map<Int, SkillOverride> = emptyMap()
+    val skillOverrides: Map<Int, SkillOverride> = emptyMap(),
+    // Persistent account profile & favorite characters (kept across updates/resets until cleared by user)
+    val accountDisplayName: String = "",
+    val accountCharacterId: String? = null,
+    val favoriteCharacterIds: List<String> = emptyList()
 ) {
     fun botDelayFor(difficulty: BotDifficulty): Long = when (difficulty) {
         BotDifficulty.FACIL -> botEasyDelayMs
         BotDifficulty.MEDIO -> botMediumDelayMs
         BotDifficulty.EXPERTO -> botExpertDelayMs
-    }.coerceIn(200L, 4500L)
+    }.coerceIn(350L, 5000L)
+
+    fun applyPaceMode(mode: GamePaceMode): GameSettings = when (mode) {
+        GamePaceMode.TRANQUILO -> copy(
+            paceMode = GamePaceMode.TRANQUILO,
+            cardAnimMs = 760L,
+            dealCardMs = 360L,
+            botDelayMs = 2050L,
+            botEasyDelayMs = 1700L,
+            botMediumDelayMs = 2050L,
+            botExpertDelayMs = 2400L,
+            hudMessageMs = 6800L,
+            skillIntroMs = 3000L,
+            penaltyAnimMs = 1050L,
+            colorChangeMs = 1250L,
+            skipTurnMs = 1450L,
+            drawCardMs = 650L,
+            specialSkillAnimMs = 2100L,
+            eventReadPauseMs = 1600L,
+            animationSpeedMultiplier = 0.75f
+        )
+        GamePaceMode.NORMAL -> copy(
+            paceMode = GamePaceMode.NORMAL,
+            cardAnimMs = 520L,
+            dealCardMs = 260L,
+            botDelayMs = 1300L,
+            botEasyDelayMs = 1050L,
+            botMediumDelayMs = 1300L,
+            botExpertDelayMs = 1600L,
+            hudMessageMs = 4800L,
+            skillIntroMs = 2200L,
+            penaltyAnimMs = 780L,
+            colorChangeMs = 950L,
+            skipTurnMs = 1100L,
+            drawCardMs = 480L,
+            specialSkillAnimMs = 1500L,
+            eventReadPauseMs = 900L,
+            animationSpeedMultiplier = 1.0f
+        )
+        GamePaceMode.RAPIDO -> copy(
+            paceMode = GamePaceMode.RAPIDO,
+            cardAnimMs = 320L,
+            dealCardMs = 160L,
+            botDelayMs = 750L,
+            botEasyDelayMs = 600L,
+            botMediumDelayMs = 750L,
+            botExpertDelayMs = 900L,
+            hudMessageMs = 3200L,
+            skillIntroMs = 1350L,
+            penaltyAnimMs = 500L,
+            colorChangeMs = 620L,
+            skipTurnMs = 720L,
+            drawCardMs = 300L,
+            specialSkillAnimMs = 950L,
+            eventReadPauseMs = 420L,
+            animationSpeedMultiplier = 1.35f
+        )
+    }
 
     fun toAudioSettings(): AudioSettings = AudioSettings(
         sfxVolume = sfxVolume,
@@ -550,58 +678,6 @@ data class PlayerScoreSummary(
     val numericCount: Int,
     val totalCards: Int,
     val isWinner: Boolean
-)
-
-@JsonClass(generateAdapter = true)
-data class PlayerMatchStats(
-    val playerId: String = "",
-    val cardsPlayed: Int = 0,
-    val cardsDrawn: Int = 0,
-    val penaltyCardsDrawn: Int = 0,
-    val attacksSent: Int = 0,
-    val attacksReceived: Int = 0,
-    val negativeEffectsReceived: Int = 0,
-    val specialCardsPlayed: Int = 0,
-    val protectionsBlocked: Int = 0,
-    val directionChanges: Int = 0,
-    val skipsSent: Int = 0,
-    val skipsReceived: Int = 0,
-    val turnsSurvived: Int = 0,
-    val validPlaysWithoutDraw: Int = 0,
-    val multiCardChainsPlayed: Int = 0,
-    val maxCardsInHand: Int = 0,
-    val timesLocked: Int = 0,
-    val rouletteHits: Int = 0,
-    val cardsTransferred: Int = 0,
-    val colorSearchesHit: Int = 0
-)
-
-@JsonClass(generateAdapter = true)
-data class MatchAward(
-    val playerId: String = "",
-    val playerName: String = "",
-    val characterId: String? = null,
-    val seatIndex: Int = 0,
-    val categoryId: String = "",
-    val title: String = "",
-    val description: String = "",
-    val statLabel: String = "",
-    val statValue: Int = 0,
-    val isWinner: Boolean = false
-)
-
-@JsonClass(generateAdapter = true)
-data class AccountProfile(
-    val displayName: String = "",
-    val avatarColorIndex: Int = 0,
-    val defaultCharacterId: String = "hechicero_astral",
-    val portraitIndex: Int = 0,
-    val animationsEnabled: Boolean = true,
-    val reducedMotion: Boolean = false,
-    val muted: Boolean = false,
-    val sfxVolume: Float = 0.90f,
-    val turnReminderVibrationEnabled: Boolean = true,
-    val updatedAtMs: Long = 0L
 )
 
 enum class VisualEventType {
@@ -630,7 +706,6 @@ data class VisualEvent(
     val targetName: String = "",
     val amount: Int = 0,
     val card: ArcanaCard? = null,
-    val cards: List<ArcanaCard> = emptyList(),
     val color: CardColor? = null,
     val direction: TurnDirection? = null,
     val skillId: SkillId? = null,

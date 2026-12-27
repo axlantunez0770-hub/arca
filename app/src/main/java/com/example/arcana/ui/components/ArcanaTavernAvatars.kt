@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,14 +53,14 @@ data class TavernSeatTheme(
  */
 object TavernSeatThemes {
     private val list = listOf(
-        TavernSeatTheme("arcano", "Hechicero", Color(0xFF3E9BFF), Color(0xFF0E3470), Color(0xFF8CC8FF)),
-        TavernSeatTheme("bruja", "Bruja", Color(0xFFA855F7), Color(0xFF3B1266), Color(0xFFDAB4FF)),
-        TavernSeatTheme("driade", "Dríade", Color(0xFF37D66E), Color(0xFF0E4F27), Color(0xFF94F7B8)),
-        TavernSeatTheme("caballero", "Caballero", Color(0xFFEF3B52), Color(0xFF6B101D), Color(0xFFFF9AA8)),
-        TavernSeatTheme("sombra", "Sombra", Color(0xFF9E4BFF), Color(0xFF2B0E5C), Color(0xFFD1A6FF)),
-        TavernSeatTheme("explorador", "Explorador", Color(0xFF2BC964), Color(0xFF0B4622), Color(0xFF8DF0B2)),
-        TavernSeatTheme("glacial", "Maga", Color(0xFF38BDF8), Color(0xFF0C486E), Color(0xFF9BE3FF)),
-        TavernSeatTheme("herrero", "Enano", Color(0xFFF5B72B), Color(0xFF6B3E07), Color(0xFFFFDF8A))
+        TavernSeatTheme("arcano", "Hechicero", Color(0xFF2979FF), Color(0xFF0A2463), Color(0xFF82B1FF)), // Azul Cobalto Real
+        TavernSeatTheme("caballero", "Caballero", Color(0xFFFF1744), Color(0xFF6B0A1A), Color(0xFFFF8A9B)), // Rojo Carmesí
+        TavernSeatTheme("driade", "Dríade", Color(0xFF00E676), Color(0xFF094D2A), Color(0xFF8AFFC1)), // Verde Esmeralda
+        TavernSeatTheme("herrero", "Enano", Color(0xFFFFC400), Color(0xFF664400), Color(0xFFFFE57F)), // Oro Solar
+        TavernSeatTheme("bruja", "Bruja", Color(0xFFE040FB), Color(0xFF4A0D5E), Color(0xFFF3A6FF)), // Magenta Eléctrico
+        TavernSeatTheme("sombra", "Titán", Color(0xFFFF6D00), Color(0xFF5C2400), Color(0xFFFFB27A)), // Naranja Fuego
+        TavernSeatTheme("glacial", "Maga", Color(0xFF00E5FF), Color(0xFF004854), Color(0xFF8DF4FF)), // Turquesa Vivo
+        TavernSeatTheme("explorador", "Bardo", Color(0xFFFF80AB), Color(0xFF631736), Color(0xFFFFC1D6)) // Coral Rosado
     )
 
     fun forRelativeSeat(relIndex: Int): TavernSeatTheme = list[relIndex.floorMod(list.size)]
@@ -486,6 +487,7 @@ fun TavernPlayerSeat(
     onSeatClick: (() -> Unit)? = null,
     onAvatarTap: (() -> Unit)? = null,
     characterId: String? = null,
+    playerTrait: com.example.arcana.engine.PlayerTraitKind? = null,
     idlePhaseProvider: (() -> Float)? = null,
     compact: Boolean,
     modifier: Modifier = Modifier
@@ -625,6 +627,17 @@ fun TavernPlayerSeat(
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawMagicalBlueDome(orbitDeg = shieldOrbitProvider())
                 }
+            }
+
+            // Corner identity badge driven by real in-match behavior (never alters account profile)
+            if (playerTrait != null) {
+                PlayerTraitBadge(
+                    trait = playerTrait,
+                    size = if (compact) 16.dp else 19.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = (-2).dp, y = (-2).dp)
+                )
             }
 
             // Selected checkmark badge when multi-selecting on 3D table
@@ -795,8 +808,6 @@ fun TavernPlayerSeat(
 fun HeroRearMageBadge(
     isActive: Boolean,
     hasDome: Boolean = false,
-    isFrozen: Boolean = false,
-    hasBond: Boolean = false,
     characterId: String? = null,
     idlePhaseProvider: (() -> Float)? = null,
     onAvatarTap: (() -> Unit)? = null,
@@ -849,20 +860,6 @@ fun HeroRearMageBadge(
                 }
             }
     ) {
-        if (isFrozen || hasBond) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawNameplateEffectsOverlay(
-                    isFrozen = isFrozen,
-                    hasDome = false,
-                    hasBond = hasBond,
-                    hasChains = false,
-                    hasEpidemia = false,
-                    hasJinx = false,
-                    hasBeggar = false,
-                    pulse = activeAuraPulseProvider()
-                )
-            }
-        }
         if (hasDome) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawMagicalBlueDome(orbitDeg = shieldOrbitProvider())
@@ -1126,8 +1123,9 @@ private fun DrawScope.drawDwarfSmith(cx: Float, baseY: Float, s: Float, theme: T
 }
 
 /**
- * Abanico físico de cartas boca abajo frente al personaje rival sobre la mesa.
- * Respeta la privacidad de sus manos y refleja la cantidad real de cartas.
+ * Abanico físico semicircular de cartas boca abajo frente a cada participante rival.
+ * Usa la misma curva radial que la mano del jugador inferior: la parte inferior apunta al dueño
+ * y el borde superior curvo se abre hacia el centro de la mesa.
  */
 @Composable
 fun OpponentCardFan(
@@ -1141,34 +1139,37 @@ fun OpponentCardFan(
     if (cardCount <= 0) return
     val visibleCount = cardCount.coerceAtMost(9)
     val extra = (cardCount - visibleCount).coerceAtLeast(0)
-    val fanSpreadDeg = when {
-        visibleCount <= 1 -> 0f
-        visibleCount <= 3 -> 11f
-        visibleCount <= 6 -> 8.5f
-        else -> 6.5f
+    val spec = remember(visibleCount, cardW) {
+        val approxWidth = (cardW.value * (1.8f + visibleCount * 0.44f)).coerceAtLeast(cardW.value * 2.4f)
+        val base = computeArcCardPlacements(
+            cardCount = visibleCount,
+            availableWidthDp = approxWidth,
+            isWideScreen = cardW >= 22.dp,
+            isOpponent = true
+        )
+        // Respect caller's dynamic cardW/cardH scaled for 2–8 players
+        val scale = if (base.cardWidthDp > 0f) cardW.value / base.cardWidthDp else 1f
+        base.copy(
+            cardWidthDp = cardW.value,
+            cardHeightDp = cardH.value,
+            containerWidthDp = (base.containerWidthDp * scale).coerceAtLeast(cardW.value + 8f),
+            containerHeightDp = (base.containerHeightDp * scale).coerceAtLeast(cardH.value + 8f),
+            placements = base.placements.map { p ->
+                p.copy(offsetXDp = p.offsetXDp * scale, offsetYDp = p.offsetYDp * scale)
+            }
+        )
     }
-    val stepX = when {
-        visibleCount <= 1 -> 0f
-        visibleCount <= 4 -> cardW.value * 0.50f
-        visibleCount <= 7 -> cardW.value * 0.36f
-        else -> cardW.value * 0.27f
-    }
-    val totalSpanW = ((visibleCount - 1) * stepX + cardW.value).dp
 
     Box(
         modifier = modifier
-            .width(totalSpanW + 10.dp)
-            .height(cardH + 12.dp)
+            .width(spec.containerWidthDp.dp)
+            .height(spec.containerHeightDp.dp)
             .graphicsLayer { rotationZ = angleTowardCenterDeg },
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.TopCenter
     ) {
-        val mid = (visibleCount - 1) / 2f
         val startLockedFrom = (visibleCount - lockedCount.coerceAtMost(visibleCount)).coerceAtLeast(0)
         for (i in 0 until visibleCount) {
-            val delta = i - mid
-            val xOff = (delta * stepX).dp
-            val yOff = (delta * delta * 0.9f).dp
-            val rot = delta * fanSpreadDeg
+            val placement = spec.placements.getOrNull(i) ?: continue
             val isLocked = i >= startLockedFrom && lockedCount > 0
             if (isLocked) {
                 ArcanaLockedCardBack(
@@ -1176,16 +1177,16 @@ fun OpponentCardFan(
                     width = cardW,
                     height = cardH,
                     modifier = Modifier
-                        .offset(x = xOff, y = yOff)
-                        .graphicsLayer { rotationZ = rot }
+                        .offset(x = placement.offsetXDp.dp, y = placement.offsetYDp.dp + 3.dp)
+                        .graphicsLayer { rotationZ = placement.rotationDeg }
                 )
             } else {
                 ArcanaCardBack(
                     width = cardW,
                     height = cardH,
                     modifier = Modifier
-                        .offset(x = xOff, y = yOff)
-                        .graphicsLayer { rotationZ = rot }
+                        .offset(x = placement.offsetXDp.dp, y = placement.offsetYDp.dp + 3.dp)
+                        .graphicsLayer { rotationZ = placement.rotationDeg }
                 )
             }
         }

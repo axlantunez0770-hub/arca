@@ -59,6 +59,8 @@ fun CharacterPickerDialog(
     onSelectCharacter: (character: ArcanaCharacter, updatedName: String) -> String?,
     onRandomize: () -> Pair<ArcanaCharacter, String>,
     onSaveNameOnly: ((String) -> Unit)? = null,
+    favoriteCharacterIds: Set<String> = emptySet(),
+    onToggleFavorite: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val initialChar = remember(currentCharacterId, fallbackSeatIndex) {
@@ -69,14 +71,15 @@ fun CharacterPickerDialog(
     var searchQuery by remember { mutableStateOf("") }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
 
-    val filtered = remember(searchQuery) {
+    val filtered = remember(searchQuery, favoriteCharacterIds) {
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) ArcanaCharacters.ALL
+        val base = if (q.isEmpty()) ArcanaCharacters.ALL
         else ArcanaCharacters.ALL.filter {
             it.defaultName.lowercase().contains(q) ||
                 it.category.label.lowercase().contains(q) ||
                 it.description.lowercase().contains(q)
         }
+        base.sortedByDescending { it.id in favoriteCharacterIds }
     }
 
     Dialog(
@@ -178,6 +181,19 @@ fun CharacterPickerDialog(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            if (onToggleFavorite != null) {
+                                val isFav = selectedChar.id in favoriteCharacterIds
+                                IconButton(
+                                    onClick = { onToggleFavorite(selectedChar.id) },
+                                    modifier = Modifier.testTag("character_favorite_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                        contentDescription = if (isFav) "Quitar de favoritos" else "Guardar en favoritos",
+                                        tint = if (isFav) AntiqueGoldBright else MutedAsh
+                                    )
+                                }
                             }
                         }
 
@@ -297,6 +313,7 @@ fun CharacterPickerDialog(
                         val isHumanBlocked = holder != null && !holder.isBot
                         val isBotHeld = holder != null && holder.isBot
                         val isSelected = selectedChar.id == ch.id
+                        val isFav = ch.id in favoriteCharacterIds
 
                         Surface(
                             color = when {
@@ -306,11 +323,12 @@ fun CharacterPickerDialog(
                             },
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(
-                                width = if (isSelected) 2.2.dp else 1.dp,
+                                width = if (isSelected) 2.2.dp else if (isFav) 1.5.dp else 1.dp,
                                 color = when {
                                     isSelected -> AntiqueGoldBright
                                     isHumanBlocked -> ArcaneCrimson.copy(alpha = 0.55f)
                                     isBotHeld -> ArcaneAmber.copy(alpha = 0.65f)
+                                    isFav -> AntiqueGold.copy(alpha = 0.85f)
                                     else -> ch.glow.copy(alpha = 0.42f)
                                 }
                             ),
@@ -341,6 +359,16 @@ fun CharacterPickerDialog(
                                         dimmed = isHumanBlocked,
                                         modifier = Modifier.size(60.dp)
                                     )
+                                    if (isFav) {
+                                        Icon(
+                                            Icons.Rounded.Star,
+                                            contentDescription = "Favorito",
+                                            tint = AntiqueGoldBright,
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .size(16.dp)
+                                        )
+                                    }
                                     if (isSelected) {
                                         Icon(
                                             Icons.Rounded.CheckCircle,

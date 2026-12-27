@@ -461,7 +461,7 @@ fun ReversaTableOverlay(
 }
 
 /**
- * Coreografía física avanzada para «ROTACIÓN DE MAZOS» (anunciada como MEZCLA PERFECTA):
+ * Coreografía física avanzada para «ROTACIÓN DE MAZOS»:
  * 1. Eleva ligeramente los mazos de todos los jugadores al unísono.
  * 2. Separa las cartas de cada montón en abanico visible para transmitir peso y magia.
  * 3. Gira y desplaza todos los montones sincronizados hacia la dirección real del turno.
@@ -501,6 +501,19 @@ fun DeckRotationChainOverlay(
     val cardH = with(density) { 42.dp.toPx() }
     val liftPx = with(density) { 30.dp.toPx() }
     val orbitPath = remember { Path() }
+    val cardBackBrush = remember(cardH) {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFF4B2872), Color(0xFF1D0E2F)),
+            startY = -cardH / 2f,
+            endY = cardH / 2f
+        )
+    }
+    val cardCorner = remember { CornerRadius(5f, 5f) }
+    val ringStroke = remember { Stroke(width = 3.2f) }
+    val haloStroke = remember { Stroke(width = 3.0f) }
+    val orbitStroke = remember { Stroke(width = 4.2f, cap = StrokeCap.Round) }
+    val cardBorderStroke = remember { Stroke(width = 1.9f) }
+    val emblemStroke = remember { Stroke(width = 1.4f) }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val count = minOf(players.size, seatCoords.size)
@@ -539,7 +552,7 @@ fun DeckRotationChainOverlay(
             color = AntiqueGoldBright.copy(alpha = (0.14f + 0.16f * announceT) * overallFade),
             topLeft = Offset(tableCenter.x - ringRx, tableCenter.y - ringRy),
             size = Size(ringRx * 2f, ringRy * 2f),
-            style = Stroke(width = 3.2f)
+            style = ringStroke
         )
 
         // Subtle glowing seat halos (lift source + settle confirmation ring)
@@ -549,7 +562,7 @@ fun DeckRotationChainOverlay(
                 color = AntiqueGoldBright.copy(alpha = (0.28f + 0.26f * announceT) * overallFade),
                 radius = 40f + liftEase * 10f,
                 center = pos,
-                style = Stroke(width = 3.0f)
+                style = haloStroke
             )
             if (settleT > 0.04f) {
                 drawCircle(
@@ -592,7 +605,7 @@ fun DeckRotationChainOverlay(
             drawPath(
                 path = orbitPath,
                 color = AntiqueGoldBright.copy(alpha = 0.24f * overallFade),
-                style = Stroke(width = 4.2f, cap = StrokeCap.Round)
+                style = orbitStroke
             )
 
             val u = if (p < 0.28f) 0f else travelEase
@@ -655,27 +668,28 @@ fun DeckRotationChainOverlay(
                             color = Color(0x99040208).copy(alpha = overallFade),
                             topLeft = Offset(-cardW / 2f + 1.5f, -cardH / 2f + 3.5f),
                             size = Size(cardW, cardH),
-                            cornerRadius = CornerRadius(5f, 5f)
+                            cornerRadius = cardCorner
                         )
                         drawRoundRect(
-                            brush = Brush.verticalGradient(listOf(Color(0xFF4B2872), Color(0xFF1D0E2F))),
+                            brush = cardBackBrush,
                             topLeft = Offset(-cardW / 2f, -cardH / 2f),
                             size = Size(cardW, cardH),
-                            cornerRadius = CornerRadius(5f, 5f)
+                            cornerRadius = cardCorner,
+                            alpha = overallFade
                         )
                         drawRoundRect(
                             color = AntiqueGoldBright.copy(alpha = (0.78f + 0.22f * separation) * overallFade),
                             topLeft = Offset(-cardW / 2f, -cardH / 2f),
                             size = Size(cardW, cardH),
-                            cornerRadius = CornerRadius(5f, 5f),
-                            style = Stroke(width = 1.9f)
+                            cornerRadius = cardCorner,
+                            style = cardBorderStroke
                         )
                         // Subtle inner arcane gold diamond emblem on back
                         drawCircle(
                             color = AntiqueGoldBright.copy(alpha = 0.55f * overallFade),
                             radius = cardW * 0.16f,
                             center = Offset.Zero,
-                            style = Stroke(width = 1.4f)
+                            style = emblemStroke
                         )
                     }
                 }

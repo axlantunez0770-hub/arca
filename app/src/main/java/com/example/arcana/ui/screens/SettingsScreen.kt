@@ -29,9 +29,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Save
 import com.example.arcana.ArcanaUiState
 import com.example.arcana.ArcanaViewModel
+import com.example.arcana.data.ArcanaCharacter
+import com.example.arcana.data.ArcanaCharacters
+import com.example.arcana.data.GamePaceMode
 import com.example.arcana.data.GameSettings
+import com.example.arcana.ui.components.CharacterPickerDialog
+import com.example.arcana.ui.components.CharacterPortraitBox
+import com.example.arcana.ui.components.SkillPreviewOverlay
 import com.example.arcana.data.SkillLibrary
 import com.example.arcana.data.SkillOverride
 import com.example.arcana.data.SkillSlot
@@ -57,6 +68,7 @@ fun SettingsScreen(
     var activeTab by remember { mutableIntStateOf(0) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var editingSkill by remember { mutableStateOf<SkillSlot?>(null) }
+    var previewSkill by remember { mutableStateOf<SkillSlot?>(null) }
 
     Scaffold(
         containerColor = ObsidianNight,
@@ -114,27 +126,34 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 SettingsTabChip(
-                    label = "Ritmo y Audio",
+                    label = "Ritmo",
                     icon = Icons.Default.Speed,
                     selected = activeTab == 0,
                     modifier = Modifier.weight(1f).testTag("settings_tab_timing"),
                     onClick = { activeTab = 0 }
                 )
                 SettingsTabChip(
-                    label = "Habilidades (${SkillLibrary.IMPLEMENTED_COUNT})",
+                    label = "Habilidades",
                     icon = Icons.Default.AutoAwesome,
                     selected = activeTab == 1,
-                    modifier = Modifier.weight(1f).testTag("settings_tab_skills"),
+                    modifier = Modifier.weight(1.1f).testTag("settings_tab_skills"),
                     onClick = { activeTab = 1 }
+                )
+                SettingsTabChip(
+                    label = "Cuenta",
+                    icon = Icons.Default.Person,
+                    selected = activeTab == 2,
+                    modifier = Modifier.weight(1f).testTag("settings_tab_account"),
+                    onClick = { activeTab = 2 }
                 )
             }
 
-            if (activeTab == 0) {
-                TimingAndAudioTab(
+            when (activeTab) {
+                0 -> TimingAndAudioTab(
                     settings = settings,
                     onUpdate = { viewModel.updateGameSettings(it) },
                     onToggleMute = { viewModel.toggleMute() },
@@ -144,11 +163,16 @@ fun SettingsScreen(
                     onMusicChange = { viewModel.setMusicVolume(it) },
                     onRequestReset = { showResetConfirm = true }
                 )
-            } else {
-                SkillCustomizationTab(
+                1 -> SkillCustomizationTab(
                     overrides = settings.skillOverrides,
                     onEdit = { editingSkill = it },
+                    onPreview = { previewSkill = it },
                     onClearOverride = { viewModel.clearSkillOverride(it) }
+                )
+                else -> AccountProfileTab(
+                    settings = settings,
+                    onSaveProfile = { name, charId -> viewModel.updateAccountProfile(name, charId) },
+                    onToggleFavorite = { charId -> viewModel.toggleFavoriteCharacter(charId) }
                 )
             }
         }
@@ -165,7 +189,7 @@ fun SettingsScreen(
             },
             title = { Text("Restablecer valores", fontWeight = FontWeight.Bold) },
             text = {
-                Text("¿Restablecer todas las velocidades, volúmenes y personalizaciones de habilidades a los valores predeterminados?")
+                Text("¿Restablecer todas las velocidades, volúmenes y personalizaciones de habilidades a los valores predeterminados? Tu perfil de cuenta y estrellas favoritas se conservarán.")
             },
             confirmButton = {
                 Button(
@@ -203,6 +227,16 @@ fun SettingsScreen(
             }
         )
     }
+
+    previewSkill?.let { skill ->
+        SkillPreviewOverlay(
+            skill = skill,
+            gameSettings = settings,
+            overrides = settings.skillOverrides,
+            skillAudio = viewModel.audio.skillAudio,
+            onDismiss = { previewSkill = null }
+        )
+    }
 }
 
 @Composable
@@ -226,21 +260,258 @@ private fun SettingsTabChip(
         shape = RoundedCornerShape(14.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
+            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 label,
                 color = contentColor,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 13.sp,
+                fontSize = 11.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+@Composable
+private fun AccountProfileTab(
+    settings: GameSettings,
+    onSaveProfile: (String, String?) -> Unit,
+    onToggleFavorite: (String) -> Unit
+) {
+    var nameDraft by remember(settings.accountDisplayName) { mutableStateOf(settings.accountDisplayName) }
+    var selectedCharId by remember(settings.accountCharacterId) {
+        mutableStateOf(settings.accountCharacterId ?: ArcanaCharacters.ALL.first().id)
+    }
+    var showPicker by remember { mutableStateOf(false) }
+
+    val resolvedChar = remember(selectedCharId) {
+        ArcanaCharacters.resolve(selectedCharId, 0)
+    }
+    val favoriteChars = remember(settings.favoriteCharacterIds) {
+        settings.favoriteCharacterIds.mapNotNull { ArcanaCharacters.byId(it) }.distinctBy { it.id }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = ObsidianSurface,
+                border = BorderStroke(1.2.dp, AntiqueGold.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        "PERFIL DE CUENTA",
+                        color = AntiqueGoldBright,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp,
+                        letterSpacing = 1.sp
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        CharacterPortraitBox(
+                            character = resolvedChar,
+                            selected = true,
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showPicker = true }
+                                .testTag("account_avatar_preview")
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = resolvedChar.defaultName,
+                                color = ParchmentText,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp
+                            )
+                            Text(
+                                text = "Personaje principal · Se coloca primero en En Casa y por defecto en Online.",
+                                color = MutedAsh,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = nameDraft,
+                        onValueChange = { nameDraft = it.take(24) },
+                        label = { Text("Nombre de tu cuenta") },
+                        placeholder = { Text("Ej. Mi Nombre") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("account_name_input"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AntiqueGoldBright,
+                            focusedLabelColor = AntiqueGoldBright,
+                            focusedTextColor = ParchmentText,
+                            unfocusedTextColor = ParchmentText
+                        )
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showPicker = true },
+                            border = BorderStroke(1.dp, AntiqueGold),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("account_pick_character_button")
+                        ) {
+                            Icon(Icons.Rounded.Person, contentDescription = null, tint = AntiqueGoldBright, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("PERSONAJE", color = AntiqueGoldBright, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = { onSaveProfile(nameDraft, selectedCharId) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AntiqueGold,
+                                contentColor = ObsidianNight
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("account_save_profile_button")
+                        ) {
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("GUARDAR", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = ObsidianSurface,
+                border = BorderStroke(1.dp, ObsidianCardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Star, contentDescription = null, tint = AntiqueGoldBright, modifier = Modifier.size(20.dp))
+                        Text(
+                            "PERSONAJES FAVORITOS (${favoriteChars.size})",
+                            color = AntiqueGoldBright,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            letterSpacing = 0.8.sp
+                        )
+                    }
+                    if (favoriteChars.isEmpty()) {
+                        Text(
+                            "Aún no tienes favoritos. Abre el selector de personajes y toca la estrella ★ para destacarlos; nunca se borran aunque actualices la app.",
+                            color = MutedAsh,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    } else {
+                        favoriteChars.forEach { ch ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = ObsidianElevated,
+                                border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CharacterPortraitBox(
+                                        character = ch,
+                                        selected = ch.id == selectedCharId,
+                                        modifier = Modifier.size(44.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(ch.defaultName, color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                        Text(ch.category.label, color = Color(ch.category.badgeHex), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleFavorite(ch.id) },
+                                        modifier = Modifier.testTag("account_unstar_${ch.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Star,
+                                            contentDescription = "Quitar estrella de ${ch.defaultName}",
+                                            tint = AntiqueGoldBright
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = ObsidianElevated.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, ObsidianCardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Tu perfil y tus estrellas favoritas permanecen guardados aunque la app se actualice o restablezcas velocidades y audio. Puedes editar el nombre temporalmente en cada partida local; en Online siempre se usa tu cuenta por defecto.",
+                    color = MutedAsh,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+    }
+
+    if (showPicker) {
+        CharacterPickerDialog(
+            targetPlayerId = "account_profile",
+            currentParticipantName = nameDraft.ifBlank { resolvedChar.defaultName },
+            currentCharacterId = selectedCharId,
+            fallbackSeatIndex = 0,
+            occupiedByCharacterId = emptyMap(),
+            onSelectCharacter = { ch: ArcanaCharacter, updatedName: String ->
+                selectedCharId = ch.id
+                nameDraft = updatedName.take(24)
+                onSaveProfile(nameDraft, selectedCharId)
+                null
+            },
+            onRandomize = {
+                val rnd = ArcanaCharacters.ALL.random()
+                rnd to rnd.defaultName
+            },
+            favoriteCharacterIds = settings.favoriteCharacterIds.toSet(),
+            onToggleFavorite = onToggleFavorite,
+            onDismiss = { showPicker = false }
+        )
     }
 }
 
@@ -392,50 +663,98 @@ private fun TimingAndAudioTab(
 
         item {
             SettingsCardHeader(
-                title = "VELOCIDADES Y DURACIONES",
-                subtitle = "Cada ajuste modifica en tiempo real las animaciones, repartos y pausas de partida.",
-                icon = Icons.Default.Timer
+                title = "RITMO, APRENDIZAJE Y PRIVACIDAD",
+                subtitle = "El modo Tranquilo es el recomendado para principiantes y partidas familiares.",
+                icon = Icons.Default.School
             ) {
-                // Quick presets
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 10.dp),
+                        .padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    PresetPill("Rápido", Modifier.weight(1f)) {
-                        onUpdate {
-                            it.copy(
-                                cardAnimMs = 300L, dealCardMs = 150L, botDelayMs = 700L,
-                                botEasyDelayMs = 550L, botMediumDelayMs = 700L, botExpertDelayMs = 900L,
-                                hudMessageMs = 3200L, skillIntroMs = 1300L, penaltyAnimMs = 480L,
-                                colorChangeMs = 600L, skipTurnMs = 700L, drawCardMs = 280L,
-                                specialSkillAnimMs = 900L
-                            )
+                    GamePaceMode.entries.forEach { mode ->
+                        PresetPill(
+                            label = if (mode == GamePaceMode.TRANQUILO) "${mode.label} ★" else mode.label,
+                            selected = settings.paceMode == mode,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_pace_${mode.name.lowercase()}")
+                        ) {
+                            onUpdate { it.applyPaceMode(mode) }
                         }
                     }
-                    PresetPill("Normal", Modifier.weight(1f)) {
-                        onUpdate {
-                            it.copy(
-                                cardAnimMs = 520L, dealCardMs = 260L, botDelayMs = 1350L,
-                                botEasyDelayMs = 1050L, botMediumDelayMs = 1350L, botExpertDelayMs = 1650L,
-                                hudMessageMs = 5000L, skillIntroMs = 2200L, penaltyAnimMs = 780L,
-                                colorChangeMs = 950L, skipTurnMs = 1100L, drawCardMs = 480L,
-                                specialSkillAnimMs = 1500L
-                            )
-                        }
+                }
+                Text(
+                    text = settings.paceMode.description,
+                    color = AntiqueGoldBright.copy(alpha = 0.9f),
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ObsidianCardBorder)
+                SettingsToggleRow(
+                    title = "Modo aprendizaje",
+                    subtitle = "Explicaciones breves de reglas reales, bots más pausados y más tiempo de lectura.",
+                    checked = settings.learningModeEnabled,
+                    testTag = "settings_learning_mode_switch"
+                ) { enabled -> onUpdate { it.copy(learningModeEnabled = enabled) } }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ObsidianCardBorder)
+                SettingsToggleRow(
+                    title = "Privacidad local al compartir teléfono",
+                    subtitle = "Oculta las cartas completamente entre turnos humanos y pide confirmar identidad.",
+                    checked = settings.localPrivacyModeEnabled,
+                    testTag = "settings_local_privacy_switch"
+                ) { enabled -> onUpdate { it.copy(localPrivacyModeEnabled = enabled) } }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ObsidianCardBorder)
+                SettingsToggleRow(
+                    title = "Pausa automática entre turnos",
+                    subtitle = "Pausa la partida cada vez que cambia el turno activo.",
+                    checked = settings.autoPauseBetweenTurns,
+                    testTag = "settings_auto_pause_turn_switch"
+                ) { enabled -> onUpdate { it.copy(autoPauseBetweenTurns = enabled) } }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ObsidianCardBorder)
+                SettingsToggleRow(
+                    title = "Continuar automáticamente tras eventos",
+                    subtitle = "Si se desactiva, muestra «CONTINUAR» tras habilidades, castigos o cambios de sentido.",
+                    checked = settings.autoContinueAfterEvent,
+                    testTag = "settings_auto_continue_switch"
+                ) { enabled -> onUpdate { it.copy(autoContinueAfterEvent = enabled) } }
+            }
+        }
+
+        item {
+            SettingsCardHeader(
+                title = "VELOCIDADES Y DURACIONES",
+                subtitle = "Ajusta el tiempo de lectura y velocidad exacta de animaciones y bots.",
+                icon = Icons.Default.Timer
+            ) {
+                DurationSliderRow("Tiempo de lectura tras eventos", settings.eventReadPauseMs, 400L..4000L) { v ->
+                    onUpdate { it.copy(eventReadPauseMs = v) }
+                }
+                Column(modifier = Modifier.padding(top = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Velocidad de animaciones", color = ParchmentText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "${"%.2f".format(settings.animationSpeedMultiplier)}x",
+                            color = AntiqueGoldBright,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-                    PresetPill("Cinemático", Modifier.weight(1f)) {
-                        onUpdate {
-                            it.copy(
-                                cardAnimMs = 820L, dealCardMs = 420L, botDelayMs = 2100L,
-                                botEasyDelayMs = 1750L, botMediumDelayMs = 2100L, botExpertDelayMs = 2500L,
-                                hudMessageMs = 7200L, skillIntroMs = 3400L, penaltyAnimMs = 1200L,
-                                colorChangeMs = 1400L, skipTurnMs = 1600L, drawCardMs = 760L,
-                                specialSkillAnimMs = 2400L
-                            )
-                        }
-                    }
+                    Slider(
+                        value = settings.animationSpeedMultiplier,
+                        onValueChange = { v -> onUpdate { it.copy(animationSpeedMultiplier = (v * 20f).roundToInt() / 20f) } },
+                        valueRange = 0.6f..1.6f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = AntiqueGoldBright,
+                            activeTrackColor = AntiqueGold,
+                            inactiveTrackColor = ObsidianCardBorder
+                        ),
+                        modifier = Modifier.testTag("settings_animation_speed_slider")
+                    )
                 }
 
                 DurationSliderRow("Animación de carta jugada", settings.cardAnimMs, 200L..1200L) { v ->
@@ -501,6 +820,7 @@ private fun TimingAndAudioTab(
 private fun SkillCustomizationTab(
     overrides: Map<Int, SkillOverride>,
     onEdit: (SkillSlot) -> Unit,
+    onPreview: (SkillSlot) -> Unit,
     onClearOverride: (Int) -> Unit
 ) {
     val officialSkills = remember { SkillLibrary.officialSlots().filter { !it.isReserved } }
@@ -594,6 +914,16 @@ private fun SkillCustomizationTab(
                             "Duración: ${slot.durationLabel}" + (ov?.introMs?.let { " · Presentación: ${"%.1f".format(it / 1000f)} s" } ?: ""),
                             color = AntiqueGold,
                             fontSize = 11.sp
+                        )
+                    }
+                    IconButton(
+                        onClick = { onPreview(slot) },
+                        modifier = Modifier.testTag("settings_preview_${slot.slotNumber}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Ver demostración de ${slot.name}",
+                            tint = ArcaneShield
                         )
                     }
                     if (isCustomized) {
@@ -765,18 +1095,62 @@ private fun SettingsCardHeader(
 }
 
 @Composable
-private fun PresetPill(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = ParchmentText, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+            Text(subtitle, color = MutedAsh, fontSize = 11.sp, lineHeight = 14.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = ObsidianNight,
+                checkedTrackColor = AntiqueGoldBright
+            ),
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
+private fun PresetPill(
+    label: String,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     Surface(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
-            .border(1.dp, AntiqueGold.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+            .border(
+                width = if (selected) 1.6.dp else 1.dp,
+                color = if (selected) AntiqueGoldBright else AntiqueGold.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(10.dp)
+            )
             .clickable(onClick = onClick),
-        color = ObsidianElevated,
+        color = if (selected) AntiqueGold.copy(alpha = 0.24f) else ObsidianElevated,
         shape = RoundedCornerShape(10.dp)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
-            Text(label, color = AntiqueGoldBright, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
+            Text(
+                label,
+                color = if (selected) AntiqueGoldBright else MutedAsh,
+                fontSize = 11.5.sp,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }

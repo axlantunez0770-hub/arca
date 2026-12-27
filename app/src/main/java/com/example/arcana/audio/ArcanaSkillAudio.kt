@@ -549,6 +549,72 @@ class ArcanaSkillAudio(
         )
     }
 
+    /** Clic metálico individual al cargar cada recámara del tambor (Ruleta Rusa Fase 1). */
+    fun playRouletteCylinderLoad(chamberIndex: Int) {
+        if (!canPlay("roulette_load", 75L)) return
+        val vol = effectiveVolume(0.26f)
+        if (vol <= 0f) return
+        val baseFreq = 690.0 + (chamberIndex % 8) * 32.0
+        playNotes(
+            notes = listOf(
+                ToneSpec(baseFreq, baseFreq * 0.62, 34, 0, harmonic = 0.36f, gain = 0.72f),
+                ToneSpec(1320.0, 920.0, 20, 12, harmonic = 0.22f, gain = 0.45f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Cierre seco del tambor seguido de giro breve de aleatorización. */
+    fun playRouletteChamberSpin(eventKey: String? = null) {
+        if (!canPlay("roulette_spin_cin", 320L, eventKey)) return
+        val vol = effectiveVolume(0.32f)
+        if (vol <= 0f) return
+        val ticks = (0 until 7).map { i ->
+            ToneSpec(
+                freqStart = 820.0 - i * 48.0,
+                freqEnd = 600.0 - i * 38.0,
+                durationMs = 26,
+                delayMs = i * (36 + i * 6),
+                harmonic = 0.28f,
+                gain = 0.55f
+            )
+        }
+        playNotes(
+            notes = listOf(
+                ToneSpec(240.0, 140.0, 60, 0, harmonic = 0.42f, gain = 0.80f)
+            ) + ticks,
+            volume = vol
+        )
+    }
+
+    /** Latido grave de suspenso justo antes de accionar el gatillo. */
+    fun playRouletteSuspenseBeat(eventKey: String? = null) {
+        if (!canPlay("roulette_suspense", 350L, eventKey)) return
+        val vol = effectiveVolume(0.30f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(98.0, 64.0, 120, 0, harmonic = 0.14f, gain = 0.82f, softWave = true),
+                ToneSpec(88.0, 56.0, 160, 180, harmonic = 0.12f, gain = 0.72f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Respiración metálica/acorde suave cuando la recámara está vacía. */
+    fun playRouletteDryRelief(eventKey: String? = null) {
+        if (!canPlay("roulette_relief", 280L, eventKey)) return
+        val vol = effectiveVolume(0.26f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(940.0, 420.0, 34, 0, harmonic = 0.30f, gain = 0.70f),
+                ToneSpec(329.63, 392.0, 220, 75, harmonic = 0.16f, gain = 0.44f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
     fun playSkillPreviewTap(skillId: SkillId) {
         playGenericSkillPresentation(skillId, eventKey = null)
     }
@@ -1072,6 +1138,27 @@ class ArcanaSkillAudio(
         )
     }
 
+    /** Sonido cristalino de hielo quebrándose y liberando al personaje al terminar Bajo Cero. */
+    fun playBajoCeroThaw(eventKey: String? = null) {
+        if (!canPlay("bajo_cero_thaw", 500L, eventKey)) return
+        val vol = effectiveVolume(0.40f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                // Grieta inicial fina y aguda
+                ToneSpec(freqStart = 2140.0, freqEnd = 1480.0, durationMs = 46, delayMs = 0, harmonic = 0.28f, gain = 0.68f),
+                ToneSpec(freqStart = 1860.0, freqEnd = 1220.0, durationMs = 38, delayMs = 70, harmonic = 0.30f, gain = 0.60f),
+                // Ruptura escalonada de escarcha
+                ToneSpec(freqStart = 2420.0, freqEnd = 980.0, durationMs = 78, delayMs = 140, harmonic = 0.34f, gain = 0.72f),
+                // Chispas de fragmentos cayendo y brisa de liberación
+                ToneSpec(freqStart = 1660.0, freqEnd = 2280.0, durationMs = 110, delayMs = 210, harmonic = 0.14f, gain = 0.36f, softWave = true),
+                ToneSpec(freqStart = 1320.0, freqEnd = 1760.0, durationMs = 140, delayMs = 270, harmonic = 0.12f, gain = 0.32f, softWave = true),
+                ToneSpec(freqStart = 587.33, freqEnd = 880.0, durationMs = 260, delayMs = 260, harmonic = 0.16f, gain = 0.34f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
     // ---------------- DALTONISMO GLOBAL ----------------
 
     /** 1. Aparición de la rueda cromática de los 4 colores. */
@@ -1143,6 +1230,75 @@ class ArcanaSkillAudio(
 
     /** Transición visual silenciosa: se eliminó el sonido agudo de cambio de turno. */
     fun playSoulTransfer(eventKey: String? = null) { /* Intencionalmente silencioso */ }
+
+    // ---------------- BAJO CERO (CARGA Y LANZAMIENTO) ----------------
+
+    fun playBajoCeroCharge(eventKey: String? = null) {
+        if (!canPlay("bajo_cero_charge", 450L, eventKey)) return
+        val vol = effectiveVolume(0.32f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 392.0, freqEnd = 784.0, durationMs = 260, delayMs = 0, harmonic = 0.24f, gain = 0.48f, softWave = true),
+                ToneSpec(freqStart = 1174.66, freqEnd = 1760.0, durationMs = 220, delayMs = 110, harmonic = 0.16f, gain = 0.34f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playBajoCeroLaunch(eventKey: String? = null) {
+        if (!canPlay("bajo_cero_launch", 400L, eventKey)) return
+        val vol = effectiveVolume(0.38f)
+        if (vol <= 0f) return
+        playEagleWingBurst(durationMs = 280, volume = vol * 0.72f, flaps = 1, pitchFactor = 1.45f, rising = false)
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 1660.0, freqEnd = 620.0, durationMs = 210, delayMs = 0, harmonic = 0.28f, gain = 0.62f)
+            ),
+            volume = vol
+        )
+    }
+
+    // ---------------- EPIDEMIA (CADENA DE IMPACTOS) ----------------
+
+    fun playEpidemiaPulse(eventKey: String? = null) {
+        if (!canPlay("epidemia_pulse", 400L, eventKey)) return
+        val vol = effectiveVolume(0.34f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 196.0, freqEnd = 146.83, durationMs = 240, delayMs = 0, harmonic = 0.32f, gain = 0.60f, softWave = true),
+                ToneSpec(freqStart = 293.66, freqEnd = 220.0, durationMs = 260, delayMs = 90, harmonic = 0.22f, gain = 0.44f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playEpidemiaChainHit(stepIndex: Int, eventKey: String? = null) {
+        if (!canPlay("epidemia_hit_$stepIndex", 120L, eventKey)) return
+        val vol = effectiveVolume(0.38f)
+        if (vol <= 0f) return
+        val pitchScale = 1.0 + (stepIndex.coerceAtMost(6) * 0.08)
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 260.0 * pitchScale, freqEnd = 135.0 * pitchScale, durationMs = 150, delayMs = 0, harmonic = 0.36f, gain = 0.70f),
+                ToneSpec(freqStart = 520.0 * pitchScale, freqEnd = 340.0 * pitchScale, durationMs = 110, delayMs = 30, harmonic = 0.18f, gain = 0.36f)
+            ),
+            volume = vol
+        )
+    }
+
+    fun playEpidemiaBlocked(stepIndex: Int, eventKey: String? = null) {
+        if (!canPlay("epidemia_block_$stepIndex", 120L, eventKey)) return
+        val vol = effectiveVolume(0.30f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 880.0, freqEnd = 1318.5, durationMs = 140, delayMs = 0, harmonic = 0.16f, gain = 0.46f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
 
     fun stopAll() {
         val snapshot = activeTracks.toList()

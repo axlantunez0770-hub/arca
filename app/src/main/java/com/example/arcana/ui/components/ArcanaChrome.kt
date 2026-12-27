@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -122,19 +123,21 @@ fun ArcanaTopBar(
         } else {
             Spacer(Modifier.width(12.dp))
         }
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineMedium,
                 color = AntiqueGoldBright,
-                maxLines = 1
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
             if (subtitle != null) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MutedAsh,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
             }
         }
@@ -326,13 +329,15 @@ fun TopMagicEffectsPanel(
             .animateContentSize(animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f))
             .padding(horizontal = 8.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         if (instantNotifications.isNotEmpty()) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 instantNotifications.forEach { notif ->
                     InstantSkillNotificationBanner(
@@ -343,10 +348,12 @@ fun TopMagicEffectsPanel(
             }
         }
         if (activeEffects.isNotEmpty()) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 activeEffects.forEach { eff ->
                     ActiveEffectMagicChip(
@@ -673,6 +680,7 @@ fun SkillDetailDialog(
     skill: SkillSlot,
     isFromSpecialDeckCard: Boolean = false,
     specialDeckIndex: Int? = null,
+    onPreview: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val theme = skillVisualTheme(skill.skillId)
@@ -840,34 +848,14 @@ fun SkillDetailDialog(
                         }
                     }
 
-                    DetailSectionCard(title = "DESCRIPCIÓN", accent = accent) {
-                        Text(skill.description, style = MaterialTheme.typography.bodyLarge, color = ParchmentText)
-                    }
-
-                    DetailSectionCard(title = "EFECTO EN PARTIDA", accent = AntiqueGoldBright) {
-                        Text(skill.effectSummary, style = MaterialTheme.typography.bodyMedium, color = AntiqueGoldBright)
-                    }
-
-                    if (skill.needs.isNotEmpty()) {
-                        DetailSectionCard(title = "PROCEDIMIENTO", accent = ArcaneShield) {
-                            Text(
-                                text = skill.needs.joinToString(" · ") { it.name.replace('_', ' ').lowercase().replaceFirstChar(Char::uppercase) },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = ArcaneShield
-                            )
-                        }
-                    }
-
-                    if (skill.restrictions.isNotBlank()) {
-                        DetailSectionCard(title = "RESTRICCIONES Y ADVERTENCIAS", accent = ArcaneCrimson) {
-                            Text(skill.restrictions, style = MaterialTheme.typography.bodyMedium, color = ParchmentText)
-                        }
+                    DetailSectionCard(title = "GUÍA OFICIAL", accent = accent) {
+                        SkillPlainGuideBlock(skill = skill, compact = false)
                     }
 
                     if (skill.hasColorChange || specialDeckIndex == 16) {
                         DetailSectionCard(title = "CAMBIO DE COLOR", accent = AntiqueGoldBright) {
                             Text(
-                                "Carta especial negra con rueda de 4 colores: permite elegir el nuevo color activo tras resolver su efecto.",
+                                "Carta especial negra con rueda de 4 colores: te deja elegir el nuevo color activo cuando termina su efecto.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = AntiqueGoldBright
                             )
@@ -877,30 +865,155 @@ fun SkillDetailDialog(
                     Spacer(Modifier.height(8.dp))
                 }
 
-                // Footer close button only
+                // Footer actions
                 Surface(
                     color = ObsidianElevated.copy(alpha = 0.94f),
                     border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.35f))
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(
-                            text = "Solo lectura · Esta vista nunca activa la habilidad.",
+                            text = "Solo lectura · Esta vista nunca activa la habilidad en tu partida.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedAsh,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                         )
-                        Button(
-                            onClick = onDismiss,
-                            colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("skill_detail_close_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("CERRAR INSPECCIÓN", fontWeight = FontWeight.Bold)
+                            if (onPreview != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onPreview()
+                                    },
+                                    border = androidx.compose.foundation.BorderStroke(1.2.dp, ArcaneShield),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp)
+                                        .testTag("skill_detail_preview_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Ver demostración",
+                                        tint = ArcaneShield,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("VER DEMO", color = ArcaneShield, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                            Button(
+                                onClick = onDismiss,
+                                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("skill_detail_close_button")
+                            ) {
+                                Text("CERRAR", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Bloque único reutilizable para mostrar cualquier habilidad en el formato estándar sencillo:
+ * NOMBRE, ¿QUÉ HACE?, ¿CÓMO SE USA?, ¿QUÉ PASA DESPUÉS? e IMPORTANTE (solo si existe).
+ */
+@Composable
+fun SkillPlainGuideBlock(
+    skill: SkillSlot,
+    overrides: Map<Int, SkillOverride> = emptyMap(),
+    compact: Boolean = false,
+    includeName: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val guide = remember(skill, overrides) { SkillLibrary.plainGuideFor(skill, overrides) }
+    val labelSize = if (compact) 10.sp else 11.sp
+    val bodySize = if (compact) 12.sp else 13.5.sp
+    val lineHeight = if (compact) 16.sp else 19.sp
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 9.dp)
+    ) {
+        if (includeName) {
+            GuideFieldLine(
+                label = "NOMBRE",
+                text = guide.name,
+                labelColor = AntiqueGoldBright,
+                labelSize = labelSize,
+                bodySize = bodySize,
+                lineHeight = lineHeight
+            )
+        }
+        GuideFieldLine(
+            label = "¿QUÉ HACE?",
+            text = guide.whatItDoes,
+            labelColor = AntiqueGoldBright,
+            labelSize = labelSize,
+            bodySize = bodySize,
+            lineHeight = lineHeight
+        )
+        GuideFieldLine(
+            label = "¿CÓMO SE USA?",
+            text = guide.howToUse,
+            labelColor = ArcaneShield,
+            labelSize = labelSize,
+            bodySize = bodySize,
+            lineHeight = lineHeight
+        )
+        if (guide.whatHappensNext.isNotBlank()) {
+            GuideFieldLine(
+                label = "¿QUÉ PASA DESPUÉS?",
+                text = guide.whatHappensNext,
+                labelColor = ParchmentText,
+                labelSize = labelSize,
+                bodySize = bodySize,
+                lineHeight = lineHeight
+            )
+        }
+        if (guide.important.isNotBlank()) {
+            GuideFieldLine(
+                label = "IMPORTANTE",
+                text = guide.important,
+                labelColor = ArcaneCrimson,
+                labelSize = labelSize,
+                bodySize = bodySize,
+                lineHeight = lineHeight
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuideFieldLine(
+    label: String,
+    text: String,
+    labelColor: Color,
+    labelSize: androidx.compose.ui.unit.TextUnit,
+    bodySize: androidx.compose.ui.unit.TextUnit,
+    lineHeight: androidx.compose.ui.unit.TextUnit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Text(
+            text = label,
+            color = labelColor,
+            fontSize = labelSize,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.6.sp
+        )
+        Text(
+            text = text,
+            color = ParchmentText,
+            fontSize = bodySize,
+            lineHeight = lineHeight
+        )
     }
 }
 
@@ -1009,6 +1122,7 @@ fun AudioSettingsDialog(
 fun Selected16Dialog(
     skills: List<SkillSlot>,
     selectedSlots: List<Int>,
+    onRemoveSlot: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val selected = selectedSlots.mapNotNull { num -> skills.find { it.slotNumber == num } }
@@ -1029,6 +1143,9 @@ fun Selected16Dialog(
                     .verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (selected.isEmpty()) {
+                    Text("Aún no has seleccionado habilidades.", color = MutedAsh, fontSize = 12.sp)
+                }
                 selected.forEachIndexed { idx, s ->
                     val theme = skillVisualTheme(s.skillId)
                     Row(
@@ -1060,6 +1177,19 @@ fun Selected16Dialog(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(s.name, color = ParchmentText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             Text(s.confirmedColor?.label ?: "Especial Arcano", color = MutedAsh, fontSize = 10.sp)
+                        }
+                        if (onRemoveSlot != null) {
+                            IconButton(
+                                onClick = { onRemoveSlot(s.slotNumber) },
+                                modifier = Modifier.testTag("remove_selected_slot_${s.slotNumber}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Quitar ${s.name}",
+                                    tint = ArcaneCrimson,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -70,7 +70,7 @@ object TableEventTitles {
 
     fun forSkill(skillId: SkillId, colorParam: CardColor? = null, subtitle: String? = null, id: Long): TableEventTitleState {
         return when (skillId) {
-            SkillId.ROTACION_DE_MAZOS -> TableEventTitleState(id, "MEZCLA PERFECTA", subtitle, TableTitleStyle.PERFECT_SHUFFLE, 1850L)
+            SkillId.ROTACION_DE_MAZOS -> TableEventTitleState(id, "ROTACIÓN DE MAZOS", subtitle ?: "Intercambio de manos", TableTitleStyle.PERFECT_SHUFFLE, 1850L)
             SkillId.MEZCLA_IMPERFECTA -> TableEventTitleState(id, "MEZCLA IMPERFECTA", subtitle, TableTitleStyle.RANDOMIZE, 1750L)
             SkillId.DOMO_IMPENETRABLE -> TableEventTitleState(id, "DOMO IMPENETRABLE", subtitle, TableTitleStyle.DOME_SHIELD, 1650L)
             SkillId.VINCULO_DE_SANGRE -> TableEventTitleState(id, "VÍNCULO DE SANGRE", subtitle, TableTitleStyle.BLOOD_BOND, 1700L)
@@ -97,7 +97,7 @@ object TableEventTitles {
     }
 
     fun forVisualEvent(eventType: VisualEventType, colorParam: CardColor? = null, id: Long): TableEventTitleState? = when (eventType) {
-        VisualEventType.DECK_ROTATION -> TableEventTitleState(id, "MEZCLA PERFECTA", "Rotación de mazos", TableTitleStyle.PERFECT_SHUFFLE, 1900L)
+        VisualEventType.DECK_ROTATION -> TableEventTitleState(id, "ROTACIÓN DE MAZOS", "Intercambio de manos", TableTitleStyle.PERFECT_SHUFFLE, 1900L)
         VisualEventType.REVERSE_DIR -> TableEventTitleState(id, "CAMBIO DE SENTIDO", null, TableTitleStyle.REVERSE, 1300L)
         VisualEventType.COLOR_CHANGE -> TableEventTitleState(id, "CAMBIO DE COLOR", colorParam?.label?.uppercase(), TableTitleStyle.COLOR_CHANGE, 1350L)
         VisualEventType.SKIP_TURN -> TableEventTitleState(id, "PIERDE TURNO", null, TableTitleStyle.DANGER, 1150L)
@@ -207,6 +207,7 @@ fun TableEventTitleOverlay(
                     color = style.deepBg,
                     border = BorderStroke(1.6.dp, style.accent.copy(alpha = 0.88f * glowAlpha)),
                     modifier = Modifier
+                        .widthIn(max = 320.dp)
                         .shadow(
                             elevation = 10.dp,
                             shape = RoundedCornerShape(14.dp),
@@ -219,6 +220,11 @@ fun TableEventTitleOverlay(
                             }
                         }
                 ) {
+                    val titleSize = when {
+                        shown.title.length >= 20 -> 12.sp
+                        shown.title.length >= 14 -> 13.5.sp
+                        else -> 14.5.sp
+                    }
                     Column(
                         modifier = Modifier
                             .background(
@@ -230,28 +236,32 @@ fun TableEventTitleOverlay(
                                     )
                                 )
                             )
-                            .padding(horizontal = 20.dp, vertical = 7.dp),
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
                             text = shown.title,
                             color = style.secondary,
-                            fontSize = 14.5.sp,
+                            fontSize = titleSize,
+                            lineHeight = titleSize * 1.18f,
                             fontWeight = FontWeight.Black,
-                            letterSpacing = 1.6.sp,
+                            letterSpacing = 1.1.sp,
                             textAlign = TextAlign.Center,
-                            maxLines = 1
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                         if (!shown.subtitle.isNullOrBlank()) {
-                            Spacer(Modifier.height(1.dp))
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = shown.subtitle.uppercase(),
                                 color = style.accent,
                                 fontSize = 9.5.sp,
+                                lineHeight = 11.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.1.sp,
+                                letterSpacing = 0.9.sp,
                                 textAlign = TextAlign.Center,
-                                maxLines = 1
+                                maxLines = 2,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                         }
                     }

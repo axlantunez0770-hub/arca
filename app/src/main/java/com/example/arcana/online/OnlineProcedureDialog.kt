@@ -34,6 +34,8 @@ import com.example.arcana.ui.components.BlackCardColorWheel
 import com.example.arcana.ui.components.ColorSearchWheel
 import com.example.arcana.ui.components.ForbiddenColorWheel
 import com.example.arcana.ui.components.MezclaImperfectaSelectorPanel
+import com.example.arcana.ui.components.SkillPlainGuideBlock
+import com.example.arcana.ui.components.RuletaRusaCinematicOverlay
 import com.example.arcana.ui.components.SkillThematicAnimation
 import com.example.arcana.ui.components.TavernMiniAvatar
 import com.example.arcana.ui.components.TavernSeatThemes
@@ -63,6 +65,73 @@ fun OnlineProcedureDialog(
     val skillId = proc.skillSlotNumber?.let { SkillId.fromSlot(it) }
     val theme = skillVisualTheme(skillId)
     val meta = proc.skillSlotNumber?.let { SkillLibrary.bySlot(it) }
+
+    // Shared 6-phase cinematic Ruleta Rusa presentation (server/host stays 100% authoritative!)
+    if (proc.type == PendingProcedureType.RULETA_RUSA) {
+        val fakePlayers = remember(room.players) {
+            room.players.map { seat ->
+                Player(
+                    id = seat.id,
+                    name = seat.name,
+                    type = if (seat.isBot) PlayerType.BOT else PlayerType.HUMAN,
+                    difficulty = seat.difficulty,
+                    characterId = seat.characterId
+                )
+            }
+        }
+        val readOnlyGame = remember(room.roomCode, room.turnNumber, room.direction, room.activeColor, fakePlayers) {
+            EnCasaGameState(
+                matchId = room.roomCode,
+                players = fakePlayers,
+                selectedSkillSlots = room.selectedSkillSlots,
+                currentPlayerIndex = room.currentPlayerIndex,
+                direction = room.direction,
+                activeColor = room.activeColor,
+                turnNumber = room.turnNumber,
+                phase = GamePhase.PROCEDURE_PAUSED
+            )
+        }
+        val readOnlyProc = remember(proc) {
+            PendingProcedure(
+                id = proc.id,
+                type = proc.type,
+                activatorPlayerId = proc.activatorPlayerId,
+                skillSlotNumber = proc.skillSlotNumber,
+                skillName = proc.skillName,
+                step = proc.step,
+                currentResponderId = proc.currentResponderId,
+                statusMessage = proc.statusMessage,
+                revealReady = proc.revealReady,
+                revealSummary = proc.revealSummary,
+                penalizedPlayerIds = proc.penalizedPlayerIds,
+                currentChamber = proc.currentChamber,
+                bulletChamber = -1, // NEVER sent or exposed to clients!
+                rouletteParticipantIds = proc.rouletteParticipantIds,
+                rouletteShooterId = proc.currentResponderId
+            )
+        }
+        val canConfigure = proc.step == 0 && !proc.revealReady && selfSeat.id == proc.activatorPlayerId
+        val canFire = proc.step == 1 && !proc.revealReady && selfSeat.id == proc.currentResponderId
+        RuletaRusaCinematicOverlay(
+            game = readOnlyGame,
+            proc = readOnlyProc,
+            settings = GameSettings.DEFAULT.copy(paceMode = GamePaceMode.NORMAL),
+            skillAudio = null,
+            activeShot = null,
+            canHumanConfigure = canConfigure,
+            canHumanFire = canFire,
+            onConfigureRoulette = { _, starter ->
+                onSend(OnlineActionType.SET_ROULETTE_STARTER, null, starter, null, null, null, null)
+            },
+            onFireTrigger = { shooterId ->
+                onSend(OnlineActionType.FIRE_ROULETTE, null, shooterId, null, null, null, null)
+            },
+            onAcknowledgeClosing = {
+                onSend(OnlineActionType.ACK_PROCEDURE_REVEAL, null, null, null, null, null, null)
+            }
+        )
+        return
+    }
     val lockedIds = remember(room.lockedCards) { room.lockedCards.map { it.cardId }.toSet() }
     val unlockedHand = remember(myHand, lockedIds) { myHand.filterNot { it.id in lockedIds } }
 
@@ -166,10 +235,10 @@ fun OnlineProcedureDialog(
                             border = BorderStroke(1.dp, ObsidianCardBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                meta.description,
-                                color = ParchmentText,
-                                fontSize = 12.sp,
+                            SkillPlainGuideBlock(
+                                skill = meta,
+                                compact = true,
+                                includeName = true,
                                 modifier = Modifier.padding(12.dp)
                             )
                         }
@@ -205,13 +274,25 @@ fun OnlineProcedureDialog(
                         border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            proc.revealSummary.ifBlank { proc.statusMessage },
-                            color = ParchmentText,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(14.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (proc.type == PendingProcedureType.LA_ULTIMA_MENTIRA) {
+                                com.example.arcana.ui.components.UltimaMentiraRevealCard(
+                                    revealedCard = proc.revealedMentiraCard,
+                                    requestedColor = proc.publicSelectedColor,
+                                    declaredColor = proc.claimedColor
+                                )
+                            }
+                            Text(
+                                proc.revealSummary.ifBlank { proc.statusMessage },
+                                color = ParchmentText,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                     if (isMyTurn) {
                         Button(
@@ -554,40 +635,38 @@ fun OnlineProcedureDialog(
                             ) { Text("DEVOLVER (${chosen.size}/$countToReturn)", fontWeight = FontWeight.Bold) }
                         }
                         PendingProcedureType.LA_ULTIMA_MENTIRA -> {
-                            when (proc.step) {
-                                0 -> {
-                                    var targetId by remember(proc.id) { mutableStateOf<String?>(null) }
-                                    PlayerPickerList(others) { targetId = it }
-                                    if (targetId != null) {
-                                        ColorPickerRow { c ->
-                                            onSend(OnlineActionType.SUBMIT_MENTIRA_SETUP, null, targetId, null, c, null, null)
-                                        }
-                                    }
-                                }
-                                1 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Button(
-                                        onClick = { onSend(OnlineActionType.SUBMIT_MENTIRA_CLAIM, null, null, null, null, null, true) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneShield, contentColor = ObsidianNight),
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("SÍ LA TENGO", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                                    OutlinedButton(
-                                        onClick = { onSend(OnlineActionType.SUBMIT_MENTIRA_CLAIM, null, null, null, null, null, false) },
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("NO LA TENGO", fontSize = 12.sp) }
-                                }
-                                else -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Button(
-                                        onClick = { onSend(OnlineActionType.RESOLVE_MENTIRA, null, null, null, null, null, true) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneShield),
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("LE CREO", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                                    Button(
-                                        onClick = { onSend(OnlineActionType.RESOLVE_MENTIRA, null, null, null, null, null, false) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("¡MIENTE!", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                                }
+                            val targetSeat = room.players.find { it.id == proc.targetPlayerId }
+                            val activatorSeat = room.players.find { it.id == proc.activatorPlayerId }
+                            val myLockedIds = remember(room.lockedCards) { room.lockedCards.map { it.cardId }.toSet() }
+                            val myUnlocked = remember(myHand, myLockedIds) { myHand.filterNot { it.id in myLockedIds } }
+                            // Remember my own chosen card ONLY locally on my own device until revealReady!
+                            var localPickedCardId by remember(proc.id) { mutableStateOf<String?>(null) }
+                            val myPrivatePicked = remember(myUnlocked, localPickedCardId) {
+                                myUnlocked.firstOrNull { it.id == localPickedCardId }
                             }
+                            com.example.arcana.ui.components.UltimaMentiraProcedureBody(
+                                step = proc.step,
+                                requestedColor = proc.publicSelectedColor,
+                                declaredColor = proc.claimedColor,
+                                targetName = targetSeat?.name ?: "Participante",
+                                activatorName = activatorSeat?.name ?: "Retador",
+                                otherPlayers = others.map { it.id to it.name },
+                                privateTargetHand = if (proc.step == 1 && targetSeat?.uid == selfUid) myUnlocked else emptyList(),
+                                privateSelectedCard = if (proc.step == 2 && targetSeat?.uid == selfUid) myPrivatePicked else null,
+                                onSetupChallenge = { tId, c ->
+                                    onSend(OnlineActionType.SUBMIT_MENTIRA_SETUP, null, tId, null, c, null, null)
+                                },
+                                onSelectSecretCard = { cardId ->
+                                    localPickedCardId = cardId
+                                    onSend(OnlineActionType.SUBMIT_MENTIRA_SELECT_CARD, listOf(cardId), null, null, null, null, null)
+                                },
+                                onDeclareColor = { c ->
+                                    onSend(OnlineActionType.SUBMIT_MENTIRA_DECLARE_COLOR, null, null, null, c, null, null)
+                                },
+                                onDecision = { accepts ->
+                                    onSend(OnlineActionType.RESOLVE_MENTIRA, null, null, null, null, null, accepts)
+                                }
+                            )
                         }
                         PendingProcedureType.JUICIO_FINAL -> {
                             if (proc.step == 0) {
@@ -617,9 +696,13 @@ fun OnlineProcedureDialog(
                                     onSend(OnlineActionType.SELECT_OJO_TARGET, null, id, null, null, null, null)
                                 }
                             } else {
+                                val targetSeat = room.players.find { it.id == proc.targetPlayerId }
+                                val targetLocked = room.lockedCards.count { it.ownerPlayerId == proc.targetPlayerId }
+                                val targetUnlockedCount = ((targetSeat?.handCount ?: 0) - targetLocked).coerceAtLeast(0)
+                                val maxSwap = minOf(1, unlockedHand.size, targetUnlockedCount)
                                 var give by remember(proc.id) { mutableStateOf(emptySet<String>()) }
                                 Text(
-                                    text = "1 ↔ 1",
+                                    text = if (maxSwap == 0) "Observar (0 ↔ 0)" else "Intercambio secreto (0 ↔ 0 o 1 ↔ 1)",
                                     color = AntiqueGoldBright,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -634,17 +717,24 @@ fun OnlineProcedureDialog(
                                             height = 92.dp,
                                             selected = card.id in give,
                                             onClick = {
-                                                give = if (card.id in give) give - card.id else if (give.size < 1) give + card.id else give
+                                                give = if (card.id in give) give - card.id
+                                                else if (give.size < maxSwap) give + card.id
+                                                else give
                                             }
                                         )
                                     }
                                 }
                                 Button(
                                     onClick = { onSend(OnlineActionType.RESOLVE_OJO_EXCHANGE, give.toList(), null, null, null, null, null) },
-                                    enabled = give.size == 1 || unlockedHand.isEmpty(),
+                                    enabled = give.size <= maxSwap,
                                     colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                                     modifier = Modifier.fillMaxWidth().height(48.dp)
-                                ) { Text("INTERCAMBIAR", fontWeight = FontWeight.Bold) }
+                                ) {
+                                    Text(
+                                        if (give.isEmpty()) "SOLO OBSERVAR" else "INTERCAMBIAR 1 ↔ 1",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                         PendingProcedureType.MEZCLA_IMPERFECTA -> {
@@ -768,21 +858,10 @@ private fun ColorPickerRow(onPick: (CardColor) -> Unit) {
 
 @Composable
 private fun PlayerPickerList(seats: List<OnlineSeat>, onPick: (String) -> Unit) {
-    if (seats.isEmpty()) {
-        Text(
-            text = "No hay jugadores elegibles disponibles en este momento.",
-            color = ArcaneAmber,
-            fontSize = 12.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-        )
-        return
-    }
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         seats.forEachIndexed { idx, seat ->
             val seatIdx = (seat.avatarColorIndex.takeIf { it >= 0 } ?: idx) % 8
             val seatTheme = TavernSeatThemes.forRelativeSeat(seatIdx)
-            val resolvedChar = ArcanaCharacters.resolve(seat.characterId.ifBlank { null }, seatIdx)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -797,11 +876,7 @@ private fun PlayerPickerList(seats: List<OnlineSeat>, onPick: (String) -> Unit) 
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    com.example.arcana.ui.components.CharacterPortraitBox(
-                        character = resolvedChar,
-                        selected = false,
-                        modifier = Modifier.size(44.dp)
-                    )
+                    TavernMiniAvatar(relSeatIndex = seatIdx, size = 44.dp)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = seat.name,
@@ -821,7 +896,7 @@ private fun PlayerPickerList(seats: List<OnlineSeat>, onPick: (String) -> Unit) 
                                     .background(seatTheme.glow)
                             )
                             Text(
-                                text = "${resolvedChar.defaultName} · ${seatTheme.label}",
+                                text = seatTheme.label,
                                 color = seatTheme.rim,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold

@@ -150,12 +150,12 @@ fun SetupMatchScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
-                                    onClick = { viewModel.randomizeSetupPlayerName(player.id) },
+                                    onClick = { viewModel.randomizeSetupCharacter(player.id) },
                                     modifier = Modifier.testTag("randomize_name_$idx")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Casino,
-                                        contentDescription = "Nombre aleatorio",
+                                        contentDescription = "Nombre y personaje aleatorio",
                                         tint = AntiqueGold
                                     )
                                 }
@@ -340,6 +340,8 @@ fun SetupMatchScreen(
                 onRandomize = {
                     viewModel.randomizeSetupCharacter(targetPlayer.id)
                 },
+                favoriteCharacterIds = uiState.gameSettings.favoriteCharacterIds.toSet(),
+                onToggleFavorite = { charId -> viewModel.toggleFavoriteCharacter(charId) },
                 onDismiss = { editingCharacterPlayerId = null }
             )
         }
@@ -355,6 +357,7 @@ fun SkillLibraryScreen(
     val enabledCount = uiState.skills.count { !it.isReserved && it.enabled }
     val canPick = SkillSelectorEngine.canRandomize(uiState.skills)
     var inspectedSkill by remember { mutableStateOf<SkillSlot?>(null) }
+    var previewSkill by remember { mutableStateOf<SkillSlot?>(null) }
 
     ArcanaBackground {
         Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
@@ -481,37 +484,28 @@ fun SkillLibraryScreen(
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                val displayPos = SkillLibrary.displayPosition(uiState.confirmedMatchSkills, slot.slotNumber)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (displayPos > 0) {
-                                        Surface(
-                                            color = AntiqueGold,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "$displayPos/16",
-                                                color = ObsidianNight,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = if (slot.isReserved) "Espacio reservado ${slot.slotNumber}" else slot.name,
-                                        color = if (slot.isReserved) MutedAsh else ParchmentText,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.5.sp
-                                    )
-                                }
+                                Text(
+                                    text = "#${slot.slotNumber.toString().padStart(2, '0')} · ${slot.name}",
+                                    color = if (slot.isReserved) MutedAsh else ParchmentText,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp
+                                )
                                 Text(
                                     text = if (slot.isReserved) "Espacio reservado vacío"
                                     else "${slot.confirmedColor?.label ?: "Sin color fijo"} · ${slot.durationLabel}${if (slot.hasColorChange) " · Cambio color" else ""}",
                                     color = MutedAsh,
                                     fontSize = 11.sp
+                                )
+                            }
+                            IconButton(
+                                onClick = { previewSkill = slot },
+                                modifier = Modifier.testTag("library_preview_${slot.slotNumber}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = if (slot.isReserved) "Ver estado pendiente de ${slot.name}" else "Ver demostración de ${slot.name}",
+                                    tint = if (slot.isReserved) MutedAsh else ArcaneShield,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             if (!slot.isReserved) {
@@ -527,7 +521,22 @@ fun SkillLibraryScreen(
         }
     }
 
-    inspectedSkill?.let { SkillDetailDialog(it) { inspectedSkill = null } }
+    inspectedSkill?.let {
+        SkillDetailDialog(
+            skill = it,
+            onPreview = { previewSkill = it },
+            onDismiss = { inspectedSkill = null }
+        )
+    }
+    previewSkill?.let {
+        SkillPreviewOverlay(
+            skill = it,
+            gameSettings = uiState.gameSettings,
+            overrides = uiState.gameSettings.skillOverrides,
+            skillAudio = viewModel.audio.skillAudio,
+            onDismiss = { previewSkill = null }
+        )
+    }
     if (uiState.showSelected16Sheet) {
         Selected16Dialog(uiState.skills, uiState.confirmedMatchSkills) { viewModel.toggleSelected16Sheet(false) }
     }
@@ -773,26 +782,11 @@ fun RandomizationCeremonyScreen(
                             }
                         }
                         Text(
-                            text = if (!rouletteSettled) "SELECCIONANDO…" else "$revealedCount. ${currentSkill.name.uppercase()}",
+                            text = if (!rouletteSettled) "SELECCIONANDO…" else currentSkill.name.uppercase(),
                             style = MaterialTheme.typography.headlineMedium,
                             color = if (!rouletteSettled) AntiqueGoldBright.copy(alpha = 0.85f) else AntiqueGoldBright,
                             textAlign = TextAlign.Center
                         )
-                        if (rouletteSettled) {
-                            Text(
-                                text = "${theme.motifLabel} · ${currentSkill.durationLabel}",
-                                color = accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = currentSkill.description,
-                                color = ParchmentText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                textAlign = TextAlign.Center
-                            )
-                        }
                     }
                 }
             } else {
@@ -963,13 +957,6 @@ fun ManualSwipeSelectionScreen(
                         }
 
                         val skillTheme = skillVisualTheme(current.skillId)
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(240.dp)
-                        ) {
-                            SkillThematicAnimation(skillId = current.skillId)
-                        }
 
                         Column(
                             modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -981,7 +968,7 @@ fun ManualSwipeSelectionScreen(
                             var manualPulse by remember(current.slotNumber) { mutableIntStateOf(0) }
                             Box(
                                 modifier = Modifier
-                                    .size(96.dp)
+                                    .size(92.dp)
                                     .clip(CircleShape)
                                     .clickable {
                                         manualPulse++
@@ -992,7 +979,7 @@ fun ManualSwipeSelectionScreen(
                                 if (current.skillId != null) {
                                     ArcanaSkillEmblem(
                                         skillId = current.skillId,
-                                        size = 92.dp,
+                                        size = 88.dp,
                                         pulseTrigger = manualPulse
                                     )
                                 } else {
@@ -1024,41 +1011,55 @@ fun ManualSwipeSelectionScreen(
                 }
             }
 
-            // Explicit Buttons: RECHAZAR / DESHACER / ACEPTAR
+            // Explicit Buttons: RECHAZAR / DESHACER / AUTOCOMPLETAR / ACEPTAR
             if (!manual.isComplete && current != null) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 520.dp)
                         .align(Alignment.CenterHorizontally)
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
-                        onClick = { viewModel.manualSwipeDecide(false) },
-                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
-                        modifier = Modifier.weight(1f).height(52.dp).testTag("manual_reject_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Close, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("RECHAZAR", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Button(
+                            onClick = { viewModel.manualSwipeDecide(false) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
+                            modifier = Modifier.weight(1f).height(52.dp).testTag("manual_reject_button")
+                        ) {
+                            Icon(Icons.Rounded.Close, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("RECHAZAR", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        OutlinedIconButton(
+                            onClick = { viewModel.manualSwipeUndo() },
+                            enabled = manual.history.isNotEmpty(),
+                            modifier = Modifier.testTag("manual_undo_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = stringResource(R.string.action_undo), tint = AntiqueGoldBright)
+                        }
+                        Button(
+                            onClick = { viewModel.manualSwipeDecide(true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = CardGreenSurface),
+                            modifier = Modifier.weight(1f).height(52.dp).testTag("manual_accept_button")
+                        ) {
+                            Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("ACEPTAR", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
                     }
-                    OutlinedIconButton(
-                        onClick = { viewModel.manualSwipeUndo() },
-                        enabled = manual.history.isNotEmpty(),
-                        modifier = Modifier.testTag("manual_undo_button")
+                    OutlinedButton(
+                        onClick = { viewModel.manualSwipeAutocomplete() },
+                        border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("manual_autocomplete_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = stringResource(R.string.action_undo), tint = AntiqueGoldBright)
-                    }
-                    Button(
-                        onClick = { viewModel.manualSwipeDecide(true) },
-                        colors = ButtonDefaults.buttonColors(containerColor = CardGreenSurface),
-                        modifier = Modifier.weight(1f).height(52.dp).testTag("manual_accept_button")
-                    ) {
-                        Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("ACEPTAR", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Icon(Icons.Rounded.AutoAwesome, null, tint = AntiqueGoldBright, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("AUTOCOMPLETAR RESTANTES (${manual.remainingSlotsNeeded})", color = AntiqueGoldBright, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
@@ -1066,7 +1067,12 @@ fun ManualSwipeSelectionScreen(
     }
 
     if (uiState.showSelected16Sheet) {
-        Selected16Dialog(uiState.skills, manual.acceptedSlots) { viewModel.toggleSelected16Sheet(false) }
+        Selected16Dialog(
+            skills = uiState.skills,
+            selectedSlots = manual.acceptedSlots,
+            onRemoveSlot = { slot -> viewModel.manualSwipeRemoveAccepted(slot) },
+            onDismiss = { viewModel.toggleSelected16Sheet(false) }
+        )
     }
 }
 
@@ -1083,6 +1089,7 @@ fun SkillCatalogScreen(
 ) {
     var selectedFilter by remember { mutableStateOf(CatalogFilter.ALL) }
     var inspectedSkill by remember { mutableStateOf<SkillSlot?>(null) }
+    var previewSkill by remember { mutableStateOf<SkillSlot?>(null) }
 
     val implementedSkills = remember(uiState.skills) {
         uiState.skills.filter { !it.isReserved }
@@ -1290,6 +1297,18 @@ fun SkillCatalogScreen(
                                         fontSize = 11.sp
                                     )
                                 }
+
+                                IconButton(
+                                    onClick = { previewSkill = slot },
+                                    modifier = Modifier.testTag("catalog_preview_${slot.slotNumber}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Ver demostración de ${slot.name}",
+                                        tint = ArcaneShield,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
 
                             // Effect summary chip
@@ -1320,22 +1339,12 @@ fun SkillCatalogScreen(
                                 }
                             }
 
-                            // Full description
-                            Text(
-                                text = slot.description,
-                                color = ParchmentText.copy(alpha = 0.88f),
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp
+                            // Standard plain-language guide (single source of truth)
+                            SkillPlainGuideBlock(
+                                skill = slot,
+                                overrides = uiState.gameSettings.skillOverrides,
+                                compact = true
                             )
-
-                            if (slot.restrictions.isNotBlank()) {
-                                Text(
-                                    text = "Regla: ${slot.restrictions}",
-                                    color = MutedAsh,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp
-                                )
-                            }
                         }
                     }
                 }
@@ -1384,6 +1393,21 @@ fun SkillCatalogScreen(
         }
     }
 
-    inspectedSkill?.let { SkillDetailDialog(it) { inspectedSkill = null } }
+    inspectedSkill?.let {
+        SkillDetailDialog(
+            skill = it,
+            onPreview = { previewSkill = it },
+            onDismiss = { inspectedSkill = null }
+        )
+    }
+    previewSkill?.let {
+        SkillPreviewOverlay(
+            skill = it,
+            gameSettings = uiState.gameSettings,
+            overrides = uiState.gameSettings.skillOverrides,
+            skillAudio = viewModel.audio.skillAudio,
+            onDismiss = { previewSkill = null }
+        )
+    }
 }
 

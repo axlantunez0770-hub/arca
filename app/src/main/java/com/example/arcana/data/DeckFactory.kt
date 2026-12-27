@@ -24,6 +24,9 @@ object DeckFactory {
         require(selectedSkillSlots.size == SkillLibrary.REQUIRED_MATCH_SKILLS) {
             "Se requieren exactamente 16 habilidades confirmadas antes de crear la baraja."
         }
+        require(selectedSkillSlots.distinct().size == SkillLibrary.REQUIRED_MATCH_SKILLS) {
+            "Las 16 habilidades de la baraja deben ser distintas (sin duplicados)."
+        }
         val cards = mutableListOf<ArcanaCard>()
         var seq = 1
 
@@ -122,11 +125,16 @@ object DeckFactory {
         }
         val unique = all.map { it.id }.toSet().size
         val duplicates = all.size - unique
-        val valid = all.size == TOTAL_DECK_SIZE && duplicates == 0
+        val numericCount = all.count { it.kind == CardKind.NUMERIC }
+        val skipCount = all.count { it.kind == CardKind.SKIP }
+        val reverseCount = all.count { it.kind == CardKind.REVERSE }
+        val specialCount = all.count { it.kind == CardKind.SPECIAL }
+        val kindsValid = numericCount == 80 && skipCount == 8 && reverseCount == 8 && specialCount == 16
+        val valid = all.size == TOTAL_DECK_SIZE && duplicates == 0 && kindsValid
         val details = if (valid) {
             "112/112 intactas (${state.drawPile.size} mazo · ${state.discardPile.size} descarte · ${state.players.sumOf { it.hand.size }} manos)"
         } else {
-            "ALERTA: ${all.size} cartas ($unique únicas, $duplicates duplicadas)"
+            "ALERTA: ${all.size} cartas ($unique únicas, $duplicates duplicadas · N:$numericCount S:$skipCount R:$reverseCount E:$specialCount)"
         }
         return InventoryReport(
             totalCards = all.size,

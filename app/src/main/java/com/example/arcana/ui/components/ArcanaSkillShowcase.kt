@@ -59,13 +59,12 @@ fun SkillPresentationOverlay(
     presentation: SkillPresentationState,
     players: List<Player> = emptyList(),
     seatCoords: List<Offset> = emptyList(),
-    drawPileCenter: Offset? = null,
     skillAudio: ArcanaSkillAudio? = null,
     reducedMotion: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val progress = remember(presentation.id) { Animatable(0f) }
-    val durationMs = presentation.durationMs.toInt().coerceIn(1200, 4200)
+    val durationMs = presentation.durationMs.toInt().coerceIn(1200, 4000)
     LaunchedEffect(presentation.id) {
         // Launch synchronized thematic sound choreography in parallel with the visual timeline
         if (skillAudio != null) {
@@ -82,21 +81,17 @@ fun SkillPresentationOverlay(
                     SkillId.BUSQUEDA_COLORIDA -> {
                         val key = "bc_${presentation.id}"
                         val target = presentation.colorParam ?: presentation.variantColor ?: CardColor.AMARILLO
-                        // Step 2: Black card transforms into selected color
-                        skillAudio.playPrismTransform(target)
-                        delay((durationMs * 0.30f).toLong())
-                        // Step 3: Magnifying glass appears and sweeps across the draw pile
                         skillAudio.playLensAppear(eventKey = "${key}_app")
-                        delay((durationMs * 0.12f).toLong())
+                        delay((durationMs * 0.16f).toLong())
+                        skillAudio.playLensSearchSweep(0, eventKey = "${key}_sw0")
                         val cycle = rememberColorSearchCycle(presentation.id, target)
                         cycle.forEachIndexed { idx, c ->
-                            skillAudio.playLensSearchSweep(idx, eventKey = "${key}_sw_$idx")
-                            delay((durationMs * 0.05f).toLong())
+                            delay((durationMs * 0.09f).toLong())
                             skillAudio.playColorScanTone(c, eventKey = "${key}_sc_$idx")
-                            delay((durationMs * 0.05f).toLong())
                         }
+                        delay((durationMs * 0.05f).toLong())
                         skillAudio.playGoldenLensTransform(target, eventKey = "${key}_gold")
-                        delay((durationMs * 0.12f).toLong())
+                        delay((durationMs * 0.18f).toLong())
                         skillAudio.playColorFoundConfirm(target, eventKey = "${key}_ok")
                     }
                     SkillId.OJO_DE_SENU -> {
@@ -121,6 +116,11 @@ fun SkillPresentationOverlay(
                     }
                     SkillId.BAJO_CERO -> {
                         val key = "bcero_${presentation.id}"
+                        delay((durationMs * 0.28f).toLong())
+                        skillAudio.playBajoCeroCharge(eventKey = "${key}_chg")
+                        delay((durationMs * 0.18f).toLong())
+                        skillAudio.playBajoCeroLaunch(eventKey = "${key}_lnch")
+                        delay((durationMs * 0.14f).toLong())
                         skillAudio.playBajoCeroFreeze(eventKey = "${key}_ice")
                     }
                     else -> {
@@ -180,7 +180,6 @@ fun SkillPresentationOverlay(
                 presentation = presentation,
                 players = players,
                 seatCoords = seatCoords,
-                drawPileCenter = drawPileCenter,
                 progressProvider = { progress.value },
                 reducedMotion = reducedMotion,
                 modifier = modifier
@@ -211,9 +210,10 @@ fun SkillPresentationOverlay(
             )
         }
         else -> {
-            GenericSkillCinematicOverlay(
+            DedicatedSkillArchetypeOverlay(
                 presentation = presentation,
                 progressProvider = { progress.value },
+                reducedMotion = reducedMotion,
                 modifier = modifier
             )
         }
@@ -239,7 +239,6 @@ private fun ColorSearchLupaCinematicOverlay(
     presentation: SkillPresentationState,
     players: List<Player>,
     seatCoords: List<Offset>,
-    drawPileCenter: Offset?,
     progressProvider: () -> Float,
     reducedMotion: Boolean,
     modifier: Modifier = Modifier
@@ -250,243 +249,165 @@ private fun ColorSearchLupaCinematicOverlay(
     val scanOrder = remember(presentation.id, finalColor) {
         rememberColorSearchCycle(presentation.id, finalColor)
     }
-    val density = LocalDensity.current
-    val cardW = 52.dp
-    val cardH = 76.dp
-    val cardWPx = with(density) { cardW.toPx() }
-    val cardHPx = with(density) { cardH.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer {
                 val p = progressProvider()
-                val fadeIn = (p / 0.08f).coerceIn(0f, 1f)
-                val fadeOut = ((1f - p) / 0.10f).coerceIn(0f, 1f)
+                val fadeIn = (p / 0.12f).coerceIn(0f, 1f)
+                val fadeOut = ((1f - p) / 0.14f).coerceIn(0f, 1f)
                 alpha = fadeIn * fadeOut
             }
     ) {
         val w = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val h = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val cx = w * 0.5f
-        val cy = h * 0.42f
-        val deckPos = drawPileCenter ?: Offset(w * 0.36f, h * 0.45f)
+        val cy = h * 0.44f
         val p = progressProvider()
-
-        // Timeline:
-        // 0.00..0.32 -> Phase 2: Black card transforms visually into the chosen color
-        // 0.32..0.76 -> Phase 3: Magnifying glass moves from center toward draw pile & examines cards colorfully
-        // 0.76..1.00 -> Reveal: Golden lens locks onto the chosen color & beams card to selected target seat
-        val transformT = (p / 0.32f).coerceIn(0f, 1f)
-        val searchActive = p >= 0.30f
-        val travelT = ((p - 0.32f) / 0.16f).coerceIn(0f, 1f)
-        val sweepT = ((p - 0.44f) / 0.32f).coerceIn(0f, 1f)
-        val isLocked = p >= 0.76f
-        val lockT = ((p - 0.76f) / 0.16f).coerceIn(0f, 1f)
-
+        val isLocked = p >= 0.56f
+        val lockT = ((p - 0.56f) / 0.18f).coerceIn(0f, 1f)
         val targetIdx = players.indexOfFirst { it.id == presentation.targetId }
         val targetPos = seatCoords.getOrNull(targetIdx)
 
         val currentLensColor = when {
             isLocked -> finalColor
-            searchActive -> {
-                val idx = (sweepT * scanOrder.size).toInt().coerceIn(0, scanOrder.lastIndex)
+            p >= 0.16f -> {
+                val idx = (((p - 0.16f) / 0.40f) * scanOrder.size).toInt().coerceIn(0, scanOrder.lastIndex)
                 scanOrder[idx]
             }
-            else -> finalColor
+            else -> scanOrder.first()
         }
         val lensTint = cardColorAccent(currentLensColor)
 
-        // Magnifying glass travels smoothly from center toward the draw pile, then sweeps across it magically
-        val sweepWaveX = if (!reducedMotion && searchActive && !isLocked) sin(sweepT * PI * 3.0).toFloat() * minOf(w, h) * 0.11f else 0f
-        val sweepWaveY = if (!reducedMotion && searchActive && !isLocked) cos(sweepT * PI * 2.0).toFloat() * minOf(w, h) * 0.05f else 0f
-        val easedTravel = 1f - (1f - travelT) * (1f - travelT)
-        val lensX = if (!isLocked) {
-            cx + (deckPos.x - cx) * easedTravel + sweepWaveX
-        } else {
-            deckPos.x + (cx - deckPos.x) * (lockT * 0.35f)
-        }
-        val lensY = if (!isLocked) {
-            cy + (deckPos.y - cy) * easedTravel + sweepWaveY
-        } else {
-            deckPos.y + (cy - deckPos.y) * (lockT * 0.35f)
-        }
-
-        // Transforming card color: starts jet-black wild card and smoothly transforms into chosen color!
-        val cardFillColor = androidx.compose.ui.graphics.lerp(
-            Color(0xFF131118),
-            cardColorPair(finalColor).first,
-            transformT
-        )
-        val cardBorderColor = androidx.compose.ui.graphics.lerp(
-            AntiqueGoldDim,
-            if (isLocked) AntiqueGoldBright else Color.White,
-            transformT
-        )
-
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Soft atmospheric backdrop tinted with transforming / scanning color
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        (if (isLocked) finalAccent else lensTint).copy(alpha = 0.24f + 0.18f * transformT),
-                        Color(0x88100918),
-                        Color(0x5506030A)
+                        (if (isLocked) finalAccent else lensTint).copy(alpha = 0.28f + 0.18f * lockT),
+                        Color(0x99100918),
+                        Color(0x6606030A)
                     ),
-                    center = if (searchActive) Offset(lensX, lensY) else Offset(cx, cy),
-                    radius = maxOf(w, h) * 0.60f
+                    center = Offset(cx, cy),
+                    radius = maxOf(w, h) * 0.62f
                 )
             )
 
-            // Phase 2 burst ring when the black card finishes transforming into chosen color
-            if (p < 0.44f) {
-                val ringProgress = (p / 0.38f).coerceIn(0f, 1f)
-                val ringRad = minOf(w, h) * (0.08f + ringProgress * 0.28f)
-                drawCircle(
-                    color = finalAccent.copy(alpha = (1f - ringProgress) * 0.72f),
-                    radius = ringRad,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 6f * (1f - ringProgress * 0.5f))
-                )
+            // 4 color orbs orbiting; once locked only the real chosen color intensifies
+            val orbRadius = minOf(w, h) * 0.27f
+            scanOrder.forEachIndexed { idx, col ->
+                val baseAngle = (idx * (PI / 2.0)) + (if (reducedMotion) 0.0 else p * 1.45)
+                val ox = cx + orbRadius * cos(baseAngle).toFloat()
+                val oy = cy + orbRadius * 0.68f * sin(baseAngle).toFloat()
+                val isChosen = col == finalColor
+                val cAccent = cardColorAccent(col)
+                val orbAlpha = when {
+                    isLocked && isChosen -> 0.96f
+                    isLocked && !isChosen -> 0.18f
+                    col == currentLensColor -> 0.90f
+                    else -> 0.46f
+                }
+                val rBase = if (isLocked && isChosen) 26f + lockT * 14f else 17f
+                drawCircle(cAccent.copy(alpha = orbAlpha * 0.35f), radius = rBase * 1.85f, center = Offset(ox, oy))
+                drawCircle(cAccent.copy(alpha = orbAlpha), radius = rBase * 0.72f, center = Offset(ox, oy))
+                drawCircle(Color.White.copy(alpha = orbAlpha * 0.85f), radius = rBase * 0.28f, center = Offset(ox, oy))
             }
 
-            // Phase 3: Colorful magical trail from center toward deck & hovering orbs around the deck
-            if (searchActive) {
-                val orbOrbit = minOf(w, h) * 0.15f
-                scanOrder.forEachIndexed { idx, col ->
-                    val ang = (idx * (PI / 2.0)) + (if (reducedMotion) 0.0 else p * 3.8)
-                    val ox = lensX + orbOrbit * cos(ang).toFloat()
-                    val oy = lensY + orbOrbit * 0.76f * sin(ang).toFloat()
-                    val cAcc = cardColorAccent(col)
-                    val isActive = col == currentLensColor || (isLocked && col == finalColor)
-                    val a = when {
-                        isLocked && col == finalColor -> 0.96f
-                        isLocked -> 0.15f
-                        isActive -> 0.92f
-                        else -> 0.50f
-                    }
-                    val r = if (isActive) 14f + (if (isLocked) 6f * lockT else 0f) else 9f
-                    drawCircle(cAcc.copy(alpha = a * 0.36f), radius = r * 1.9f, center = Offset(ox, oy))
-                    drawCircle(cAcc.copy(alpha = a), radius = r * 0.78f, center = Offset(ox, oy))
-                    drawCircle(Color.White.copy(alpha = a * 0.85f), radius = r * 0.28f, center = Offset(ox, oy))
-                }
-
-                // Glowing beam connecting deck to magnifying glass while traveling
-                if (!isLocked) {
-                    drawLine(
-                        brush = Brush.linearGradient(
-                            colors = listOf(finalAccent.copy(alpha = 0.20f), lensTint.copy(alpha = 0.70f)),
-                            start = Offset(cx, cy),
-                            end = Offset(lensX, lensY)
-                        ),
-                        start = Offset(cx, cy),
-                        end = Offset(lensX, lensY),
-                        strokeWidth = 5f,
-                        cap = StrokeCap.Round
-                    )
-                }
-
-                // Highlight deck pile outline while lupa is examining it
-                drawCircle(
-                    color = (if (isLocked) AntiqueGoldBright else lensTint).copy(alpha = 0.58f),
-                    radius = minOf(w, h) * (0.10f + (if (!reducedMotion) sin(sweepT * PI * 4.0).toFloat() * 0.015f else 0f)),
-                    center = deckPos,
-                    style = Stroke(width = 3.5f)
-                )
-
-                // Draw the physical animated MAGNIFYING GLASS (lupa) moving over the deck
-                val appearScale = ((p - 0.30f) / 0.10f).coerceIn(0f, 1f)
-                val ringR = minOf(w, h) * 0.105f * (0.55f + 0.45f * appearScale)
-                val rimColor = androidx.compose.ui.graphics.lerp(Color(0xFFE0D4FF), AntiqueGoldBright, if (isLocked) lockT else 0.18f)
-                val hAngle = Math.toRadians(44.0)
-                val hStart = Offset(lensX + ringR * 0.96f * cos(hAngle).toFloat(), lensY + ringR * 0.96f * sin(hAngle).toFloat())
-                val hEnd = Offset(lensX + ringR * 2.05f * cos(hAngle).toFloat(), lensY + ringR * 2.05f * sin(hAngle).toFloat())
-
-                drawLine(Color(0x88000000), hStart + Offset(4f, 6f), hEnd + Offset(4f, 6f), strokeWidth = 20f, cap = StrokeCap.Round)
-                drawLine(
-                    androidx.compose.ui.graphics.lerp(Color(0xFF5D4635), Color(0xFFD9A640), if (isLocked) lockT else 0.3f),
-                    hStart,
-                    hEnd,
-                    strokeWidth = 15f,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(lensTint.copy(alpha = if (isLocked) 0.36f else 0.22f), radius = ringR * 1.15f, center = Offset(lensX, lensY))
-                drawCircle(Color(0x40FFFFFF), radius = ringR * 0.92f, center = Offset(lensX, lensY))
-                drawCircle(Color(0xAA000000), radius = ringR + 3.5f, center = Offset(lensX, lensY), style = Stroke(width = 12f))
-                drawCircle(rimColor, radius = ringR, center = Offset(lensX, lensY), style = Stroke(width = 8.5f))
-                // Specular glass arc inside lens
-                drawArc(
-                    color = Color.White.copy(alpha = 0.72f),
-                    startAngle = 205f,
-                    sweepAngle = 54f,
-                    useCenter = false,
-                    topLeft = Offset(lensX - ringR * 0.72f, lensY - ringR * 0.72f),
-                    size = Size(ringR * 1.44f, ringR * 1.44f),
-                    style = Stroke(width = 3.5f, cap = StrokeCap.Round)
-                )
-            }
-
-            // Beam from found card to selected target player seat
+            // ONLY the selected target player seat receives a glowing beam & pulse
             if (isLocked && targetPos != null) {
-                val beamT = ((p - 0.76f) / 0.20f).coerceIn(0f, 1f)
+                val beamT = ((p - 0.56f) / 0.28f).coerceIn(0f, 1f)
                 val beamEnd = Offset(
-                    lensX + (targetPos.x - lensX) * beamT,
-                    lensY + (targetPos.y - lensY) * beamT
+                    cx + (targetPos.x - cx) * beamT,
+                    cy + (targetPos.y - cy) * beamT
                 )
                 drawLine(
                     brush = Brush.linearGradient(
-                        colors = listOf(finalAccent.copy(alpha = 0.95f), AntiqueGoldBright.copy(alpha = 0.90f)),
-                        start = Offset(lensX, lensY),
+                        colors = listOf(finalAccent.copy(alpha = 0.90f), AntiqueGoldBright.copy(alpha = 0.85f)),
+                        start = Offset(cx, cy),
                         end = beamEnd
                     ),
-                    start = Offset(lensX, lensY),
+                    start = Offset(cx, cy),
                     end = beamEnd,
                     strokeWidth = 6f,
                     cap = StrokeCap.Round
                 )
-                val pulseR = minOf(w, h) * (0.07f + 0.03f * sin(beamT * PI).toFloat())
-                drawCircle(finalAccent.copy(alpha = 0.36f * beamT), radius = pulseR * 1.4f, center = targetPos)
-                drawCircle(finalAccent.copy(alpha = 0.94f * beamT), radius = pulseR, center = targetPos, style = Stroke(width = 4.5f))
+                val pulseR = minOf(w, h) * (0.075f + 0.03f * sin(beamT * PI).toFloat())
+                drawCircle(
+                    color = finalAccent.copy(alpha = 0.34f * beamT),
+                    radius = pulseR * 1.4f,
+                    center = targetPos
+                )
+                drawCircle(
+                    color = finalAccent.copy(alpha = 0.92f * beamT),
+                    radius = pulseR,
+                    center = targetPos,
+                    style = Stroke(width = 4.5f)
+                )
             }
+
+            // Magnifying lens ring framing the central revealed color card
+            val ringR = minOf(w, h) * 0.14f * (0.6f + 0.4f * (p / 0.18f).coerceIn(0f, 1f))
+            val rimColor = androidx.compose.ui.graphics.lerp(Color(0xFFD6C9FF), AntiqueGoldBright, lockT)
+            val hAngle = Math.toRadians(44.0)
+            val hStart = Offset(cx + ringR * 0.96f * cos(hAngle).toFloat(), cy + ringR * 0.96f * sin(hAngle).toFloat())
+            val hEnd = Offset(cx + ringR * 2.0f * cos(hAngle).toFloat(), cy + ringR * 2.0f * sin(hAngle).toFloat())
+            drawLine(Color(0x88000000), hStart + Offset(4f, 6f), hEnd + Offset(4f, 6f), strokeWidth = 22f, cap = StrokeCap.Round)
+            drawLine(androidx.compose.ui.graphics.lerp(Color(0xFF5D4635), Color(0xFFD4A441), lockT), hStart, hEnd, strokeWidth = 18f, cap = StrokeCap.Round)
+            // Clean translucent tinted magnifying lens glass + specular sheen (NO card inside the lens!)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.24f),
+                        lensTint.copy(alpha = 0.30f + 0.14f * lockT),
+                        lensTint.copy(alpha = 0.12f)
+                    ),
+                    center = Offset(cx - ringR * 0.22f, cy - ringR * 0.22f),
+                    radius = ringR * 1.15f
+                ),
+                radius = ringR * 0.94f,
+                center = Offset(cx, cy)
+            )
+            // Crisp specular curved glint inside lens glass
+            drawArc(
+                color = Color.White.copy(alpha = 0.65f),
+                startAngle = 205f,
+                sweepAngle = 55f,
+                useCenter = false,
+                topLeft = Offset(cx - ringR * 0.72f, cy - ringR * 0.72f),
+                size = androidx.compose.ui.geometry.Size(ringR * 1.44f, ringR * 1.44f),
+                style = Stroke(width = 6f, cap = StrokeCap.Round)
+            )
+            drawCircle(lensTint.copy(alpha = 0.26f), radius = ringR * 1.32f, center = Offset(cx, cy))
+            drawCircle(Color(0x99000000), radius = ringR + 4f, center = Offset(cx, cy), style = Stroke(width = 14f))
+            drawCircle(rimColor, radius = ringR, center = Offset(cx, cy), style = Stroke(width = 10f))
         }
 
-        // Phase 2 & Reveal card: Black card transforming smoothly into the selected color, then shrinking away during search
-        if (p < 0.48f || isLocked) {
-            val showX = if (isLocked) lensX else cx
-            val showY = if (isLocked) lensY else cy
-            val cardScale = when {
-                isLocked -> 0.85f + sin(lockT * PI).toFloat() * 0.25f
-                p < 0.32f -> 0.96f + sin(transformT * PI).toFloat() * 0.16f
-                else -> (1f - ((p - 0.32f) / 0.16f)).coerceIn(0f, 1f)
-            }
-            val spinDeg = if (p < 0.32f && !reducedMotion) (1f - transformT) * 180f else 0f
+        // Single flying matching-color card launched from the OUTER rim of the magnifying lens (keeps lens center completely clean!)
+        if (isLocked && targetPos != null) {
+            val flyT = ((p - 0.62f) / 0.28f).coerceIn(0f, 1f)
+            val lensR = minOf(w, h) * 0.14f
+            val dx = targetPos.x - cx
+            val dy = targetPos.y - cy
+            val dist = kotlin.math.hypot(dx, dy).coerceAtLeast(1f)
+            val startX = cx + (dx / dist) * (lensR * 1.18f)
+            val startY = cy + (dy / dist) * (lensR * 1.18f)
+            val fx = startX + (targetPos.x - startX) * flyT
+            val fy = startY + (targetPos.y - startY) * flyT - sin(flyT * PI).toFloat() * 44f
             Surface(
-                color = cardFillColor,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(2.6.dp, cardBorderColor),
+                color = finalAccent,
+                shape = RoundedCornerShape(7.dp),
+                border = BorderStroke(1.8.dp, AntiqueGoldBright),
                 modifier = Modifier
-                    .size(width = cardW * 1.25f, height = cardH * 1.25f)
-                    .offset {
-                        IntOffset(
-                            (showX - cardWPx * 0.625f).roundToInt(),
-                            (showY - cardHPx * 0.625f).roundToInt()
-                        )
-                    }
+                    .size(width = 30.dp, height = 44.dp)
+                    .offset { IntOffset((fx - 15.dp.toPx()).roundToInt(), (fy - 22.dp.toPx()).roundToInt()) }
                     .graphicsLayer {
-                        scaleX = cardScale
-                        scaleY = cardScale
-                        rotationY = spinDeg
-                        shadowElevation = 20f
-                        cameraDistance = 12f * density.density
+                        rotationZ = -18f + 36f * flyT
+                        alpha = if (flyT in 0.02f..0.96f) 1f else 0f
                     }
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    ArcanaSkillEmblem(skillId = SkillId.BUSQUEDA_COLORIDA, size = 34.dp)
-                }
-            }
+            ) {}
         }
 
-        // Bottom caption matching exact phase
+        // Bottom pill showing activator, real chosen color, and selected player (if any)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -506,22 +427,18 @@ private fun ColorSearchLupaCinematicOverlay(
                 Surface(
                     color = Color(0xEE180F1E),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.6.dp, if (isLocked || p < 0.32f) finalAccent else AntiqueGoldBright)
+                    border = BorderStroke(1.6.dp, if (isLocked) finalAccent else AntiqueGoldBright)
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)) {
                         Text(
-                            text = when {
-                                p < 0.32f -> "TRANSFORMANDO EN ${finalColor.label.uppercase()}"
-                                !isLocked -> "BUSCANDO ${finalColor.label.uppercase()} EN EL MAZO…"
-                                else -> "¡${finalColor.label.uppercase()} LOCALIZADO!"
-                            },
-                            color = if (isLocked) AntiqueGoldBright else finalAccent,
-                            fontSize = 11.5.sp,
+                            text = if (isLocked) "BÚSQUEDA · ${finalColor.label.uppercase()}" else "BÚSQUEDA COLORIDA",
+                            color = if (isLocked) finalAccent else AntiqueGoldBright,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.7.sp
+                            letterSpacing = 0.8.sp
                         )
                         Text(
-                            text = if (presentation.targetName != null) {
+                            text = if (presentation.targetName != null && isLocked) {
                                 "${presentation.activatorName} → ${presentation.targetName}"
                             } else {
                                 presentation.activatorName
@@ -553,7 +470,8 @@ private fun ColorProhibidoShowcaseOverlay(
     modifier: Modifier = Modifier
 ) {
     val forbidden = presentation.colorParam ?: return
-    val colors = CardColor.PLAYABLE_COLORS // Exactly Rojo, Azul, Amarillo, Verde (never a 5th gray color)
+    val forbiddenAccent = cardColorAccent(forbidden)
+    val colors = CardColor.PLAYABLE_COLORS // Exactly Rojo, Azul, Amarillo, Verde
 
     Box(
         modifier = modifier
@@ -566,36 +484,68 @@ private fun ColorProhibidoShowcaseOverlay(
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0x9A08050C))
-        )
+        val p = progressProvider()
+        val lockProgress = ((p - 0.30f) / 0.28f).coerceIn(0f, 1f)
+        val sparkBurst = ((p - 0.42f) / 0.45f).coerceIn(0f, 1f)
+
+        // Radiant warm arcane stage spotlight (no dreary dark gray wash!)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width * 0.5f, size.height * 0.5f)
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        forbiddenAccent.copy(alpha = 0.26f),
+                        AntiqueGold.copy(alpha = 0.14f),
+                        Color(0x66120B1C)
+                    ),
+                    center = center,
+                    radius = maxOf(size.width, size.height) * 0.64f
+                )
+            )
+            // Expanding golden shock ring when the chosen color seals
+            if (sparkBurst > 0f && !reducedMotion) {
+                val ringR = 70f + sparkBurst * minOf(size.width, size.height) * 0.36f
+                drawCircle(
+                    color = AntiqueGoldBright.copy(alpha = (1f - sparkBurst) * 0.72f),
+                    radius = ringR,
+                    center = center,
+                    style = Stroke(width = 4.5f * (1f - sparkBurst) + 1.2f)
+                )
+                for (i in 0 until 12) {
+                    val ang = (i / 12f) * (2f * PI.toFloat())
+                    val dist = 50f + sparkBurst * 165f
+                    drawCircle(
+                        color = if (i % 2 == 0) AntiqueGoldBright.copy(alpha = 1f - sparkBurst) else forbiddenAccent.copy(alpha = 1f - sparkBurst),
+                        radius = (5.5f - sparkBurst * 3f).coerceAtLeast(1.8f),
+                        center = Offset(center.x + cos(ang) * dist, center.y + sin(ang) * dist)
+                    )
+                }
+            }
+        }
+
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.padding(horizontal = 24.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier.padding(horizontal = 20.dp)
         ) {
-            val p = progressProvider()
-            val lockProgress = ((p - 0.34f) / 0.28f).coerceIn(0f, 1f)
-
             Surface(
-                color = Color(0xEE18111D),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.5.dp, AntiqueGoldBright)
+                color = Color(0xF2241530),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.8.dp, AntiqueGoldBright),
+                shadowElevation = 10.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ArcanaSkillEmblem(skillId = SkillId.COLOR_PROHIBIDO, size = 28.dp)
+                    ArcanaSkillEmblem(skillId = SkillId.COLOR_PROHIBIDO, size = 30.dp)
                     Text(
                         text = "COLOR PROHIBIDO · ${forbidden.label.uppercase()}",
                         color = AntiqueGoldBright,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.sp
                     )
                 }
             }
@@ -607,72 +557,93 @@ private fun ColorProhibidoShowcaseOverlay(
                 colors.forEachIndexed { idx, col ->
                     val isForbidden = col == forbidden
                     val vivid = cardColorAccent(col)
-                    val cardTint = if (isForbidden) {
-                        androidx.compose.ui.graphics.lerp(vivid, Color(0xFF4B4952), lockProgress)
-                    } else {
-                        vivid
-                    }
-                    val borderTint = if (isForbidden) {
-                        androidx.compose.ui.graphics.lerp(Color.White.copy(alpha = 0.8f), Color(0xFFB3B0BC), lockProgress)
-                    } else {
-                        vivid.copy(alpha = 0.95f)
-                    }
-                    val lift = if (isForbidden && !reducedMotion) -10f * lockProgress else 0f
-                    val scale = if (isForbidden) 1.0f + 0.08f * sin(lockProgress * PI).toFloat() else 0.96f
+                    val fanRot = (idx - 1.5f) * (if (isForbidden) 0f else 4f) * lockProgress
+                    val lift = if (isForbidden && !reducedMotion) -14f * lockProgress else 6f * lockProgress
+                    val scale = if (isForbidden) 1.0f + 0.14f * sin(lockProgress * PI).toFloat() else 0.94f
+                    val cardAlpha = (p * 4.5f - idx * 0.12f).coerceIn(0f, 1f) * if (isForbidden) (1f - lockProgress * 0.12f) else 1f
 
                     Surface(
-                        color = cardTint,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(2.5.dp, borderTint),
+                        color = vivid,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            width = if (isForbidden) 3.dp else 2.2.dp,
+                            color = if (isForbidden) AntiqueGoldBright else Color.White.copy(alpha = 0.92f)
+                        ),
                         modifier = Modifier
-                            .size(width = 68.dp, height = 98.dp)
+                            .size(width = 72.dp, height = 104.dp)
                             .graphicsLayer {
                                 translationY = lift
+                                rotationZ = fanRot
                                 scaleX = scale
                                 scaleY = scale
-                                alpha = (p * 4f - idx * 0.14f).coerceIn(0f, 1f)
-                                shadowElevation = if (isForbidden) 16f else 8f
+                                alpha = cardAlpha
+                                shadowElevation = if (isForbidden) 22f else 10f
                             }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
+                            // Subtle radiant shine on allowed cards
+                            if (!isForbidden) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawCircle(
+                                        brush = Brush.radialGradient(
+                                            colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
+                                            center = Offset(size.width * 0.35f, size.height * 0.28f),
+                                            radius = size.width * 0.85f
+                                        )
+                                    )
+                                }
+                            } else if (lockProgress > 0.15f) {
+                                // Luminous diagonal golden-white arcane seal bars over the forbidden color
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val a = ((lockProgress - 0.15f) / 0.55f).coerceIn(0f, 1f)
+                                    drawRect(Color(0x55180A1E).copy(alpha = a * 0.55f))
+                                    val pad = 12f
+                                    drawLine(
+                                        color = AntiqueGoldBright.copy(alpha = a),
+                                        start = Offset(pad, pad),
+                                        end = Offset(size.width - pad, size.height - pad),
+                                        strokeWidth = 7f,
+                                        cap = StrokeCap.Round
+                                    )
+                                    drawLine(
+                                        color = AntiqueGoldBright.copy(alpha = a),
+                                        start = Offset(size.width - pad, pad),
+                                        end = Offset(pad, size.height - pad),
+                                        strokeWidth = 7f,
+                                        cap = StrokeCap.Round
+                                    )
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = a * 0.9f),
+                                        radius = 22f,
+                                        center = Offset(size.width / 2f, size.height / 2f),
+                                        style = Stroke(width = 3.2f)
+                                    )
+                                }
+                            }
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     text = col.label.uppercase(),
-                                    color = if (isForbidden && lockProgress > 0.5f) Color(0xFFE0DCE8) else Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold
+                                    color = Color.White,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black
                                 )
                                 if (isForbidden && lockProgress > 0.3f) {
-                                    Text(
-                                        text = "BLOQUEADO",
-                                        color = Color(0xFFFFD9DC),
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Black,
-                                        letterSpacing = 0.4.sp
-                                    )
-                                }
-                            }
-                            if (isForbidden && lockProgress > 0.2f) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val a = ((lockProgress - 0.2f) / 0.6f).coerceIn(0f, 1f)
-                                    val pad = 12f
-                                    drawLine(
-                                        color = Color(0xFFE6E3EE).copy(alpha = a * 0.92f),
-                                        start = Offset(pad, pad),
-                                        end = Offset(size.width - pad, size.height - pad),
-                                        strokeWidth = 6f,
-                                        cap = StrokeCap.Round
-                                    )
-                                    drawLine(
-                                        color = Color(0xFFE6E3EE).copy(alpha = a * 0.92f),
-                                        start = Offset(size.width - pad, pad),
-                                        end = Offset(pad, size.height - pad),
-                                        strokeWidth = 6f,
-                                        cap = StrokeCap.Round
-                                    )
+                                    Surface(
+                                        color = Color(0xE62E0B1A),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, AntiqueGoldBright)
+                                    ) {
+                                        Text(
+                                            text = "SELLADO",
+                                            color = AntiqueGoldBright,
+                                            fontSize = 7.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -680,13 +651,20 @@ private fun ColorProhibidoShowcaseOverlay(
                 }
             }
 
-            Text(
-                text = "${presentation.activatorName} bloqueó el color ${forbidden.label}",
-                color = ParchmentText,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center
-            )
+            Surface(
+                color = Color(0xDC1C1126),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, forbiddenAccent.copy(alpha = 0.7f))
+            ) {
+                Text(
+                    text = "${presentation.activatorName} selló el color ${forbidden.label}",
+                    color = ParchmentText,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }
@@ -1192,10 +1170,16 @@ private fun BloodBondCinematicOverlay(
 }
 
 /**
- * Presentación cinematográfica dedicada de «Bajo Cero»:
- * - Muestra simultáneamente al afectador (izquierda) y al afectado (derecha).
- * - Un rayo glacial/ráfaga de escarcha viaja del afectador hacia el afectado.
- * - Al impactar, el afectado queda encajado en cristales dentados de hielo con destello ártico.
+ * Presentación cinematográfica dedicada de «Bajo Cero» (secuencia obligatoria de 12 pasos):
+ * 1) Enfoque al activador (0.00–0.10)
+ * 2) Enfoque al objetivo (0.10–0.18)
+ * 3) Encuadre central dual (0.18–0.28)
+ * 4) Carga de esfera de hielo giratoria + partículas y cristales orbitando (0.28–0.46)
+ * 5) Lanzamiento de bola de hielo real con estela glacial (0.46–0.60)
+ * 6) Impacto directo, destello, onda de choque y retroceso (0.60–0.68)
+ * 7) Expansión de escarcha y cristales dentados sobre el objetivo (0.68–0.84)
+ * 8) Sello visible «CONGELADO · 4 TURNOS PROPIOS» (0.84–0.94)
+ * 9) Regreso suave a la mesa (0.94–1.00)
  */
 @Composable
 private fun BajoCeroFreezeOverlay(
@@ -1205,8 +1189,6 @@ private fun BajoCeroFreezeOverlay(
     modifier: Modifier = Modifier
 ) {
     val activatorTheme = TavernSeatThemes.forRelativeSeat(presentation.activatorRelSeatIndex)
-    val targetTheme = TavernSeatThemes.forRelativeSeat(presentation.targetRelSeatIndex ?: 1)
-    val beamPath = remember { Path() }
     val shardPath = remember { Path() }
 
     Box(
@@ -1214,8 +1196,8 @@ private fun BajoCeroFreezeOverlay(
             .fillMaxSize()
             .graphicsLayer {
                 val p = progressProvider()
-                val fadeIn = (p / 0.12f).coerceIn(0f, 1f)
-                val fadeOut = ((1f - p) / 0.16f).coerceIn(0f, 1f)
+                val fadeIn = (p / 0.06f).coerceIn(0f, 1f)
+                val fadeOut = ((1f - p) / 0.08f).coerceIn(0f, 1f)
                 alpha = fadeIn * fadeOut
             }
     ) {
@@ -1226,77 +1208,176 @@ private fun BajoCeroFreezeOverlay(
             val cx = w * 0.5f
             val cy = h * 0.45f
 
-            // Glacial atmospheric vignette
+            val activatorCenter = Offset(cx - w * 0.25f, cy)
+            val targetCenter = Offset(cx + w * 0.25f, cy)
+            val handOrigin = Offset(activatorCenter.x + w * 0.09f, activatorCenter.y - h * 0.01f)
+            val impactPoint = Offset(targetCenter.x - w * 0.03f, targetCenter.y)
+
+            // Glacial atmospheric vignette shifting focus from activator -> target -> dual stage
+            val spotX = when {
+                p < 0.10f -> activatorCenter.x
+                p < 0.18f -> activatorCenter.x + (targetCenter.x - activatorCenter.x) * ((p - 0.10f) / 0.08f)
+                p < 0.28f -> targetCenter.x + (cx - targetCenter.x) * ((p - 0.18f) / 0.10f)
+                p in 0.46f..0.60f -> handOrigin.x + (impactPoint.x - handOrigin.x) * ((p - 0.46f) / 0.14f)
+                else -> cx
+            }
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0x78144263), Color(0x7A091B2C), Color(0x55040B14)),
-                    center = Offset(cx, cy),
-                    radius = maxOf(w, h) * 0.68f
+                    colors = listOf(Color(0x88154C73), Color(0x90071828), Color(0x66030912)),
+                    center = Offset(spotX, cy),
+                    radius = maxOf(w, h) * 0.65f
                 )
             )
 
-            val leftCenter = Offset(cx - w * 0.24f, cy)
-            val rightCenter = Offset(cx + w * 0.24f, cy)
-            val handStart = Offset(leftCenter.x + w * 0.06f, leftCenter.y - h * 0.01f)
-            val targetHit = Offset(rightCenter.x - w * 0.02f, rightCenter.y)
-
-            // Cold glow behind activator
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF69D4FF).copy(alpha = 0.46f), Color.Transparent),
-                    center = leftCenter,
-                    radius = w * 0.24f
-                ),
-                radius = w * 0.24f,
-                center = leftCenter
-            )
-
-            // Frost beam launching from activator -> target
-            val travelT = ((p - 0.14f) / 0.26f).coerceIn(0f, 1f)
-            if (travelT > 0f) {
-                beamPath.reset()
-                val steps = 24
-                val maxStep = (steps * travelT).toInt().coerceAtLeast(1)
-                for (i in 0..maxStep) {
-                    val u = i.toFloat() / steps
-                    val bx = handStart.x + (targetHit.x - handStart.x) * u
-                    val by = handStart.y + (targetHit.y - handStart.y) * u
-                    val zig = if (reducedMotion) 0f else sin(u * PI * 6f + p * 22f).toFloat() * 11f * sin(u * PI).toFloat()
-                    if (i == 0) beamPath.moveTo(bx, by + zig) else beamPath.lineTo(bx, by + zig)
-                }
-                drawPath(beamPath, Color(0xFF38BDF8).copy(alpha = 0.42f), style = Stroke(24f, cap = StrokeCap.Round))
-                drawPath(beamPath, Color(0xFF8FE6FF).copy(alpha = 0.85f), style = Stroke(10f, cap = StrokeCap.Round))
-                drawPath(beamPath, Color(0xFFF0FBFF), style = Stroke(3.6f, cap = StrokeCap.Round))
+            // Spotlight ring under focused player during opening steps
+            if (p < 0.22f) {
+                val focusPt = if (p < 0.10f) activatorCenter else targetCenter
+                val focusCol = if (p < 0.10f) Color(0xFF7BE8FF) else Color(0xFFFFD166)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(focusCol.copy(alpha = 0.46f), Color.Transparent),
+                        center = focusPt,
+                        radius = w * 0.22f
+                    ),
+                    radius = w * 0.22f,
+                    center = focusPt
+                )
             }
 
-            // Target frost crystal encasing burst (~0.38+)
-            val freezeT = ((p - 0.36f) / 0.28f).coerceIn(0f, 1f)
+            // Step 4 (0.28..0.46): Charging swirling ice sphere at activator's hand + orbiting crystals
+            if (p in 0.26f..0.47f) {
+                val chargeT = ((p - 0.26f) / 0.20f).coerceIn(0f, 1f)
+                val sphereR = (8f + chargeT * 24f)
+                // Glow aura
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = 0.85f * chargeT), Color(0xFF69D4FF).copy(alpha = 0.55f * chargeT), Color.Transparent),
+                        center = handOrigin,
+                        radius = sphereR * 2.6f
+                    ),
+                    radius = sphereR * 2.6f,
+                    center = handOrigin
+                )
+                // Core ice sphere
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFFF6FDFF), Color(0xFF8BE8FF), Color(0xFF1D88C4)),
+                        center = Offset(handOrigin.x - sphereR * 0.25f, handOrigin.y - sphereR * 0.25f),
+                        radius = sphereR
+                    ),
+                    radius = sphereR,
+                    center = handOrigin
+                )
+                drawCircle(Color.White.copy(alpha = 0.90f), radius = sphereR, center = handOrigin, style = Stroke(2.2f))
+                // Swirling frost particles & mini crystal shards pulled inward
+                val orbitCount = if (reducedMotion) 4 else 10
+                for (i in 0 until orbitCount) {
+                    val ang = (i * (360.0 / orbitCount) + p * 720.0) * (PI / 180.0)
+                    val dist = sphereR * (1.25f + (1f - chargeT) * 1.9f + (i % 3) * 0.25f)
+                    val px = handOrigin.x + cos(ang).toFloat() * dist
+                    val py = handOrigin.y + sin(ang).toFloat() * dist
+                    drawCircle(Color(0xFFD8F7FF).copy(alpha = 0.85f * chargeT), radius = 3.2f + (i % 2) * 1.8f, center = Offset(px, py))
+                }
+            }
+
+            // Step 5 (0.46..0.60): Actual multi-layered ICE BALL projectile with sparkling icy wake
+            if (p in 0.46f..0.62f) {
+                val flyT = ((p - 0.46f) / 0.14f).coerceIn(0f, 1f)
+                val arcLift = if (reducedMotion) 0f else -sin(flyT * PI).toFloat() * 34f
+                val ballX = handOrigin.x + (impactPoint.x - handOrigin.x) * flyT
+                val ballY = handOrigin.y + (impactPoint.y - handOrigin.y) * flyT + arcLift
+                val ballCenter = Offset(ballX, ballY)
+                val ballR = 26f + 6f * flyT
+
+                // Sparkling icy wake tail behind the projectile
+                val trailCount = if (reducedMotion) 5 else 14
+                for (tIdx in 1..trailCount) {
+                    val backT = (flyT - tIdx * 0.032f).coerceAtLeast(0f)
+                    val tx = handOrigin.x + (impactPoint.x - handOrigin.x) * backT
+                    val ty = handOrigin.y + (impactPoint.y - handOrigin.y) * backT + (if (reducedMotion) 0f else -sin(backT * PI).toFloat() * 34f)
+                    val jitter = if (reducedMotion) 0f else sin(tIdx * 2.1f + p * 40f).toFloat() * 11f
+                    val fade = (1f - tIdx.toFloat() / trailCount).coerceIn(0f, 1f)
+                    drawCircle(
+                        color = Color(0xFF9BE8FF).copy(alpha = 0.65f * fade),
+                        radius = (ballR * 0.55f * fade).coerceAtLeast(2.5f),
+                        center = Offset(tx, ty + jitter)
+                    )
+                    if (tIdx % 2 == 0) {
+                        drawCircle(Color.White.copy(alpha = 0.85f * fade), radius = 3.2f, center = Offset(tx - jitter * 0.5f, ty - jitter * 0.7f))
+                    }
+                }
+
+                // Bright outer halo + layered icy sphere
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xAAF2FCFF), Color(0x6645BDF2), Color.Transparent),
+                        center = ballCenter,
+                        radius = ballR * 2.2f
+                    ),
+                    radius = ballR * 2.2f,
+                    center = ballCenter
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFFFFFFFF), Color(0xFF9CEBFF), Color(0xFF1A84C2)),
+                        center = Offset(ballX - ballR * 0.28f, ballY - ballR * 0.28f),
+                        radius = ballR
+                    ),
+                    radius = ballR,
+                    center = ballCenter
+                )
+                // Spinning frost facets inside the ice ball
+                repeat(4) { f ->
+                    val a = (f * 90.0 + p * 900.0) * (PI / 180.0)
+                    val fx = ballX + cos(a).toFloat() * ballR * 0.58f
+                    val fy = ballY + sin(a).toFloat() * ballR * 0.58f
+                    drawLine(Color.White.copy(alpha = 0.82f), ballCenter, Offset(fx, fy), strokeWidth = 2.6f, cap = StrokeCap.Round)
+                }
+            }
+
+            // Step 6 (0.60..0.72): Direct impact flash + shockwave ring
+            if (p in 0.60f..0.74f) {
+                val hitT = ((p - 0.60f) / 0.14f).coerceIn(0f, 1f)
+                drawCircle(
+                    color = Color.White.copy(alpha = (1f - hitT) * 0.85f),
+                    radius = 28f + hitT * 110f,
+                    center = impactPoint
+                )
+                drawCircle(
+                    color = Color(0xFF8BE8FF).copy(alpha = (1f - hitT) * 0.92f),
+                    radius = 34f + hitT * 140f,
+                    center = impactPoint,
+                    style = Stroke(width = (10f * (1f - hitT)).coerceAtLeast(1.8f))
+                )
+            }
+
+            // Step 7 (0.62..0.98): Expanding frost crystals encasing target portrait
+            val freezeT = ((p - 0.62f) / 0.20f).coerceIn(0f, 1f)
             if (freezeT > 0f) {
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFBDF2FF).copy(alpha = 0.58f * freezeT), Color(0xFF288CC7).copy(alpha = 0.26f * freezeT), Color.Transparent),
-                        center = rightCenter,
+                        colors = listOf(Color(0xFFBDF2FF).copy(alpha = 0.62f * freezeT), Color(0xFF288CC7).copy(alpha = 0.30f * freezeT), Color.Transparent),
+                        center = targetCenter,
                         radius = w * 0.28f
                     ),
                     radius = w * 0.28f,
-                    center = rightCenter
+                    center = targetCenter
                 )
-                // Jagged crystal shards radiating out from frozen target
-                val shardCount = 8
+                val shardCount = 10
                 for (s in 0 until shardCount) {
-                    val ang = (s * (360f / shardCount) + 18f) * (PI / 180.0)
-                    val len = (36f + (s % 2) * 20f) * freezeT
-                    val r0 = 26f + 16f * freezeT
-                    val pBaseA = Offset(rightCenter.x + cos(ang - 0.14).toFloat() * r0, rightCenter.y + sin(ang - 0.14).toFloat() * r0)
-                    val pTip = Offset(rightCenter.x + cos(ang).toFloat() * (r0 + len), rightCenter.y + sin(ang).toFloat() * (r0 + len))
-                    val pBaseB = Offset(rightCenter.x + cos(ang + 0.14).toFloat() * r0, rightCenter.y + sin(ang + 0.14).toFloat() * r0)
+                    val ang = (s * (360f / shardCount) + 12f) * (PI / 180.0)
+                    val len = (38f + (s % 3) * 16f) * freezeT
+                    val r0 = 30f + 16f * freezeT
+                    val pBaseA = Offset(targetCenter.x + cos(ang - 0.14).toFloat() * r0, targetCenter.y + sin(ang - 0.14).toFloat() * r0)
+                    val pTip = Offset(targetCenter.x + cos(ang).toFloat() * (r0 + len), targetCenter.y + sin(ang).toFloat() * (r0 + len))
+                    val pBaseB = Offset(targetCenter.x + cos(ang + 0.14).toFloat() * r0, targetCenter.y + sin(ang + 0.14).toFloat() * r0)
                     shardPath.reset()
                     shardPath.moveTo(pBaseA.x, pBaseA.y)
                     shardPath.lineTo(pTip.x, pTip.y)
                     shardPath.lineTo(pBaseB.x, pBaseB.y)
                     shardPath.close()
-                    drawPath(shardPath, Color(0xFFD9F7FF).copy(alpha = 0.85f * freezeT))
-                    drawPath(shardPath, Color(0xFF45BDF2).copy(alpha = 0.90f * freezeT), style = Stroke(1.8f))
+                    drawPath(shardPath, Color(0xFFDFF9FF).copy(alpha = 0.88f * freezeT))
+                    drawPath(shardPath, Color(0xFF3FB8EE).copy(alpha = 0.92f * freezeT), style = Stroke(1.8f))
                 }
             }
         }
@@ -1316,10 +1397,22 @@ private fun BajoCeroFreezeOverlay(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Activator casting frost
+                // Activator spotlight & scale emphasis (step 1)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.graphicsLayer {
+                        val p = progressProvider()
+                        val actScale = when {
+                            p < 0.10f -> 1.12f
+                            p < 0.18f -> 0.86f
+                            p in 0.28f..0.46f -> 1.05f
+                            else -> 0.98f
+                        }
+                        scaleX = actScale
+                        scaleY = actScale
+                        alpha = if (p in 0.10f..0.18f) 0.55f else 1f
+                    }
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -1352,27 +1445,37 @@ private fun BajoCeroFreezeOverlay(
                     }
                 }
 
-                // Central frost emblem
+                // Central frost emblem fades cleanly out during ice ball flight so the projectile is the star!
                 Box(
                     modifier = Modifier.graphicsLayer {
                         val p = progressProvider()
-                        val sc = 0.72f + ((p - 0.2f) / 0.25f).coerceIn(0f, 1f) * 0.28f
+                        alpha = if (p in 0.26f..0.64f) 0.15f else 0.95f
+                        val sc = 0.78f + ((p - 0.18f) / 0.15f).coerceIn(0f, 1f) * 0.22f
                         scaleX = sc
                         scaleY = sc
                     },
                     contentAlignment = Alignment.Center
                 ) {
-                    ArcanaSkillEmblem(skillId = SkillId.BAJO_CERO, size = 58.dp)
+                    ArcanaSkillEmblem(skillId = SkillId.BAJO_CERO, size = 56.dp)
                 }
 
-                // Frozen target encased with frosted glaze & crystalline overlay
+                // Target spotlight (step 2), recoil on impact (step 6), and thick frozen encasement (step 7+)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.graphicsLayer {
                         val p = progressProvider()
-                        val hit = if (p in 0.36f..0.60f && !reducedMotion) sin(((p - 0.36f) / 0.24f) * PI).toFloat() else 0f
-                        translationX = hit * 5f * sin(p * 52f).toFloat()
+                        val tgtScale = when {
+                            p < 0.10f -> 0.86f
+                            p < 0.18f -> 1.12f
+                            p in 0.60f..0.68f -> 0.94f
+                            else -> 1f
+                        }
+                        scaleX = tgtScale
+                        scaleY = tgtScale
+                        alpha = if (p < 0.10f) 0.55f else 1f
+                        val recoil = if (p in 0.60f..0.72f && !reducedMotion) sin(((p - 0.60f) / 0.12f) * PI).toFloat() else 0f
+                        translationX = recoil * (9f + 4f * sin(p * 64f).toFloat())
                     }
                 ) {
                     Box(
@@ -1388,21 +1491,23 @@ private fun BajoCeroFreezeOverlay(
                             size = 104.dp,
                             highlighted = true
                         )
-                        // Translucent frost glaze over target portrait after hit
+                        // Translucent layered frost glaze & cracks over target portrait after direct hit
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            val iceA = ((progressProvider() - 0.36f) / 0.22f).coerceIn(0f, 1f)
+                            val iceA = ((progressProvider() - 0.60f) / 0.18f).coerceIn(0f, 1f)
                             if (iceA > 0f) {
                                 drawRect(
                                     brush = Brush.linearGradient(
                                         listOf(
-                                            Color(0x66DDF7FF).copy(alpha = 0.42f * iceA),
-                                            Color(0x4438BDF8).copy(alpha = 0.28f * iceA),
-                                            Color(0x66BDF2FF).copy(alpha = 0.40f * iceA)
+                                            Color(0x88E4FAFF).copy(alpha = 0.56f * iceA),
+                                            Color(0x6638BDF8).copy(alpha = 0.36f * iceA),
+                                            Color(0x88BDF2FF).copy(alpha = 0.54f * iceA)
                                         )
                                     )
                                 )
-                                drawLine(Color.White.copy(alpha = 0.78f * iceA), Offset(size.width * 0.16f, 0f), Offset(size.width * 0.42f, size.height * 0.48f), 2.2f)
-                                drawLine(Color.White.copy(alpha = 0.78f * iceA), Offset(size.width * 0.85f, size.height), Offset(size.width * 0.56f, size.height * 0.58f), 2.2f)
+                                drawLine(Color.White.copy(alpha = 0.88f * iceA), Offset(size.width * 0.14f, 0f), Offset(size.width * 0.44f, size.height * 0.48f), 2.5f)
+                                drawLine(Color.White.copy(alpha = 0.88f * iceA), Offset(size.width * 0.44f, size.height * 0.48f), Offset(size.width * 0.18f, size.height * 0.86f), 2.0f)
+                                drawLine(Color.White.copy(alpha = 0.88f * iceA), Offset(size.width * 0.86f, size.height), Offset(size.width * 0.56f, size.height * 0.56f), 2.5f)
+                                drawLine(Color.White.copy(alpha = 0.85f * iceA), Offset(size.width * 0.56f, size.height * 0.56f), Offset(size.width * 0.88f, size.height * 0.24f), 1.8f)
                             }
                         }
                     }
@@ -1426,22 +1531,42 @@ private fun BajoCeroFreezeOverlay(
 
             Spacer(Modifier.height(18.dp))
 
+            // Step 8: Crisp status badge once impact seals target in ice
+            val pNow = progressProvider()
+            val frozenBadgeAlpha = ((pNow - 0.64f) / 0.14f).coerceIn(0f, 1f)
             Surface(
-                color = Color(0xF00C2336),
+                color = if (frozenBadgeAlpha > 0.2f) Color(0xF20D314A) else Color(0xF00C2336),
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.8.dp, Color(0xFF9BE8FF)),
+                border = BorderStroke(1.8.dp, if (frozenBadgeAlpha > 0.2f) Color(0xFFD2F7FF) else Color(0xFF9BE8FF)),
                 modifier = Modifier
                     .widthIn(max = 460.dp)
                     .padding(horizontal = 12.dp)
             ) {
-                Text(
-                    text = "Bajo Cero · ${presentation.activatorName} → ${presentation.targetName.orEmpty()}",
-                    color = Color(0xFFE8FAFF),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp)
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = when {
+                            pNow < 0.28f -> "BAJO CERO · ${presentation.activatorName} → ${presentation.targetName.orEmpty()}"
+                            pNow < 0.46f -> "Cargando esfera glacial…"
+                            pNow < 0.60f -> "¡Lanzamiento directo!"
+                            else -> "CONGELADO · 4 TURNOS PROPIOS"
+                        },
+                        color = Color(0xFFE8FAFF),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center
+                    )
+                    if (pNow >= 0.60f) {
+                        Text(
+                            text = "${presentation.targetName.orEmpty()} pierde sus próximos 4 turnos propios",
+                            color = Color(0xFFA8ECFF),
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             }
         }
     }

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "ARCANA"
+rootProject.name = "ARCANA Remix"
 
 include(":app")

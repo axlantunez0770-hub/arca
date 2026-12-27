@@ -44,6 +44,7 @@ fun SoloToolScreen(
     var showHistory by remember { mutableStateOf(false) }
     var showFinishDialog by remember { mutableStateOf(false) }
     var inspectedSkill by remember { mutableStateOf<SkillSlot?>(null) }
+    var previewSkill by remember { mutableStateOf<SkillSlot?>(null) }
 
     val tool = uiState.toolState
 
@@ -117,7 +118,8 @@ fun SoloToolScreen(
                     uiState = uiState,
                     tool = tool,
                     viewModel = viewModel,
-                    onInspect = { inspectedSkill = it }
+                    onInspect = { inspectedSkill = it },
+                    onPreview = { previewSkill = it }
                 )
             }
         }
@@ -159,7 +161,22 @@ fun SoloToolScreen(
         )
     }
 
-    inspectedSkill?.let { SkillDetailDialog(it) { inspectedSkill = null } }
+    inspectedSkill?.let {
+        SkillDetailDialog(
+            skill = it,
+            onPreview = { previewSkill = it },
+            onDismiss = { inspectedSkill = null }
+        )
+    }
+    previewSkill?.let {
+        SkillPreviewOverlay(
+            skill = it,
+            gameSettings = uiState.gameSettings,
+            overrides = uiState.gameSettings.skillOverrides,
+            skillAudio = viewModel.audio.skillAudio,
+            onDismiss = { previewSkill = null }
+        )
+    }
     if (showHistory) {
         HistoryDialog(
             history = tool.history,
@@ -169,7 +186,7 @@ fun SoloToolScreen(
     }
     if (uiState.showSelected16Sheet) {
         val slots = tool.selectedSkillSlots.ifEmpty { uiState.confirmedMatchSkills }
-        Selected16Dialog(uiState.skills, slots) { viewModel.toggleSelected16Sheet(false) }
+        Selected16Dialog(skills = uiState.skills, selectedSlots = slots, onDismiss = { viewModel.toggleSelected16Sheet(false) })
     }
 }
 
@@ -181,47 +198,18 @@ private fun ToolMatchTab(
     onOpenFinish: () -> Unit
 ) {
     if (!tool.isActive && !tool.isFinished) {
-        val wizardStep = uiState.toolWizardStep
-        val draftPlayers = uiState.toolDraftPlayers
-        val playerCount = draftPlayers.size
-        val matchName = uiState.toolDraftMatchName
-        val skillMethod = uiState.toolDraftSkillMethod
-        var editingDraftIdx by remember { mutableStateOf<Int?>(null) }
-
-        val chosenSlots = uiState.confirmedMatchSkills.ifEmpty { tool.selectedSkillSlots }
-        val numberedSkills = SkillLibrary.numberedSelection(chosenSlots, uiState.skills)
-
-        editingDraftIdx?.let { idx ->
-            val target = draftPlayers.getOrNull(idx)
-            if (target != null) {
-                val occupied = draftPlayers.mapIndexed { i, p ->
-                    val chId = ArcanaCharacters.resolve(p.characterId, i).id
-                    chId to OccupiedCharacterInfo(holderId = p.id, holderName = p.name, isBot = false)
-                }.toMap()
-                CharacterPickerDialog(
-                    targetPlayerId = target.id,
-                    currentParticipantName = target.name,
-                    currentCharacterId = target.characterId,
-                    fallbackSeatIndex = idx,
-                    occupiedByCharacterId = occupied,
-                    onSelectCharacter = { ch, updatedName ->
-                        when (val check = ArcanaCharacters.selectCharacter(draftPlayers, target.id, ch.id)) {
-                            is CharacterSelectionResult.OccupiedByHuman ->
-                                "Personaje ocupado por ${check.holderName}. Elige otro."
-                            is CharacterSelectionResult.Applied -> {
-                                viewModel.updateToolDraftPlayerCharacter(idx, ch.id, updatedName)
-                                null
-                            }
-                        }
-                    },
-                    onRandomize = {
-                        val res = ArcanaCharacters.randomizeForPlayer(draftPlayers, target.id, assignDefaultName = true)
-                        res.assignedCharacter to res.assignedCharacter.defaultName
-                    },
-                    onDismiss = { editingDraftIdx = null }
-                )
-            }
+        // Intuitive 4-Step Wizard (Steps 1-3 lead directly into Step 4: Active Physical Match Manager)
+        var wizardStep by remember { mutableIntStateOf(if (uiState.confirmedMatchSkills.size == SkillLibrary.REQUIRED_MATCH_SKILLS && uiState.selectionOrigin == SelectionOrigin.SOLO_TOOL) 2 else 0) }
+        var playerCount by remember { mutableIntStateOf(4) }
+        var skillMethod by remember { mutableStateOf("ALEATORIAS") }
+        var matchName by remember { mutableStateOf("Mesa de hoy") }
+        var draftNames by remember(playerCount) {
+            mutableStateOf(
+                List(playerCount) { i -> "Jugador ${i + 1}" }
+            )
         }
+        val chosenSlots = tool.selectedSkillSlots.ifEmpty { uiState.confirmedMatchSkills }
+        val previewSkills = chosenSlots.mapNotNull { slot -> uiState.skills.find { it.slotNumber == slot } }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -286,7 +274,7 @@ private fun ToolMatchTab(
                             (2..8).forEach { count ->
                                 val selected = playerCount == count
                                 Surface(
-                                    onClick = { viewModel.setToolDraftPlayerCount(count) },
+                                    onClick = { playerCount = count },
                                     modifier = Modifier.weight(1f).height(52.dp).testTag("tool_wizard_count_$count"),
                                     shape = RoundedCornerShape(14.dp),
                                     color = if (selected) AntiqueGold else ObsidianSurface,
@@ -307,37 +295,26 @@ private fun ToolMatchTab(
                     item {
                         OutlinedTextField(
                             value = matchName,
-                            onValueChange = { viewModel.setToolDraftMatchName(it) },
+                            onValueChange = { matchName = it },
                             label = { Text("Nombre de la mesa") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    items(draftPlayers.indices.toList()) { idx ->
-                        val draft = draftPlayers[idx]
-                        val resolvedChar = ArcanaCharacters.resolve(draft.characterId, idx)
+                    items(draftNames.indices.toList()) { idx ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CharacterPortraitBox(
-                                character = resolvedChar,
-                                selected = true,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { editingDraftIdx = idx }
-                                    .testTag("tool_draft_char_$idx")
-                            )
                             OutlinedTextField(
-                                value = draft.name,
-                                onValueChange = { txt -> viewModel.updateToolDraftPlayerName(idx, txt) },
-                                label = { Text("Jugador ${idx + 1} · ${resolvedChar.defaultName}") },
+                                value = draftNames[idx],
+                                onValueChange = { txt -> draftNames = draftNames.toMutableList().apply { this[idx] = txt } },
+                                label = { Text("Jugador ${idx + 1}") },
                                 singleLine = true,
-                                modifier = Modifier.weight(1f).testTag("tool_draft_name_$idx")
+                                modifier = Modifier.weight(1f)
                             )
                             IconButton(
                                 onClick = {
-                                    val used = draftPlayers.filterIndexed { i, _ -> i != idx }.map { it.name }
+                                    val used = draftNames.filterIndexed { i, _ -> i != idx }
                                     val rnd = ArcanaNames.randomUnique(used)
-                                    viewModel.updateToolDraftPlayerName(idx, rnd)
+                                    draftNames = draftNames.toMutableList().apply { this[idx] = rnd }
                                 },
                                 modifier = Modifier.testTag("tool_randomize_draft_$idx")
                             ) {
@@ -347,7 +324,7 @@ private fun ToolMatchTab(
                     }
                     item {
                         Button(
-                            onClick = { viewModel.setToolWizardStep(1) },
+                            onClick = { wizardStep = 1 },
                             colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("tool_wizard_next_1")
                         ) {
@@ -377,7 +354,7 @@ private fun ToolMatchTab(
                     item {
                         Surface(
                             onClick = {
-                                viewModel.setToolDraftSkillMethod("ALEATORIAS")
+                                skillMethod = "ALEATORIAS"
                                 viewModel.openSkillSelection(SelectionOrigin.SOLO_TOOL)
                                 viewModel.startRandomizationCeremony()
                             },
@@ -403,7 +380,7 @@ private fun ToolMatchTab(
                     item {
                         Surface(
                             onClick = {
-                                viewModel.setToolDraftSkillMethod("ESCOGIDAS")
+                                skillMethod = "ESCOGIDAS"
                                 viewModel.openSkillSelection(SelectionOrigin.SOLO_TOOL)
                                 viewModel.startManualSelection()
                             },
@@ -429,7 +406,7 @@ private fun ToolMatchTab(
                     if (chosenSlots.size == SkillLibrary.REQUIRED_MATCH_SKILLS) {
                         item {
                             Button(
-                                onClick = { viewModel.setToolWizardStep(2) },
+                                onClick = { wizardStep = 2 },
                                 colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                                 modifier = Modifier.fillMaxWidth().height(50.dp)
                             ) {
@@ -439,7 +416,7 @@ private fun ToolMatchTab(
                     }
                     item {
                         OutlinedButton(
-                            onClick = { viewModel.setToolWizardStep(0) },
+                            onClick = { wizardStep = 0 },
                             modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
                             Text("VOLVER", color = ParchmentText)
@@ -466,21 +443,14 @@ private fun ToolMatchTab(
                         ) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Mesa: $matchName", color = AntiqueGoldBright, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("Participantes exactos ($playerCount):", color = ParchmentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                draftPlayers.forEachIndexed { i, p ->
-                                    val ch = ArcanaCharacters.resolve(p.characterId, i)
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        CharacterPortraitBox(character = ch, selected = false, modifier = Modifier.size(32.dp))
-                                        Text("${i + 1}. ${p.name.ifBlank { "Jugador ${i + 1}" }} · ${ch.defaultName}", color = ParchmentText, fontSize = 12.sp)
-                                    }
-                                }
+                                Text("Participantes: $playerCount jugadores", color = ParchmentText, fontSize = 13.sp)
                                 Text("Método: $skillMethod", color = ArcaneShield, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 HorizontalDivider(color = ObsidianCardBorder)
-                                Text("Habilidades seleccionadas (${numberedSkills.size}/16):", color = AntiqueGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                numberedSkills.chunked(2).forEach { pair ->
+                                Text("Habilidades seleccionadas (${previewSkills.size}/16):", color = AntiqueGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                previewSkills.chunked(2).forEach { pair ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        pair.forEach { (pos, s) ->
-                                            Text("$pos. ${s.name}", color = ParchmentText, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                                        pair.forEach { s ->
+                                            Text("• ${s.name}", color = ParchmentText, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
                                         }
                                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                                     }
@@ -491,14 +461,17 @@ private fun ToolMatchTab(
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
-                                onClick = { viewModel.setToolWizardStep(1) },
+                                onClick = { wizardStep = 1 },
                                 modifier = Modifier.weight(1f).height(52.dp)
                             ) {
                                 Text("VOLVER", color = ParchmentText, fontWeight = FontWeight.Bold)
                             }
                             Button(
                                 onClick = {
-                                    viewModel.startToolMatch(matchName, draftPlayers, uiState.toolDraftDirection)
+                                    val players = draftNames.mapIndexed { i, n ->
+                                        Player(id = "tp_${i + 1}", name = n.ifBlank { "Jugador ${i + 1}" })
+                                    }
+                                    viewModel.startToolMatch(matchName, players, TurnDirection.CLOCKWISE)
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                                 modifier = Modifier.weight(1.4f).height(52.dp).testTag("tool_start_match")
@@ -513,8 +486,6 @@ private fun ToolMatchTab(
         return
     }
 
-    var newPlayerName by remember { mutableStateOf("") }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -527,94 +498,105 @@ private fun ToolMatchTab(
                     border = BorderStroke(1.5.dp, ArcaneShield),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.EmojiEvents, null, tint = AntiqueGoldBright, modifier = Modifier.size(40.dp))
                         Text("GANADOR: ${tool.winnerName}", style = MaterialTheme.typography.titleLarge, color = AntiqueGoldBright)
-                        Button(
-                            onClick = { viewModel.resetToolWizard() },
-                            colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                            modifier = Modifier.fillMaxWidth(0.75f).height(48.dp).testTag("tool_new_match_button")
-                        ) {
-                            Text("NUEVA PARTIDA", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Priority 1 & 2: Active player + participants order
+        item {
+            Surface(
+                color = ObsidianSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.4.dp, AntiqueGold.copy(alpha = 0.72f))
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "TURNO #${tool.turnNumber} · ${tool.players.size} PARTICIPANTES (FIJOS)",
+                                color = AntiqueGold,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                tool.currentPlayer?.name ?: "-",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = ParchmentText
+                            )
+                        }
+                        DirectionArrowsIndicator(tool.direction)
+                    }
+                    // Compact turn order ribbon
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        tool.players.forEachIndexed { idx, p ->
+                            val isActive = idx == tool.currentPlayerIndex
+                            val isFrozen = tool.activeEffects.any {
+                                it.type == ActiveEffectType.BAJO_CERO && it.targetPlayerId == p.id && it.remainingTurns > 0
+                            }
+                            Surface(
+                                color = when {
+                                    isActive -> AntiqueGold.copy(alpha = 0.25f)
+                                    isFrozen -> Color(0xFF153447)
+                                    else -> ObsidianElevated
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        isActive -> AntiqueGoldBright
+                                        isFrozen -> Color(0xFF8DE9FF)
+                                        else -> ObsidianCardBorder
+                                    }
+                                )
+                            ) {
+                                Text(
+                                    text = "${idx + 1}. ${p.name}${if (isFrozen) " ❄" else ""}",
+                                    color = if (isActive) AntiqueGoldBright else if (isFrozen) Color(0xFFBDF2FF) else ParchmentText,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Turn & Direction Control Panel + Large TERMINÉ MI TURNO button
-        item {
-            val activePlayer = tool.currentPlayer
-            val canFinishTurn = tool.isActive && !tool.isFinished && tool.pendingProcedure == null && activePlayer != null
-            Surface(
-                color = ObsidianSurface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.2.dp, AntiqueGold.copy(alpha = 0.6f))
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (activePlayer != null) {
-                            val activeIdx = tool.players.indexOfFirst { it.id == activePlayer.id }.coerceAtLeast(0)
-                            CharacterPortraitBox(
-                                character = ArcanaCharacters.resolve(activePlayer.characterId, activeIdx),
-                                selected = true,
-                                modifier = Modifier.size(48.dp)
-                            )
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text("TURNO ACTUAL · #${tool.turnNumber}", color = AntiqueGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Text(activePlayer?.name ?: "-", style = MaterialTheme.typography.headlineMedium, color = ParchmentText)
-                        }
-                        DirectionArrowsIndicator(tool.direction)
-                    }
-                    // Large, prominent ~half-screen-wide TERMINÉ MI TURNO button synced with ToolMatchEngine
-                    if (canFinishTurn) {
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Button(
-                                onClick = {
-                                    viewModel.toolFinishMyTurn(
-                                        expectedTurnNumber = tool.turnNumber,
-                                        expectedPlayerId = activePlayer.id
-                                    )
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ArcaneShield,
-                                    contentColor = ObsidianNight
-                                ),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth(0.58f)
-                                    .heightIn(min = 60.dp)
-                                    .testTag("tool_finish_my_turn_button")
-                            ) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(22.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    "TERMINÉ MI TURNO",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 14.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { viewModel.toolStepTurn(false) },
-                            enabled = !tool.isFinished,
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) { Text("ANTERIOR", fontSize = 11.sp, color = ParchmentText) }
-                        OutlinedButton(
-                            onClick = { viewModel.toolToggleDirection() },
-                            enabled = !tool.isFinished,
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) { Text("REVERSA", fontSize = 11.sp, color = AntiqueGoldBright) }
-                        OutlinedButton(
-                            onClick = { viewModel.toolStepTurn(true) },
-                            enabled = !tool.isFinished,
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("tool_next_turn")
-                        ) { Text("SIGUIENTE", fontSize = 11.sp, color = AntiqueGoldBright, fontWeight = FontWeight.Bold) }
-                    }
+        // Priority 3: Large one-hand primary button — TERMINÉ MI TURNO
+        if (!tool.isFinished) {
+            item {
+                Button(
+                    onClick = { viewModel.toolStepTurn(true) },
+                    enabled = !tool.isFinished,
+                    colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().height(72.dp).testTag("tool_next_turn")
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(26.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("TERMINÉ MI TURNO", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { viewModel.toolStepTurn(false) },
+                        enabled = !tool.isFinished,
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) { Text("ANTERIOR", fontSize = 11.sp, color = ParchmentText, fontWeight = FontWeight.Bold) }
+                    OutlinedButton(
+                        onClick = { viewModel.toolToggleDirection() },
+                        enabled = !tool.isFinished,
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) { Text("REVERSA", fontSize = 11.sp, color = AntiqueGoldBright, fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -628,27 +610,30 @@ private fun ToolMatchTab(
         }
 
         // Player Counters (Draw / Play / Penalty)
-        items(tool.players.indices.toList(), key = { tool.players[it].id }) { pIdx ->
-            val p = tool.players[pIdx]
+        items(tool.players, key = { it.id }) { p ->
             val isActive = p.id == tool.currentPlayer?.id
-            val ch = ArcanaCharacters.resolve(p.characterId, pIdx)
+            val freezeEff = tool.activeEffects.firstOrNull {
+                it.type == ActiveEffectType.BAJO_CERO && it.targetPlayerId == p.id && it.remainingTurns > 0
+            }
             Surface(
                 color = if (isActive) Color(0xFF281F17) else ObsidianSurface,
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, if (isActive) AntiqueGoldBright else ObsidianCardBorder)
+                border = BorderStroke(1.dp, if (isActive) AntiqueGoldBright else if (freezeEff != null) Color(0xFF8DE9FF) else ObsidianCardBorder)
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CharacterPortraitBox(character = ch, selected = isActive, modifier = Modifier.size(36.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
-                            Text(p.name, color = if (isActive) AntiqueGoldBright else ParchmentText, fontWeight = FontWeight.Bold)
-                            Text(ch.defaultName, color = ch.glow, fontSize = 10.sp)
+                            Text(
+                                p.name + if (freezeEff != null) " · Congelado (${freezeEff.remainingTurns}t)" else "",
+                                color = if (isActive) AntiqueGoldBright else if (freezeEff != null) Color(0xFFBDF2FF) else ParchmentText,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "${p.toolCardCount} est. · R:${p.toolCardsDrawn} · J:${p.toolCardsPlayed} · C:${p.toolPenalties}",
+                                color = MutedAsh,
+                                fontSize = 11.sp
+                            )
                         }
-                        Text(
-                            "${p.toolCardCount} est. · R:${p.toolCardsDrawn} · J:${p.toolCardsPlayed} · C:${p.toolPenalties}",
-                            color = MutedAsh,
-                            fontSize = 11.sp
-                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         FilledTonalButton(
@@ -675,33 +660,8 @@ private fun ToolMatchTab(
             }
         }
 
-        // Add player + Finish match
+        // Priority 5: Finish match (no mid-match add/remove participant controls!)
         if (!tool.isFinished) {
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = newPlayerName,
-                        onValueChange = { newPlayerName = it },
-                        label = { Text("Agregar jugador") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { newPlayerName = ArcanaNames.randomUnique(tool.players.map { it.name }) },
-                        modifier = Modifier.testTag("tool_randomize_new_player")
-                    ) {
-                        Icon(Icons.Rounded.Casino, contentDescription = "Nombre aleatorio", tint = AntiqueGold)
-                    }
-                    Button(
-                        onClick = {
-                            viewModel.toolAddPlayer(newPlayerName)
-                            newPlayerName = ""
-                        },
-                        enabled = newPlayerName.isNotBlank() && tool.players.size < 8,
-                        modifier = Modifier.height(52.dp)
-                    ) { Text("+") }
-                }
-            }
             item {
                 OutlinedButton(
                     onClick = onOpenFinish,
@@ -721,7 +681,8 @@ private fun ToolSkillsTab(
     uiState: ArcanaUiState,
     tool: ToolMatchState,
     viewModel: ArcanaViewModel,
-    onInspect: (SkillSlot) -> Unit
+    onInspect: (SkillSlot) -> Unit,
+    onPreview: (SkillSlot) -> Unit
 ) {
     var activatorId by remember(tool.players, tool.currentPlayerIndex) {
         mutableStateOf(tool.currentPlayer?.id ?: tool.players.firstOrNull()?.id.orEmpty())
@@ -731,7 +692,7 @@ private fun ToolSkillsTab(
             uiState.skills.filter { !it.isReserved && it.enabled }.take(16).map { it.slotNumber }
         }
     }
-    val numberedSkills = SkillLibrary.numberedSelection(activeSlots, uiState.skills)
+    val skillsToDisplay = activeSlots.mapNotNull { n -> uiState.skills.find { it.slotNumber == n } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(14.dp),
@@ -786,9 +747,12 @@ private fun ToolSkillsTab(
             }
         }
 
-        items(numberedSkills, key = { it.second.slotNumber }) { (displayPos, skill) ->
+        val activeSkillsOnly = skillsToDisplay.filter { !it.isReserved }
+        items(activeSkillsOnly.indices.toList(), key = { idx -> activeSkillsOnly[idx].slotNumber }) { idx ->
+            val skill = activeSkillsOnly[idx]
             val theme = skillVisualTheme(skill.skillId)
             val accent = theme.primary
+            val displayNum = (idx + 1).toString().padStart(2, '0')
             Surface(
                 color = ObsidianSurface,
                 shape = RoundedCornerShape(14.dp),
@@ -818,13 +782,24 @@ private fun ToolSkillsTab(
                         }
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("$displayPos. ${skill.name}", color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                        Text(theme.motifLabel, color = accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        Text("$displayNum · ${skill.name}", color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        Text("${theme.motifLabel} · ID #${skill.slotNumber}", color = accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                         Text(skill.effectSummary, color = MutedAsh, fontSize = 11.sp, maxLines = 2)
+                    }
+                    IconButton(
+                        onClick = { onPreview(skill) },
+                        modifier = Modifier.testTag("tool_preview_${skill.slotNumber}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Ver demostración de ${skill.name}",
+                            tint = ArcaneShield,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                     Button(
                         onClick = { viewModel.toolActivateSkill(skill.slotNumber, activatorId) },
-                        enabled = tool.isActive && !tool.isFinished && activatorId.isNotBlank(),
+                        enabled = tool.isActive && !tool.isFinished && activatorId.isNotBlank() && skill.enabled && !skill.isReserved,
                         colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = ObsidianNight),
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier.height(48.dp).testTag("tool_activate_${skill.slotNumber}")
@@ -910,46 +885,22 @@ private fun ToolSkillProcedureDialog(
                     PendingProcedureType.ROTACION_DE_MAZOS,
                     PendingProcedureType.DIVIDE_Y_VENCERAS
                 )
-                val rivalsOnly = proc.type in setOf(
-                    PendingProcedureType.MALDICION_DEL_MENDIGO,
-                    PendingProcedureType.VINCULO_DE_SANGRE,
-                    PendingProcedureType.BAJO_CERO,
-                    PendingProcedureType.MALA_FORTUNA,
-                    PendingProcedureType.CADENAS_PERPETUAS
-                )
-                val selectableTargets = if (rivalsOnly) {
-                    tool.players.filter { it.id != proc.activatorPlayerId }.ifEmpty { tool.players }
-                } else tool.players
-                LaunchedEffect(proc.id, selectableTargets) {
-                    if (targetId == null || selectableTargets.none { it.id == targetId }) {
-                        targetId = selectableTargets.firstOrNull()?.id
-                    }
-                }
                 if (needsTarget) {
                     Text("Jugador afectado / objetivo:", color = AntiqueGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        selectableTargets.forEachIndexed { idx, p ->
-                            val isSelected = targetId == p.id
-                            val seatIdx = tool.players.indexOfFirst { it.id == p.id }.coerceAtLeast(idx)
-                            val ch = ArcanaCharacters.resolve(p.characterId, seatIdx)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        tool.players.forEach { p ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 50.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSelected) AntiqueGold.copy(alpha = 0.28f) else ObsidianSurface)
-                                    .border(if (isSelected) 1.8.dp else 1.dp, if (isSelected) AntiqueGoldBright else ObsidianCardBorder, RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (targetId == p.id) AntiqueGold.copy(alpha = 0.25f) else ObsidianSurface)
+                                    .border(1.dp, if (targetId == p.id) AntiqueGold else ObsidianCardBorder, RoundedCornerShape(10.dp))
                                     .clickable { targetId = p.id }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                CharacterPortraitBox(character = ch, selected = isSelected, modifier = Modifier.size(34.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(p.name, color = if (isSelected) AntiqueGoldBright else ParchmentText, fontWeight = FontWeight.Bold)
-                                    Text(ch.defaultName, color = ch.glow, fontSize = 10.sp)
-                                }
-                                if (isSelected) Icon(Icons.Rounded.CheckCircle, contentDescription = "Seleccionado", tint = AntiqueGoldBright)
+                                Text(p.name, color = ParchmentText, modifier = Modifier.weight(1f))
+                                if (targetId == p.id) Icon(Icons.Rounded.Check, null, tint = AntiqueGoldBright)
                             }
                         }
                     }

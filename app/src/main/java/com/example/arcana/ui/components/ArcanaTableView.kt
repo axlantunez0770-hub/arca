@@ -10,17 +10,10 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Coronavirus
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Thunderstorm
-import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -113,6 +106,8 @@ fun ArcanaTableView(
     reducedMotion: Boolean = false,
     isPaused: Boolean = false,
     eventTitle: TableEventTitleState? = null,
+    activeReactions: Map<String, PlayerReactionEvent> = emptyMap(),
+    onSendReaction: ((ReactionType) -> Unit)? = null,
     onAvatarClick: ((String) -> Unit)? = null,
     onUserInteract: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -145,13 +140,20 @@ fun ArcanaTableView(
     }
 
     val currentPlayer = game.currentPlayer
+    var shownEpidemiaChainId by remember(game.matchId) { mutableStateOf<Long?>(null) }
+    var activeEpidemiaChain by remember(game.matchId) { mutableStateOf<EpidemiaChainEvent?>(null) }
+    LaunchedEffect(game.lastEpidemiaChain?.id, animationsEnabled, game.phase) {
+        val evt = game.lastEpidemiaChain ?: return@LaunchedEffect
+        if (evt.id != shownEpidemiaChainId && animationsEnabled && game.phase != GamePhase.DEALING) {
+            shownEpidemiaChainId = evt.id
+            activeEpidemiaChain = evt
+        }
+    }
     val hand = remember(viewerPlayer?.hand, hiddenHandCardIds) {
         if (hiddenHandCardIds.isEmpty()) viewerPlayer?.hand.orEmpty()
         else viewerPlayer?.hand.orEmpty().filterNot { it.id in hiddenHandCardIds }
     }
-    val selectedCards = remember(hand, selectedCardIds) {
-        selectedCardIds.mapNotNull { id -> hand.firstOrNull { it.id == id } }
-    }
+    val selectedCards = remember(hand, selectedCardIds) { hand.filter { it.id in selectedCardIds } }
     val (selectionValid, selectionErr) = remember(game, viewerPlayer, selectedCards) {
         if (viewerPlayer != null && selectedCards.isNotEmpty()) {
             ArcanaGameEngine.canChainCards(game, viewerPlayer, selectedCards)
@@ -327,10 +329,10 @@ fun ArcanaTableView(
 
         // Table geometry scaled naturally to leave breathing room for top HUD and bottom fanned hand
         val tableW = (fullW * (if (isWide) 0.84f else 0.96f)).coerceAtLeast(with(density) { 260.dp.toPx() })
-        val tableH = (fullH * (if (isWide) 0.62f else 0.48f)).coerceAtLeast(with(density) { 220.dp.toPx() })
+        val tableH = (fullH * (if (isWide) 0.58f else 0.44f)).coerceAtLeast(with(density) { 210.dp.toPx() })
         val tableCenter = Offset(
             x = fullW * 0.5f,
-            y = fullH * (if (showHumanHand) (if (isWide) 0.44f else 0.46f) else 0.50f)
+            y = fullH * (if (showHumanHand) (if (isWide) 0.47f else 0.50f) else 0.53f)
         )
 
         // 1. FULL-BLEED 2.5D MEDIEVAL TAVERN BACKDROP + CARVED TABLE + CURVED DIRECTION ARROWS
@@ -346,6 +348,38 @@ fun ArcanaTableView(
             modifier = Modifier.fillMaxSize()
         )
 
+        // 1B. DYNAMIC TABLE ATMOSPHERE — subtle temporary tint reacting to active skills (clears when effects end)
+        val atmosphereRoulette = game.pendingProcedure?.type == PendingProcedureType.RULETA_RUSA
+        val atmosphereColor = when {
+            atmosphereRoulette -> Color(0xFF1A060B)
+            activeEffectsSnapshot.frozenIds.isNotEmpty() -> Color(0xFF5CE1FF)
+            activeEffectsSnapshot.epidemiaIds.isNotEmpty() -> Color(0xFF7B2CBF)
+            activeEffectsSnapshot.mfTargetId != null -> Color(0xFF9C5EC4)
+            activeEffectsSnapshot.bonds.isNotEmpty() -> ArcaneCrimson
+            activeEffectsSnapshot.domeIds.isNotEmpty() -> Color(0xFF45D9FF)
+            else -> null
+        }
+        val atmosphereAlpha by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = when {
+                atmosphereRoulette -> 0.34f
+                atmosphereColor != null -> 0.14f
+                else -> 0f
+            },
+            animationSpec = tween(durationMillis = 480),
+            label = "table_atmosphere_alpha"
+        )
+        if (atmosphereColor != null && atmosphereAlpha > 0.01f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.Transparent, atmosphereColor.copy(alpha = atmosphereAlpha)),
+                        center = tableCenter,
+                        radius = maxOf(size.width, size.height) * 0.62f
+                    )
+                )
+            }
+        }
+
         // Anchor seats PERMANENTLY on anchorPlayerId (default = player 0 / "yo" at bottom center)
         val resolvedAnchorId = anchorPlayerId ?: game.players.firstOrNull()?.id
         val anchorIndex = remember(game.players, resolvedAnchorId) {
@@ -354,23 +388,34 @@ fun ArcanaTableView(
         }
 
         // Compute balanced non-overlapping seat angles (rel 0 = bottom center, opponents fan upper arc)
-        val seatAnglesRad = remember(game.players.size) {
-            computeSeatAngles(game.players.size)
+        val playerCount = game.players.size.coerceAtLeast(1)
+        val seatAnglesRad = remember(playerCount) {
+            computeSeatAngles(playerCount)
         }
-        val seatRx = tableW * 0.455f
-        val seatRy = tableH * (if (isWide) 0.47f else 0.49f)
-        val seatCoords = remember(game.players.size, anchorIndex, tableCenter, seatRx, seatRy) {
-            val n = game.players.size.coerceAtLeast(1)
+        val seatRx = tableW * when {
+            playerCount <= 3 -> if (isWide) 0.44f else 0.42f
+            playerCount <= 5 -> if (isWide) 0.455f else 0.445f
+            else -> if (isWide) 0.47f else 0.46f
+        }
+        val seatRy = tableH * when {
+            playerCount <= 2 -> if (isWide) 0.45f else 0.46f
+            playerCount <= 5 -> if (isWide) 0.47f else 0.485f
+            else -> if (isWide) 0.48f else 0.495f
+        }
+        val topSafeSeatY = with(density) { (if (isWide) 152.dp else 174.dp).toPx() }
+        val sideSafeSeatX = with(density) { (if (isWide) 56.dp else 44.dp).toPx() }
+        val seatCoords = remember(playerCount, anchorIndex, tableCenter, seatRx, seatRy, topSafeSeatY, sideSafeSeatX, fullW) {
+            val n = playerCount
             game.players.indices.map { i ->
                 val rel = (i - anchorIndex + n) % n
                 val a = seatAnglesRad.getOrElse(rel) { PI / 2.0 }
                 if (rel == 0) {
-                    // Hero seat sits neatly at bottom rim beneath the fanned player hand
+                    // Hero seat sits neatly at bottom rim beneath the semicircular player hand
                     Offset(tableCenter.x, (tableCenter.y + tableH * 0.55f).coerceAtMost(fullH - with(density) { 46.dp.toPx() }))
                 } else {
                     Offset(
-                        x = tableCenter.x + seatRx * cos(a).toFloat(),
-                        y = tableCenter.y + seatRy * sin(a).toFloat()
+                        x = (tableCenter.x + seatRx * cos(a).toFloat()).coerceIn(sideSafeSeatX, (fullW - sideSafeSeatX).coerceAtLeast(sideSafeSeatX)),
+                        y = (tableCenter.y + seatRy * sin(a).toFloat()).coerceAtLeast(topSafeSeatY)
                     )
                 }
             }
@@ -469,31 +514,53 @@ fun ArcanaTableView(
             }
         }
 
-        // 2. OPPONENT PHYSICAL FANNED CARD BACKS (placed directly on the table in front of each avatar)
-        val oppCardW: Dp = if (isWide) 28.dp else if (compact) 19.dp else 23.dp
-        val oppCardH: Dp = if (isWide) 40.dp else if (compact) 28.dp else 33.dp
-        val fanPull = if (isWide) 0.34f else 0.37f
+        // 2. OPPONENT PHYSICAL SEMICIRCULAR CARD BACKS (curved toward each owner, outer arc toward table center)
+        val oppCardW: Dp = when {
+            isWide && playerCount <= 4 -> 26.dp
+            isWide && playerCount <= 6 -> 23.dp
+            isWide -> 20.dp
+            playerCount <= 3 -> 21.dp
+            playerCount <= 5 -> 18.dp
+            playerCount == 6 -> 16.5.dp
+            else -> 15.dp
+        }
+        val oppCardH: Dp = oppCardW * 1.44f
+        val fanPull = when {
+            playerCount <= 2 -> if (isWide) 0.30f else 0.32f
+            playerCount <= 4 -> if (isWide) 0.33f else 0.35f
+            playerCount <= 6 -> if (isWide) 0.34f else 0.36f
+            else -> if (isWide) 0.32f else 0.34f
+        }
+        val fanBoxW = if (isWide) 120.dp else if (playerCount >= 7) 88.dp else 104.dp
+        val fanBoxH = if (isWide) 60.dp else if (playerCount >= 7) 44.dp else 52.dp
+        val fanHalfWpx = with(density) { (fanBoxW * 0.5f).toPx() }
+        val fanHalfHpx = with(density) { (fanBoxH * 0.5f).toPx() }
+        val fanSafeMarginX = with(density) { (if (isWide) 40.dp else 30.dp).toPx() }
+        val fanSafeTopY = with(density) { (if (isWide) 118.dp else 134.dp).toPx() }
+
         game.players.forEachIndexed { idx, p ->
             val rel = (idx - anchorIndex + game.players.size) % game.players.size.coerceAtLeast(1)
             if (rel == 0) return@forEachIndexed
             val pos = seatCoords[idx]
+            val rawFanX = pos.x + (tableCenter.x - pos.x) * fanPull
+            val rawFanY = pos.y + (tableCenter.y - pos.y) * fanPull
             val fanCenter = Offset(
-                x = pos.x + (tableCenter.x - pos.x) * fanPull,
-                y = pos.y + (tableCenter.y - pos.y) * fanPull
+                x = rawFanX.coerceIn(fanSafeMarginX, (fullW - fanSafeMarginX).coerceAtLeast(fanSafeMarginX)),
+                y = rawFanY.coerceAtLeast(fanSafeTopY)
             )
-            // Orient fan strictly radially so its curved top faces its own seat owner for 2-8 players.
+            // Orient fan radially so the bottom of the cards faces their owner and the curved top opens toward table center.
             val dx = tableCenter.x - pos.x
             val dy = tableCenter.y - pos.y
-            val rotDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat() - 90f
+            val rotDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f
             val cardCount = seatCountsOverride?.get(p.id) ?: p.hand.size
             val lockedCount = activeEffectsSnapshot.lockedCountByPlayer[p.id] ?: 0
             Box(
                 modifier = Modifier.offset {
                     IntOffset(
-                        x = (fanCenter.x - with(density) { 56.dp.toPx() }).roundToInt(),
-                        y = (fanCenter.y - with(density) { 26.dp.toPx() }).roundToInt()
+                        x = (fanCenter.x - fanHalfWpx).roundToInt(),
+                        y = (fanCenter.y - fanHalfHpx).roundToInt()
                     )
-                }.width(112.dp).height(52.dp),
+                }.width(fanBoxW).height(fanBoxH),
                 contentAlignment = Alignment.Center
             ) {
                 OpponentCardFan(
@@ -654,7 +721,7 @@ fun ArcanaTableView(
                 )
             }
 
-            // Discard Pile — top card + 3 previous cards stacked underneath as a staircase!
+            // Discard Pile — physical overlapping staircase of last 3 cards + active color infusion!
             val lastThree = game.discardPile.takeLast(4)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -849,111 +916,41 @@ fun ArcanaTableView(
                                 .mapNotNull { it.number }
                                 .toSet()
                         }
-                        val handCardW: Dp = if (isWide) 82.dp else 70.dp
-                        val handCardH: Dp = if (isWide) 122.dp else 106.dp
-
-                        LazyRow(
-                            state = handListState,
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(if (unlockedHand.size <= 5) (-6).dp else (-12).dp),
-                            verticalAlignment = Alignment.Bottom,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            items(unlockedHand.size, key = { unlockedHand[it].id }) { idx ->
-                                val card = unlockedHand[idx]
+                        ArcanaSemicircleHandFan(
+                            unlockedHand = unlockedHand,
+                            lockedHand = lockedHand,
+                            game = game,
+                            selectedCardIds = selectedCardIds,
+                            playableCardIds = playableCardIds,
+                            chainStarterNumbers = chainStarterNumbers,
+                            firstSelectedNumeric = firstSelectedNumeric,
+                            bannedColor = activeEffectsSnapshot.bannedColor,
+                            isViewerTurn = isViewerTurn,
+                            isWide = isWide,
+                            onCardClick = { card, canPlaySolo, canStartChain, canChainMatch ->
+                                onUserInteract?.invoke()
+                                if (!isViewerTurn || isInteractionLocked) return@ArcanaSemicircleHandFan
                                 val isSelected = card.id in selectedCardIds
-                                val canPlaySolo = card.id in playableCardIds
-                                val canChainMatch = firstSelectedNumeric != null &&
-                                    card.kind == CardKind.NUMERIC &&
-                                    card.number == firstSelectedNumeric &&
-                                    activeEffectsSnapshot.bannedColor != card.color
-                                val hasSameNumberPlayableStarter = card.kind == CardKind.NUMERIC &&
-                                    card.number != null &&
-                                    activeEffectsSnapshot.bannedColor != card.color &&
-                                    card.number in chainStarterNumbers
-                                val isCompatible = when {
-                                    !isViewerTurn -> true
-                                    isSelected -> true
-                                    selectedCardIds.isEmpty() -> canPlaySolo
-                                    else -> canChainMatch
-                                }
-                                // Gentle fan curve for authentic held-cards feel
-                                val mid = (unlockedHand.size - 1) / 2f
-                                val delta = (idx - mid).coerceIn(-4f, 4f)
-                                val fanRot = delta * (if (unlockedHand.size <= 7) 2.4f else 1.1f)
-                                val fanDrop = (delta * delta * 1.4f)
-
-                                Box(contentAlignment = Alignment.TopCenter) {
-                                    ArcanaCardView(
-                                        card = card,
-                                        width = handCardW,
-                                        height = handCardH,
-                                        selected = isSelected,
-                                        playable = isCompatible,
-                                        modifier = Modifier.graphicsLayer {
-                                            rotationZ = if (isSelected) 0f else fanRot
-                                            translationY = if (isSelected) -20f else fanDrop
-                                            alpha = if (isViewerTurn && !isCompatible) 0.56f else 1f
-                                        },
-                                        onClick = {
-                                            onUserInteract?.invoke()
-                                            if (!isViewerTurn || isInteractionLocked) return@ArcanaCardView
-                                            if (isSelected) {
-                                                selectedCardIds = selectedCardIds - card.id
-                                            } else if (selectedCardIds.isEmpty()) {
-                                                if (canPlaySolo) {
-                                                    selectedCardIds = listOf(card.id)
-                                                } else if (hasSameNumberPlayableStarter) {
-                                                    transientError = "Primero selecciona tu carta ${card.number} compatible con ${game.activeColor.label} o ${game.topDiscard?.displayTitle()}."
-                                                } else {
-                                                    transientError = "No puedes jugar ${card.shortLabel()} sobre ${game.activeColor.label} / ${game.topDiscard?.displayTitle()}."
-                                                }
-                                            } else if (canChainMatch) {
-                                                if (selectedCardIds.size + 1 >= hand.size) {
-                                                    transientError = "Tu última carta debe jugarse individualmente."
-                                                } else {
-                                                    selectedCardIds = selectedCardIds + card.id
-                                                }
-                                            } else {
-                                                transientError = "Solo puedes combinar cartas numéricas con el mismo número ($firstSelectedNumeric)."
-                                            }
-                                        },
-                                        onLongClick = { onInspectSpecial(card) }
-                                    )
-                                    if (isViewerTurn && selectedCardIds.isNotEmpty() && !isSelected && canChainMatch) {
-                                        Box(
-                                            modifier = Modifier
-                                                .offset(y = (-8).dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(AntiqueGoldBright)
-                                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                                        ) {
-                                            Text(
-                                                "+${card.number}",
-                                                color = ObsidianNight,
-                                                fontSize = 8.sp,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        }
+                                if (isSelected) {
+                                    selectedCardIds = selectedCardIds - card.id
+                                } else if (selectedCardIds.isEmpty()) {
+                                    if (canPlaySolo || canStartChain) {
+                                        selectedCardIds = listOf(card.id)
+                                    } else {
+                                        transientError = "No puedes jugar ${card.shortLabel()} sobre ${game.activeColor.label} / ${game.topDiscard?.displayTitle()}."
                                     }
+                                } else if (canChainMatch) {
+                                    if (selectedCardIds.size + 1 >= hand.size) {
+                                        transientError = "Tu última carta debe jugarse individualmente."
+                                    } else {
+                                        selectedCardIds = selectedCardIds + card.id
+                                    }
+                                } else {
+                                    transientError = "Solo puedes combinar cartas numéricas con el mismo número ($firstSelectedNumeric)."
                                 }
-                            }
-                            if (lockedHand.isNotEmpty()) {
-                                item(key = "locked_separator") { Spacer(Modifier.width(22.dp)) }
-                                items(lockedHand.size, key = { "locked_${lockedHand[it].id}" }) { idx ->
-                                    val lCard = lockedHand[idx]
-                                    val lockState = game.lockedCards.firstOrNull { it.cardId == lCard.id }
-                                    val remTurns = lockState?.let { ls ->
-                                        game.activeEffects.firstOrNull { it.id == ls.effectId }?.remainingTurns
-                                    } ?: 0
-                                    ArcanaLockedCardBack(
-                                        remainingTurns = remTurns,
-                                        width = handCardW - 6.dp,
-                                        height = handCardH - 6.dp
-                                    )
-                                }
-                            }
-                        }
+                            },
+                            onInspectSpecial = onInspectSpecial
+                        )
 
                         // Compact Hero Rear-View Mage + Nameplate with ALL active thematic effects + strong active turn cue
                         val viewerHasDome = viewerPlayer.id in activeEffectsSnapshot.domeIds
@@ -972,8 +969,6 @@ fun ArcanaTableView(
                             HeroRearMageBadge(
                                 isActive = isAnchorActive,
                                 hasDome = viewerHasDome,
-                                isFrozen = viewerIsFrozen,
-                                hasBond = viewerHasBond,
                                 characterId = viewerPlayer.characterId,
                                 idlePhaseProvider = if (reducedMotion || isPaused) null else activeAuraPulseProvider,
                                 onAvatarTap = if (onAvatarClick != null) {
@@ -1037,96 +1032,25 @@ fun ArcanaTableView(
                                     )
                                     .then(heroBadgeClick)
                             ) {
-                                val viewerCharacter = ArcanaCharacters.resolve(viewerPlayer.characterId, 0)
-                                val viewerSeatTheme = TavernSeatThemes.forRelativeSeat(0)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.5.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(viewerSeatTheme.glow)
-                                            .border(0.8.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                                    Text(
+                                        text = viewerPlayer.name,
+                                        color = if (isAnchorActive || isSelfSelected) Color.White else ParchmentText,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Column(modifier = Modifier.widthIn(max = 128.dp)) {
-                                        Text(
-                                            text = viewerPlayer.name,
-                                            color = if (isAnchorActive || isSelfSelected) Color.White else ParchmentText,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            lineHeight = 11.5.sp
-                                        )
-                                        Text(
-                                            text = viewerCharacter.defaultName,
-                                            color = viewerCharacter.glow.copy(alpha = 0.90f),
-                                            fontSize = 8.2.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            lineHeight = 9.sp
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(
-                                                if (anchorCardCount <= 2) ArcaneCrimson.copy(alpha = 0.35f)
-                                                else Color(0x66000000)
-                                            )
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                                    ) {
-                                        Text(
-                                            text = "$anchorCardCount",
-                                            color = if (anchorCardCount <= 2) Color(0xFFFFB2C1) else AntiqueGoldBright,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                    if (viewerIsFrozen) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AcUnit,
-                                            contentDescription = "Congelado",
-                                            tint = Color(0xFF9BEAFF),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                    }
-                                    if (viewerHasDome) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Shield,
-                                            contentDescription = "Cúpula de protección activa",
-                                            tint = Color(0xFF6AE4FF),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                    }
-                                    if (viewerHasChains) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Lock,
-                                            contentDescription = "Cadenas Perpetuas activas",
-                                            tint = Color(0xFFE0B46B),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                    }
-                                    if (viewerHasEpidemia) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Coronavirus,
-                                            contentDescription = "Epidemia activa",
-                                            tint = Color(0xFF8FF07E),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                    }
-                                    if (viewerHasBeggar) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.VolunteerActivism,
-                                            contentDescription = "Maldición del Mendigo activa",
-                                            tint = Color(0xFFFFC168),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                    }
+                                    Text(
+                                        text = "$anchorCardCount",
+                                        color = if (anchorCardCount <= 2) ArcaneCrimson else AntiqueGoldBright,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
                                     if (viewerHasBond) {
                                         BloodBondDnaMiniIcon(tint = ArcaneCrimson, size = 11.dp)
                                     }
@@ -1188,12 +1112,86 @@ fun ArcanaTableView(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
+                            if (onSendReaction != null) {
+                                ReactionTriggerButton(
+                                    onSelectReaction = { reaction ->
+                                        onUserInteract?.invoke()
+                                        onSendReaction(reaction)
+                                    }
+                                )
+                            }
+                        }
+                        // Explicit local player active effects strip with remaining turn counters (same clarity as other seats)
+                        val viewerEffects = remember(game.activeEffects, viewerPlayer.id) {
+                            game.activeEffects.filter {
+                                it.remainingTurns > 0 && (
+                                    it.targetPlayerId == viewerPlayer.id ||
+                                        (it.type == ActiveEffectType.VINCULO_DE_SANGRE && it.sourcePlayerId == viewerPlayer.id) ||
+                                        (it.type == ActiveEffectType.EPIDEMIA && it.sourcePlayerId == viewerPlayer.id)
+                                    )
+                            }
+                        }
+                        if (viewerEffects.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(horizontal = 16.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                viewerEffects.forEach { eff ->
+                                    val pillColor = when (eff.type) {
+                                        ActiveEffectType.BAJO_CERO -> Color(0xFF8DE9FF)
+                                        ActiveEffectType.DOMO_IMPENETRABLE -> Color(0xFF7BE8FF)
+                                        ActiveEffectType.VINCULO_DE_SANGRE -> ArcaneCrimson
+                                        ActiveEffectType.MALA_FORTUNA -> Color(0xFFC28CF0)
+                                        ActiveEffectType.EPIDEMIA -> Color(0xFFBA7BFF)
+                                        else -> AntiqueGoldBright
+                                    }
+                                    Surface(
+                                        color = ObsidianNight.copy(alpha = 0.86f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(0.9.dp, pillColor.copy(alpha = 0.8f)),
+                                        modifier = Modifier.testTag("local_hud_effect_${eff.type.name}")
+                                    ) {
+                                        Text(
+                                            text = "${eff.type.label} · ${eff.remainingTurns}t",
+                                            color = pillColor,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+
+        // 5B. ICE-CRACKING THAW ANIMATION — fires on the exact seat coordinate when Bajo Cero expires
+        var activeThawEvent by remember(game.matchId) { mutableStateOf<ExpiredEffectEvent?>(null) }
+        LaunchedEffect(game.recentlyExpired) {
+            val thaw = game.recentlyExpired.firstOrNull { it.label.equals("Bajo Cero", ignoreCase = true) }
+            if (thaw != null && thaw.id != activeThawEvent?.id) {
+                activeThawEvent = thaw
+                skillAudio?.playBajoCeroThaw(eventKey = "table_thaw_${thaw.id}")
+                delay(if (reducedMotion) 450L else 1250L)
+                activeThawEvent = null
+            }
+        }
+        activeThawEvent?.let { thaw ->
+            val targetIdx = game.players.indexOfFirst { it.name == thaw.targetName }
+            val thawCenter = seatCoords.getOrNull(targetIdx) ?: tableCenter
+            BajoCeroThawBurstOverlay(
+                center = thawCenter,
+                effectId = thaw.id,
+                reducedMotion = reducedMotion
+            )
         }
 
         // 6. TRANSLUCENT TOP BAR & ACTIVE EFFECTS HUD floating cleanly over the tavern stone wall
@@ -1397,7 +1395,6 @@ fun ArcanaTableView(
                 presentation = presentation,
                 players = game.players,
                 seatCoords = seatCoords,
-                drawPileCenter = drawPileCenter,
                 skillAudio = skillAudio,
                 reducedMotion = reducedMotion
             )
@@ -1415,7 +1412,30 @@ fun ArcanaTableView(
             )
         }
 
-        // 9C-2. UNIVERSAL CENTER-TABLE TITLE BANNER (MEZCLA PERFECTA, DOMO, VÍNCULO, CONGELAMIENTO, etc.)
+        // 9C-1. AUTHORITATIVE EPIDEMIA CHAIN PROPAGATION OVERLAY
+        activeEpidemiaChain?.let { chain ->
+            EpidemiaChainOverlay(
+                chain = chain,
+                players = game.players,
+                seatCoords = seatCoords,
+                skillAudio = skillAudio,
+                reducedMotion = reducedMotion,
+                onFinished = { activeEpidemiaChain = null }
+            )
+        }
+
+        // 9C-1b. NON-BLOCKING PLAYER & BOT REACTION BUBBLES
+        if (activeReactions.isNotEmpty()) {
+            PlayerReactionBubbleOverlay(
+                reactions = activeReactions,
+                players = game.players,
+                seatCoords = seatCoords,
+                viewerPlayerId = viewerPlayer?.id,
+                reducedMotion = reducedMotion
+            )
+        }
+
+        // 9C-2. UNIVERSAL CENTER-TABLE TITLE BANNER (ROTACIÓN DE MAZOS, DOMO, VÍNCULO, CONGELAMIENTO, etc.)
         val derivedEventTitle = remember(
             eventTitle?.id,
             activeVisualEvent?.id,
@@ -1444,7 +1464,7 @@ fun ArcanaTableView(
             reducedMotion = reducedMotion,
             modifier = Modifier
                 .align(Alignment.Center)
-                .offset(y = (-54).dp)
+                .offset(y = (if (showHumanHand) 4.dp else 18.dp))
         )
 
         // 9D. MEZCLA IMPERFECTA — simultaneous face-down gather, central shuffle & random redistribution
@@ -1458,81 +1478,32 @@ fun ArcanaTableView(
             )
         }
 
-        // 9. END TURN CONTROL — Large ~half-screen TERMINÉ MI TURNO button in manual mode, or floating PASAR button otherwise
-        var lastEndedTurnKey by remember { mutableStateOf<String?>(null) }
-        val currentTurnKey = "${game.turnNumber}_${viewerPlayer?.id.orEmpty()}"
-        val notYetEndedThisTurn = lastEndedTurnKey != currentTurnKey
-
-        if (game.manualEndTurnMode) {
-            AnimatedVisibility(
-                visible = canEndTurnNow && notYetEndedThisTurn,
-                enter = fadeIn(),
-                exit = fadeOut(),
+        // 9. FLOATING RIGHT-EDGE RED SKIP-TURN BUTTON (Ø) — appears ONLY when canEndTurn == true!
+        AnimatedVisibility(
+            visible = canEndTurnNow,
+            enter = slideInHorizontally(initialOffsetX = { it + 40 }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it + 40 }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 6.dp)
+        ) {
+            Surface(
+                onClick = onPassTurn,
+                shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = 12.dp, bottomEnd = 12.dp),
+                color = Color(0xFF9E1B2B),
+                border = BorderStroke(2.dp, AntiqueGoldBright),
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 148.dp)
+                    .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = ArcaneCrimson, spotColor = ArcaneCrimson)
+                    .heightIn(min = 56.dp)
+                    .testTag("end_turn_skip_button")
             ) {
-                Button(
-                    onClick = {
-                        if (lastEndedTurnKey != currentTurnKey) {
-                            lastEndedTurnKey = currentTurnKey
-                            onPassTurn()
-                        }
-                    },
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ArcaneShield,
-                        contentColor = ObsidianNight
-                    ),
-                    border = BorderStroke(2.dp, AntiqueGoldBright),
-                    modifier = Modifier
-                        .fillMaxWidth(0.54f)
-                        .heightIn(min = 58.dp)
-                        .shadow(14.dp, RoundedCornerShape(18.dp), ambientColor = ArcaneShield, spotColor = ArcaneShield)
-                        .testTag("manual_finish_my_turn_button")
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Terminé mi turno", modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "TERMINÉ MI TURNO",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        } else {
-            AnimatedVisibility(
-                visible = canEndTurnNow && notYetEndedThisTurn,
-                enter = slideInHorizontally(initialOffsetX = { it + 40 }) + fadeIn(),
-                exit = slideOutHorizontally(targetOffsetX = { it + 40 }) + fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 6.dp)
-            ) {
-                Surface(
-                    onClick = {
-                        if (lastEndedTurnKey != currentTurnKey) {
-                            lastEndedTurnKey = currentTurnKey
-                            onPassTurn()
-                        }
-                    },
-                    shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = 12.dp, bottomEnd = 12.dp),
-                    color = Color(0xFF9E1B2B),
-                    border = BorderStroke(2.dp, AntiqueGoldBright),
-                    modifier = Modifier
-                        .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = ArcaneCrimson, spotColor = ArcaneCrimson)
-                        .heightIn(min = 56.dp)
-                        .testTag("end_turn_skip_button")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(Icons.Rounded.Block, contentDescription = "Pasar turno", tint = Color(0xFFFDF6E8), modifier = Modifier.size(26.dp))
-                        Text("PASAR", color = Color(0xFFFDF6E8), fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
-                    }
+                    Icon(Icons.Rounded.Block, contentDescription = "Pasar turno", tint = Color(0xFFFDF6E8), modifier = Modifier.size(26.dp))
+                    Text("PASAR", color = Color(0xFFFDF6E8), fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
                 }
             }
         }
@@ -1732,6 +1703,68 @@ private fun OjoDeSenuExchangeOverlay(
     }
 }
 
+@Composable
+private fun BajoCeroThawBurstOverlay(
+    center: Offset,
+    effectId: String,
+    reducedMotion: Boolean
+) {
+    val progress = remember(effectId) { Animatable(0f) }
+    LaunchedEffect(effectId) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = if (reducedMotion) 420 else 1150, easing = FastOutSlowInEasing)
+        )
+    }
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val p = progress.value
+        val fade = (1f - p).coerceIn(0f, 1f)
+        val radius = 34f + p * 66f
+        // Expanding crystalline crack lines across the ice shell
+        val crackAngles = listOf(0.18f, 0.92f, 1.65f, 2.42f, 3.12f, 3.98f, 4.78f, 5.55f)
+        crackAngles.forEachIndexed { idx, baseAngle ->
+            val reach = radius * (if (idx % 2 == 0) 0.92f else 0.72f)
+            val endX = center.x + cos(baseAngle) * reach
+            val endY = center.y + sin(baseAngle) * reach
+            val midX = center.x + cos(baseAngle + 0.14f) * (reach * 0.52f)
+            val midY = center.y + sin(baseAngle + 0.14f) * (reach * 0.52f)
+            drawLine(
+                color = Color(0xFFE6FBFF).copy(alpha = fade * 0.92f),
+                start = center,
+                end = Offset(midX, midY),
+                strokeWidth = 2.6f * (1f - p * 0.5f)
+            )
+            drawLine(
+                color = Color(0xFF7BE8FF).copy(alpha = fade * 0.85f),
+                start = Offset(midX, midY),
+                end = Offset(endX, endY),
+                strokeWidth = 1.9f * (1f - p * 0.5f)
+            )
+        }
+        // Shedding ice shards falling away from the thawed character
+        for (i in 0 until 10) {
+            val ang = (i / 10f) * (2f * PI.toFloat()) + 0.25f
+            val dist = 16f + p * (58f + (i % 3) * 18f)
+            val drop = p * p * 46f
+            val sx = center.x + cos(ang) * dist
+            val sy = center.y + sin(ang) * dist + drop
+            drawCircle(
+                color = if (i % 2 == 0) Color(0xFFE8FCFF).copy(alpha = fade) else Color(0xFF5CE1FF).copy(alpha = fade * 0.9f),
+                radius = (4.5f - p * 2.2f).coerceAtLeast(1.4f),
+                center = Offset(sx, sy)
+            )
+        }
+        // Brief frost halo ring dissipating cleanly
+        drawCircle(
+            color = Color(0xFFA8F0FF).copy(alpha = fade * 0.55f),
+            radius = radius * 0.65f,
+            center = center,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2f * fade)
+        )
+    }
+}
+
 private data class TableEffectSnapshot(
     val domeIds: Set<String>,
     val frozenIds: Set<String>,
@@ -1756,20 +1789,20 @@ private fun computeSeatAngles(playerCount: Int): List<Double> {
     when (oppCount) {
         1 -> angles += -PI / 2.0 // 2 players: opponent straight across at north
         2 -> {
-            angles += Math.toRadians(215.0) // upper-left
-            angles += Math.toRadians(325.0) // upper-right
+            angles += Math.toRadians(216.0) // upper-left
+            angles += Math.toRadians(324.0) // upper-right
         }
         3 -> {
-            angles += Math.toRadians(190.0)
+            angles += Math.toRadians(192.0)
             angles += Math.toRadians(270.0)
-            angles += Math.toRadians(350.0)
+            angles += Math.toRadians(348.0)
         }
         else -> {
             val startDeg = when (oppCount) {
-                4 -> 165.0
-                5 -> 162.0
-                6 -> 156.0
-                else -> 152.0
+                4 -> 170.0 // 5p
+                5 -> 164.0 // 6p
+                6 -> 158.0 // 7p
+                else -> 154.0 // 8p
             }
             val endDeg = 540.0 - startDeg
             for (k in 0 until oppCount) {

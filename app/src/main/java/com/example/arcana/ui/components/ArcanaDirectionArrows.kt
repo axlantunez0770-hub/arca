@@ -106,9 +106,9 @@ fun ArcanaDirectionArrowsOverlay(
         val topLeft = Offset(center.x - rxPx, center.y - ryPx)
         val arcSize = Size(rxPx * 2f, ryPx * 2f)
 
-        val baseAngles = listOf(0f, 180f)
-        val fullSweep = 44f
-        val leadSweep = 20f
+        val baseAngles = listOf(0f, 120f, 240f)
+        val fullSweep = 34f
+        val leadSweep = 16f
 
         val baseAlpha = (0.40f + 0.12f * pulse + flip * 0.24f).coerceIn(0f, 0.85f)
         val tailAlpha = (baseAlpha * 0.42f).coerceIn(0f, 0.55f)

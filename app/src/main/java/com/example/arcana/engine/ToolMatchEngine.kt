@@ -17,63 +17,30 @@ object ToolMatchEngine {
         players: List<Player>,
         selectedSkillSlots: List<Int>,
         direction: TurnDirection,
-        startingPlayerIndex: Int = 0
+        startingPlayerIndex: Int? = null,
+        random: kotlin.random.Random = kotlin.random.Random.Default
     ): ToolMatchState {
         require(players.size in 2..8) { "Registra entre 2 y 8 jugadores." }
-        val sanitized = players.mapIndexed { i, p ->
-            val cleanName = p.name.trim().ifBlank { "Jugador ${i + 1}" }
-            val charId = p.characterId?.takeIf { it.isNotBlank() } ?: ArcanaCharacters.resolve(null, i).id
-            p.copy(
-                id = p.id.ifBlank { "tp_${i + 1}" },
-                name = cleanName,
-                characterId = charId
-            )
-        }
-        val idx = startingPlayerIndex.coerceIn(0, sanitized.lastIndex)
+        val cleanSlots = selectedSkillSlots.distinct().take(SkillLibrary.REQUIRED_MATCH_SKILLS)
+        val idx = (startingPlayerIndex ?: random.nextInt(players.size)).coerceIn(0, players.lastIndex)
         return ToolMatchState(
-            matchName = name.trim().ifBlank { "Partida Física" },
+            matchName = name.ifBlank { "Partida Física" },
             isActive = true,
             isFinished = false,
-            players = sanitized,
-            selectedSkillSlots = selectedSkillSlots,
+            players = players,
+            selectedSkillSlots = cleanSlots,
             currentPlayerIndex = idx,
             direction = direction,
             turnNumber = 1,
+            lastResultBanner = "Sorteo inicial: empieza ${players[idx].name}.",
             history = listOf(
                 HistoryEntry(
                     id = nextId("th"),
                     turnNumber = 1,
                     category = "INICIO",
-                    actorName = "Mesa Física",
-                    message = "Partida iniciada (${sanitized.size} jugadores · ${direction.label}). Inicia ${sanitized[idx].name}."
+                    actorName = players[idx].name,
+                    message = "Partida iniciada (${players.size} jugadores · ${direction.label}). Sorteo inicial: empieza ${players[idx].name}."
                 )
-            )
-        )
-    }
-
-    /**
-     * Finaliza el turno actual únicamente si coincide el turno y el jugador activo esperados
-     * y no hay un procedimiento pendiente. Impide doble pulsación sobre el mismo turno.
-     */
-    fun finishMyTurn(
-        state: ToolMatchState,
-        expectedTurnNumber: Int,
-        expectedPlayerId: String
-    ): ToolMatchState {
-        if (!state.isActive || state.isFinished) return state
-        if (state.pendingProcedure != null) return state
-        val active = state.currentPlayer ?: return state
-        if (state.turnNumber != expectedTurnNumber || active.id != expectedPlayerId) return state
-        val advanced = stepTurn(state, forward = true)
-        val nextName = advanced.currentPlayer?.name ?: "Siguiente"
-        return advanced.copy(
-            lastResultBanner = "${active.name} terminó su turno. Ahora juega $nextName.",
-            history = advanced.history + HistoryEntry(
-                id = nextId("th"),
-                turnNumber = advanced.turnNumber,
-                category = "TURNO",
-                actorName = active.name,
-                message = "${active.name} finalizó su turno. Turno de $nextName."
             )
         )
     }
@@ -229,13 +196,21 @@ object ToolMatchEngine {
                             if (rem <= 0) null else e.copy(remainingTurns = rem)
                         } else e
                     },
-                    lastResultBanner = "${active.name} pierde turno por Bajo Cero (restan $rem).",
+                    lastResultBanner = if (rem <= 0) {
+                        "${active.name} perdió su 4.º turno congelado y se libera del hielo."
+                    } else {
+                        "${active.name} pierde turno por Bajo Cero (restan $rem)."
+                    },
                     history = working.history + HistoryEntry(
                         id = nextId("th"),
                         turnNumber = working.turnNumber,
                         category = "BAJO CERO",
                         actorName = active.name,
-                        message = "Perdió turno por Bajo Cero. Restan $rem."
+                        message = if (rem <= 0) {
+                            "Perdió su 4.º turno por Bajo Cero y se descongeló."
+                        } else {
+                            "Perdió turno por Bajo Cero. Restan $rem."
+                        }
                     )
                 )
             }
@@ -257,15 +232,13 @@ object ToolMatchEngine {
         }
         val activator = state.players.find { it.id == activatorPlayerId } ?: return state
 
-        val displayPos = SkillLibrary.displayPosition(state.selectedSkillSlots, skill.slotNumber)
-        val shownNum = if (displayPos > 0) displayPos else skill.slotNumber
         val withActivationLog = state.copy(
             history = state.history + HistoryEntry(
                 id = nextId("th"),
                 turnNumber = state.turnNumber,
                 category = "HABILIDAD",
                 actorName = activator.name,
-                message = "Activó #$shownNum ${skill.name}."
+                message = "Activó #${skill.slotNumber} ${skill.name}."
             )
         )
 
@@ -297,7 +270,23 @@ object ToolMatchEngine {
                     durationMode = DurationMode.UNITARY,
                     note = "${activator.name} inmune · propaga Pierde Turno y +2"
                 ),
-                lastResultBanner = "Epidemia activa durante 10 turnos unitarios (${activator.name} inmune)."
+                lastResultBanner = "Epidemia activa durante 10 turnos de la mesa (${activator.name} inmune)."
+            )
+        }
+        if (skillId == SkillId.DOMO_IMPENETRABLE) {
+            return withActivationLog.copy(
+                activeEffects = withActivationLog.activeEffects + ActiveEffect(
+                    id = nextId("te"),
+                    type = ActiveEffectType.DOMO_IMPENETRABLE,
+                    sourcePlayerId = activatorId(activatorPlayerId),
+                    targetPlayerId = activatorPlayerId,
+                    remainingTurns = 6,
+                    initialTurns = 6,
+                    pendingStartTick = true,
+                    durationMode = DurationMode.SEQUENTIAL,
+                    note = "Escudo propio (6 turnos suyos)"
+                ),
+                lastResultBanner = "Domo Impenetrable activo en ${activator.name} (6 turnos suyos)."
             )
         }
 
@@ -353,7 +342,7 @@ object ToolMatchEngine {
                 )
             }
             PendingProcedureType.BAJO_CERO -> if (target != null) {
-                val n = working.players.size + 1
+                val n = ArcanaGameEngine.BAJO_CERO_TURNS
                 working = applyEffectWithDome(
                     working,
                     ActiveEffect(
@@ -365,7 +354,7 @@ object ToolMatchEngine {
                         initialTurns = n,
                         pendingStartTick = false,
                         durationMode = DurationMode.SEQUENTIAL,
-                        note = "Pierde $n turnos efectivos"
+                        note = "Pierde $n turnos propios"
                     )
                 )
             }
@@ -481,10 +470,17 @@ object ToolMatchEngine {
                 working = logCardsDrawn(working, target.id, penaltyAmount ?: 8, "Castigo La Última Mentira")
             }
             PendingProcedureType.JUICIO_FINAL -> {
-                val p = penaltyAmount ?: 4
-                if (target != null) working = logCardsDrawn(working, target.id, p, "Castigo Juicio Final")
-                if (secondTargetPlayerId != null && p != 4) {
-                    working = logCardsDrawn(working, secondTargetPlayerId, p, "Castigo Juicio Final")
+                if (working.players.size == 2) {
+                    val rival = working.players.firstOrNull { it.id != activator.id }
+                    if (rival != null) {
+                        working = logCardsDrawn(working, rival.id, 4, "Castigo Juicio Final")
+                    }
+                } else {
+                    val p = penaltyAmount ?: 4
+                    if (target != null) working = logCardsDrawn(working, target.id, p, "Castigo Juicio Final")
+                    if (secondTargetPlayerId != null && (p == 1 || p == 6)) {
+                        working = logCardsDrawn(working, secondTargetPlayerId, p, "Castigo Juicio Final")
+                    }
                 }
                 if (color != null) working = working.copy(activeColor = color)
             }
@@ -498,7 +494,7 @@ object ToolMatchEngine {
                 working = logCardsDrawn(working, target.id, penaltyAmount ?: 3, "Castigo Quién da Más")
             }
             PendingProcedureType.EL_MAS_AMADO -> if (target != null) {
-                val amount = (working.players.size - 1) * 4
+                val amount = working.players.size * 3
                 working = logCardsDrawn(working, target.id, amount, "Castigo El Más Amado")
             }
             PendingProcedureType.BUSQUEDA_COLORIDA -> {

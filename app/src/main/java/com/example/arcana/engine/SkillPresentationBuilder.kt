@@ -122,7 +122,7 @@ object SkillPresentationBuilder {
             )
         }
 
-        // 6. Rotación de Mazos (MEZCLA PERFECTA) — sincronizada entre todos los jugadores online.
+        // 6. Rotación de Mazos — sincronizada entre todos los jugadores online.
         if (prevProc != null &&
             prevProc.type == PendingProcedureType.ROTACION_DE_MAZOS &&
             next.pendingProcedure == null
@@ -133,7 +133,7 @@ object SkillPresentationBuilder {
                 skillId = SkillId.ROTACION_DE_MAZOS,
                 activatorId = activator?.id ?: prevProc.activatorPlayerId,
                 activatorName = activator?.name ?: "Jugador",
-                headlineText = "MEZCLA PERFECTA",
+                headlineText = "ROTACIÓN DE MAZOS",
                 durationMs = 2000L,
                 playbackState = AnimationPlaybackState.BLOCKING,
                 issuedAtMs = nowMs

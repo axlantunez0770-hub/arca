@@ -33,18 +33,30 @@ fun DrawScope.drawArcanaCharacter(
     val bob = sin(idlePhase * 2f * PI + 0.8f).toFloat()
     val pulse = 0.5f + 0.5f * sin(idlePhase * 2f * PI).toFloat()
 
-    // Base grounding shadow
+    // Rich double-layered base grounding shadow & arcane sigil pedestal ring
     drawOval(
-        color = Color(0x66020105),
-        topLeft = Offset(cx - charH * 0.28f, baseY - charH * 0.055f),
-        size = Size(charH * 0.56f, charH * 0.11f)
+        color = Color(0x88020105),
+        topLeft = Offset(cx - charH * 0.31f, baseY - charH * 0.062f),
+        size = Size(charH * 0.62f, charH * 0.124f)
     )
-
-    // Subtle thematic rim glow under feet
     drawOval(
-        color = character.glow.copy(alpha = 0.22f + 0.14f * pulse),
-        topLeft = Offset(cx - charH * 0.34f, baseY - charH * 0.09f),
-        size = Size(charH * 0.68f, charH * 0.16f)
+        brush = Brush.radialGradient(
+            colors = listOf(
+                character.glow.copy(alpha = 0.42f + 0.18f * pulse),
+                character.deep.copy(alpha = 0.24f),
+                Color.Transparent
+            ),
+            center = Offset(cx, baseY - charH * 0.01f),
+            radius = charH * 0.40f
+        ),
+        topLeft = Offset(cx - charH * 0.40f, baseY - charH * 0.11f),
+        size = Size(charH * 0.80f, charH * 0.20f)
+    )
+    drawOval(
+        color = character.rim.copy(alpha = 0.55f + 0.25f * pulse),
+        topLeft = Offset(cx - charH * 0.31f, baseY - charH * 0.072f),
+        size = Size(charH * 0.62f, charH * 0.135f),
+        style = Stroke(width = (charH * 0.014f).coerceAtLeast(1.1f))
     )
 
     val yShift = bob * charH * when (character.idleStyle) {
@@ -56,6 +68,31 @@ fun DrawScope.drawArcanaCharacter(
     withTransform({
         translate(left = 0f, top = yShift)
     }) {
+        // Atmospheric shoulder rim backlight separating the portrait cleanly from dark tavern walls
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    character.rim.copy(alpha = 0.22f + 0.10f * pulse),
+                    character.glow.copy(alpha = 0.12f),
+                    Color.Transparent
+                ),
+                center = Offset(cx, baseY - charH * 0.56f),
+                radius = charH * 0.46f
+            ),
+            radius = charH * 0.46f,
+            center = Offset(cx, baseY - charH * 0.56f)
+        )
+        // Subtle arcane crest arc behind head/shoulders
+        drawArc(
+            color = character.rim.copy(alpha = 0.26f + 0.16f * pulse),
+            startAngle = 205f,
+            sweepAngle = 130f,
+            useCenter = false,
+            topLeft = Offset(cx - charH * 0.27f, baseY - charH * 0.88f),
+            size = Size(charH * 0.54f, charH * 0.44f),
+            style = Stroke(width = (charH * 0.012f).coerceAtLeast(1f), cap = StrokeCap.Round)
+        )
+
         when (character.renderIndex) {
             0 -> drawArchmage(cx, baseY, charH, character, idlePhase, pulse)
             1 -> drawVioletWitch(cx, baseY, charH, character, idlePhase, pulse)
@@ -78,6 +115,23 @@ fun DrawScope.drawArcanaCharacter(
             18 -> drawRunicGolem(cx, baseY, charH, character, sway, pulse)
             19 -> drawCrimsonKitsune(cx, baseY, charH, character, idlePhase, pulse)
             else -> drawEclipseOracle(cx, baseY, charH, character, idlePhase, pulse)
+        }
+
+        // Crisp floating thematic light motes giving each portrait lively fantasy polish
+        for (i in 0..2) {
+            val ang = idlePhase * 2f * PI + i * 2.094 + character.renderIndex * 0.45
+            val mx = cx + cos(ang).toFloat() * charH * (0.31f + (i % 2) * 0.04f)
+            val my = baseY - charH * (0.42f + i * 0.16f) + sin(ang * 1.3).toFloat() * charH * 0.03f
+            drawCircle(
+                color = character.rim.copy(alpha = 0.35f + 0.30f * pulse),
+                radius = (charH * 0.022f).coerceAtLeast(1.6f),
+                center = Offset(mx, my)
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.65f * pulse),
+                radius = (charH * 0.010f).coerceAtLeast(0.9f),
+                center = Offset(mx, my)
+            )
         }
     }
 }

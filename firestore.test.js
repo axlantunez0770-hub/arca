@@ -349,3 +349,91 @@ test("EngineState: strictly host-only read and write", async () => {
     bob.collection("onlineRooms").doc(ROOM_CODE).collection("engineState").doc("current").get()
   );
 });
+
+test("Presence heartbeat and join reject seat count tampering", async () => {
+  const bob = testEnv.authenticatedContext(GUEST_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("onlineRooms").doc(ROOM_CODE).set(
+      makeRoomPayload({
+        memberUids: [HOST_UID, GUEST_UID],
+        players: [
+          {
+            id: HOST_UID,
+            uid: HOST_UID,
+            name: "Alice",
+            isBot: false,
+            difficulty: "MEDIO",
+            connected: true,
+            handCount: 0,
+            avatarColorIndex: 0,
+            lastSeenMs: Date.now() - 1000,
+          },
+          {
+            id: GUEST_UID,
+            uid: GUEST_UID,
+            name: "Bob",
+            isBot: false,
+            difficulty: "MEDIO",
+            connected: true,
+            handCount: 0,
+            avatarColorIndex: 1,
+            lastSeenMs: Date.now() - 1000,
+          },
+        ],
+      })
+    );
+  });
+
+  // Member cannot inject an extra seat via presence update
+  await assertFails(
+    bob.collection("onlineRooms").doc(ROOM_CODE).update({
+      players: [
+        {
+          id: HOST_UID, uid: HOST_UID, name: "Alice", isBot: false,
+          difficulty: "MEDIO", connected: true, handCount: 0, avatarColorIndex: 0, lastSeenMs: Date.now() - 500,
+        },
+        {
+          id: GUEST_UID, uid: GUEST_UID, name: "Bob", isBot: false,
+          difficulty: "MEDIO", connected: true, handCount: 0, avatarColorIndex: 1, lastSeenMs: Date.now() - 500,
+        },
+        {
+          id: "ghost_bot", uid: "ghost_bot", name: "Ghost", isBot: true,
+          difficulty: "EXPERTO", connected: true, handCount: 0, avatarColorIndex: 2, lastSeenMs: Date.now() - 500,
+        },
+      ],
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Member cannot delete a seat via presence update
+  await assertFails(
+    bob.collection("onlineRooms").doc(ROOM_CODE).update({
+      players: [
+        {
+          id: GUEST_UID, uid: GUEST_UID, name: "Bob", isBot: false,
+          difficulty: "MEDIO", connected: true, handCount: 0, avatarColorIndex: 1, lastSeenMs: Date.now() - 500,
+        },
+      ],
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Valid presence update keeping exact seat count succeeds
+  await assertSucceeds(
+    bob.collection("onlineRooms").doc(ROOM_CODE).update({
+      players: [
+        {
+          id: HOST_UID, uid: HOST_UID, name: "Alice", isBot: false,
+          difficulty: "MEDIO", connected: true, handCount: 0, avatarColorIndex: 0, lastSeenMs: Date.now() - 500,
+        },
+        {
+          id: GUEST_UID, uid: GUEST_UID, name: "Bob", isBot: false,
+          difficulty: "MEDIO", connected: false, handCount: 0, avatarColorIndex: 1, lastSeenMs: Date.now() - 500,
+        },
+      ],
+      updatedAt: pastDate(500),
+    })
+  );
+});
+

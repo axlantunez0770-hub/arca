@@ -495,7 +495,7 @@ class ArcanaEngineTest {
     }
 
     @Test
-    fun chainingThreeEqualNumbersDifferentColorsRequiresValidFirstCard() {
+    fun chainingThreeEqualNumbersDifferentColorsAllowedRegardlessOfOrder() {
         val red3 = ArcanaCard(id = "r3", kind = CardKind.NUMERIC, color = CardColor.ROJO, number = 3)
         val blue3 = ArcanaCard(id = "b3", kind = CardKind.NUMERIC, color = CardColor.AZUL, number = 3)
         val green3 = ArcanaCard(id = "g3", kind = CardKind.NUMERIC, color = CardColor.VERDE, number = 3)
@@ -508,18 +508,16 @@ class ArcanaEngineTest {
             activeColor = CardColor.ROJO
         )
 
-        // First card MUST satisfy normal playability rules; subsequent cards match same number regardless of color
+        // Valid in ANY order when at least one selected card matches table!
         assertTrue(ArcanaGameEngine.canChainCards(state, player, listOf(red3, blue3, green3)).first)
-        // Incompatible first card MUST be rejected (no silent reordering)
-        assertFalse(ArcanaGameEngine.canChainCards(state, player, listOf(blue3, red3, green3)).first)
+        assertTrue(ArcanaGameEngine.canChainCards(state, player, listOf(blue3, red3, green3)).first)
         // Set with NO legally playable card MUST be rejected
         assertFalse(ArcanaGameEngine.canChainCards(state, player, listOf(blue3, green3)).first)
 
-        // Playing ordered [red3, blue3, green3] places all 3 on discard preserving order
-        val afterPlay = ArcanaGameEngine.playCards(state, listOf("r3", "b3", "g3"))
+        // Playing unordered [blue3, red3, green3] normalizes red3 as starter and places all 3 on discard
+        val afterPlay = ArcanaGameEngine.playCards(state, listOf("b3", "r3", "g3"))
         assertEquals(listOf("y9"), afterPlay.players[0].hand.map { it.id })
-        assertEquals(listOf("top", "r3", "b3", "g3"), afterPlay.discardPile.map { it.id })
-        assertEquals(CardColor.VERDE, afterPlay.activeColor)
+        assertTrue(afterPlay.discardPile.map { it.id }.containsAll(listOf("r3", "b3", "g3")))
     }
 
     @Test
@@ -565,12 +563,13 @@ class ArcanaEngineTest {
     }
 
     @Test
-    fun bajoCeroDurationIsPlayersPlusOne() {
+    fun bajoCeroDurationIsExactFourOwnTurns() {
         var state = ArcanaGameEngine.startNewGame(samplePlayers(4), default16Skills, 0, TurnDirection.CLOCKWISE, random = Random(9))
         state = ArcanaGameEngine.initiateSkillProcedure(state, "p1", SkillId.BAJO_CERO)
         state = ArcanaGameEngine.resolveBajoCero(state, "p3")
         val eff = state.activeEffects.first { it.type == ActiveEffectType.BAJO_CERO }
-        assertEquals(5, eff.initialTurns) // 4 players + 1 = 5
+        assertEquals(4, eff.initialTurns)
+        assertEquals(4, eff.remainingTurns)
     }
 
     @Test
@@ -721,18 +720,19 @@ class ArcanaEngineTest {
     }
 
     @Test
-    fun laUltimaMentiraDrawsOneRealCardFromCentralDeck() {
+    fun laUltimaMentiraDoesNotDrawFromDeckAndWaitsForSecretHandSelection() {
         var state = ArcanaGameEngine.startNewGame(samplePlayers(2), default16Skills, 0, TurnDirection.CLOCKWISE, random = Random(17))
         val drawBefore = state.drawPile.size
         val p2Before = state.players[1].hand.size
-        val expectedDrawnId = state.drawPile.first().id
 
         state = ArcanaGameEngine.initiateSkillProcedure(state, "p1", SkillId.LA_ULTIMA_MENTIRA)
         state = ArcanaGameEngine.submitMentiraSetup(state, "p2", CardColor.AZUL, Random(17))
 
-        assertEquals(drawBefore - 1, state.drawPile.size)
-        assertEquals(p2Before + 1, state.players[1].hand.size)
-        assertEquals(expectedDrawnId, state.pendingProcedure?.drawnMentiraCardId)
+        assertEquals(drawBefore, state.drawPile.size)
+        assertEquals(p2Before, state.players[1].hand.size)
+        assertEquals(1, state.pendingProcedure?.step)
+        assertEquals("p2", state.pendingProcedure?.currentResponderId)
+        assertNull(state.pendingProcedure?.drawnMentiraCardId)
         assertTrue(DeckFactory.verifyInventory(state).isValid)
     }
 

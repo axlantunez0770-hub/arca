@@ -63,8 +63,8 @@ fun HomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             ArcanaTopBar(
-                title = "ARCANA",
-                subtitle = "Grimorio · 112 Cartas · ${SkillLibrary.IMPLEMENTED_COUNT} Habilidades",
+                title = "ARCANA REMIX",
+                subtitle = "Edición II · 112 Cartas · ${SkillLibrary.IMPLEMENTED_COUNT} Habilidades",
                 muted = uiState.audioSettings.muted,
                 onToggleMute = { viewModel.toggleMute() },
                 actions = {
@@ -94,7 +94,7 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(22.dp))
-                        .border(1.5.dp, AntiqueGold.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
+                        .border(1.5.dp, ArcaneShield.copy(alpha = 0.78f), RoundedCornerShape(22.dp))
                 ) {
                     AsyncImage(
                         model = R.drawable.img_arcana_hero,
@@ -109,17 +109,33 @@ fun HomeScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color(0x330E0B14), Color(0xE60E0B14))
+                                    listOf(Color(0x220B1A2B), Color(0x440B1A2B), Color(0xEC0B1A2B))
                                 )
                             )
                     )
+                    Surface(
+                        color = ArcaneShield.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, ArcaneShield.copy(alpha = 0.85f)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            text = "EDICIÓN II · v2.0",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(18.dp)
                     ) {
                         Text(
-                            text = "ARCANA",
+                            text = "ARCANA REMIX",
                             style = MaterialTheme.typography.displaySmall,
                             color = AntiqueGoldBright
                         )

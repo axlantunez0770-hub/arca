@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_arcana_crimson_crest_clean"
+        android:drawable="@drawable/ic_arcana_remix_crest_1798341296000"
         android:gravity="center" />
 </layer-list>

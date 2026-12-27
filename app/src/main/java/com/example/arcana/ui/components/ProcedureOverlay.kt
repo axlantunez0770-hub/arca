@@ -50,7 +50,9 @@ fun EnCasaProcedureDialog(
     viewModel: ArcanaViewModel,
     unoBotReactedIds: Set<String> = emptySet(),
     unoHumanTappedId: String? = null,
-    busquedaSelectedTargetId: String? = null
+    busquedaSelectedTargetId: String? = null,
+    activeRouletteShot: RouletteShotPresentation? = null,
+    gameSettings: GameSettings = GameSettings.DEFAULT
 ) {
     val proc = game.pendingProcedure ?: return
     val responder = game.players.find { it.id == proc.currentResponderId }
@@ -61,6 +63,27 @@ fun EnCasaProcedureDialog(
     val skillMeta = proc.skillSlotNumber?.let { SkillLibrary.bySlot(it, game.skillOverrides) }
     val humanCount = game.players.count { it.type == PlayerType.HUMAN }
 
+    // Ruleta Rusa uses the dedicated 6-phase cinematic overlay identically for humans AND bots
+    // (never shows generic "BOT PENSANDO" or reveals the hidden bullet position).
+    if (proc.type == PendingProcedureType.RULETA_RUSA) {
+        val isActivatorHuman = activator?.type == PlayerType.HUMAN
+        val shooter = game.players.find { it.id == proc.rouletteShooterId }
+        val isShooterHuman = shooter?.type == PlayerType.HUMAN
+        RuletaRusaCinematicOverlay(
+            game = game,
+            proc = proc,
+            settings = gameSettings,
+            skillAudio = viewModel.audio.skillAudio,
+            activeShot = activeRouletteShot,
+            canHumanConfigure = proc.step == 0 && !proc.revealReady && isActivatorHuman,
+            canHumanFire = proc.step == 1 && !proc.revealReady && isShooterHuman && activeRouletteShot == null,
+            onConfigureRoulette = { ids, starter -> viewModel.configureRoulette(ids, starter) },
+            onFireTrigger = { shooterId -> viewModel.fireRoulette(shooterId) },
+            onAcknowledgeClosing = { viewModel.acknowledgeProcedureReveal() }
+        )
+        return
+    }
+
     val requiresPrivateHandOff = proc.type in setOf(
         PendingProcedureType.MALA_SELECCION,
         PendingProcedureType.QUIEN_DA_MAS,
@@ -69,7 +92,6 @@ fun EnCasaProcedureDialog(
         PendingProcedureType.LA_ULTIMA_MENTIRA,
         PendingProcedureType.OJO_DE_SENU,
         PendingProcedureType.GOLPE_EN_CADENA,
-        PendingProcedureType.RULETA_RUSA,
         PendingProcedureType.CADENAS_PERPETUAS,
         PendingProcedureType.EQUILIBRIO_PERFECTO
     )
@@ -256,10 +278,18 @@ fun EnCasaProcedureDialog(
                         border = androidx.compose.foundation.BorderStroke(1.dp, skillTheme.primary.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("INSTRUCCIONES DE ${skillMeta.name.uppercase()}", color = AntiqueGoldBright, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text(skillMeta.description, color = ParchmentText, fontSize = 12.sp)
-                            Text("Efecto: ${skillMeta.effectSummary}", color = ArcaneShield, fontSize = 11.5.sp)
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "NOMBRE: ${skillMeta.name}",
+                                color = AntiqueGoldBright,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            SkillPlainGuideBlock(
+                                skill = skillMeta,
+                                overrides = game.skillOverrides,
+                                compact = true
+                            )
                         }
                     }
                 }
@@ -303,6 +333,15 @@ fun EnCasaProcedureDialog(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            if (proc.type == PendingProcedureType.LA_ULTIMA_MENTIRA) {
+                                val revealedCard = game.players.find { it.id == proc.targetPlayerId }
+                                    ?.hand?.firstOrNull { it.id == proc.drawnMentiraCardId }
+                                UltimaMentiraRevealCard(
+                                    revealedCard = revealedCard,
+                                    requestedColor = proc.selectedColor,
+                                    declaredColor = proc.claimedColor
+                                )
+                            }
                             Text(
                                 text = proc.revealSummary,
                                 color = AntiqueGoldBright,
@@ -1254,67 +1293,29 @@ fun EnCasaProcedureDialog(
                     }
 
                     PendingProcedureType.LA_ULTIMA_MENTIRA -> {
-                        when (proc.step) {
-                            0 -> {
-                                var chosenColor by remember { mutableStateOf(CardColor.ROJO) }
-                                Text("1 · Color", color = AntiqueGoldBright, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                ColorSearchWheel(
-                                    selectedColor = chosenColor,
-                                    onSelectColor = { color ->
-                                        chosenColor = color
-                                        viewModel.audio.skillAudio.playColorWheelSelect(color)
-                                    },
-                                    wheelSize = 186.dp
-                                )
-                                Text("2 · Objetivo", color = AntiqueGoldBright, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                TargetPlayerList(others) { viewModel.submitMentiraSetup(it.id, chosenColor) }
-                            }
-                            1 -> {
-                                Text(
-                                    "¿Salió ${proc.selectedColor?.label ?: ""}?",
-                                    color = ParchmentText,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Button(
-                                        onClick = { viewModel.submitMentiraClaim(true) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = CardGreenSurface),
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("SÍ", fontWeight = FontWeight.Bold) }
-                                    Button(
-                                        onClick = { viewModel.submitMentiraClaim(false) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("NO", fontWeight = FontWeight.Bold) }
-                                }
-                            }
-                            else -> {
-                                val claimText = if (proc.claimedHasColor == true) "SÍ" else "NO"
-                                Text(
-                                    "Dijo: $claimText ${proc.selectedColor?.label ?: ""}",
-                                    color = ParchmentText,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Button(
-                                        onClick = { viewModel.resolveMentira(true) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneShield, contentColor = ObsidianNight),
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("VERDAD", fontWeight = FontWeight.Bold) }
-                                    Button(
-                                        onClick = { viewModel.resolveMentira(false) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) { Text("MENTIRA", fontWeight = FontWeight.Bold) }
-                                }
-                            }
+                        val targetPlayer = game.players.find { it.id == proc.targetPlayerId }
+                        val activatorPlayer = game.players.find { it.id == proc.activatorPlayerId }
+                        val privateTargetUnlocked = remember(targetPlayer, game.lockedCards) {
+                            targetPlayer?.hand?.filterNot { game.isCardLocked(it.id) }.orEmpty()
                         }
+                        val privatePicked = remember(targetPlayer, proc.drawnMentiraCardId) {
+                            targetPlayer?.hand?.firstOrNull { it.id == proc.drawnMentiraCardId }
+                        }
+                        UltimaMentiraProcedureBody(
+                            step = proc.step,
+                            requestedColor = proc.selectedColor,
+                            declaredColor = proc.claimedColor,
+                            targetName = targetPlayer?.name ?: "Participante",
+                            activatorName = activatorPlayer?.name ?: "Retador",
+                            otherPlayers = others.map { it.id to it.name },
+                            privateTargetHand = if (proc.step == 1) privateTargetUnlocked else emptyList(),
+                            privateSelectedCard = if (proc.step == 2) privatePicked else null,
+                            onPlayWheelAudio = { color -> viewModel.audio.skillAudio.playColorWheelSelect(color) },
+                            onSetupChallenge = { targetId, color -> viewModel.submitMentiraSetup(targetId, color) },
+                            onSelectSecretCard = { cardId -> viewModel.submitMentiraSelectCard(cardId) },
+                            onDeclareColor = { color -> viewModel.submitMentiraDeclareColor(color) },
+                            onDecision = { accepts -> viewModel.resolveMentira(accepts) }
+                        )
                     }
 
                     PendingProcedureType.JUICIO_FINAL -> {

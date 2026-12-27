@@ -13,7 +13,6 @@ enum class OnlineActionType {
     NORMAL_DRAW,
     END_TURN,
     BEGGAR_TRANSFER,
-    BEGGAR_DRAW_DECK,
     RESOLVE_COLOR_WHEEL,
     RESOLVE_VINCULO,
     RESOLVE_BUSQUEDA,
@@ -32,6 +31,8 @@ enum class OnlineActionType {
     RESOLVE_EL_ULTIMO,
     SUBMIT_QUIEN_DA_MAS,
     SUBMIT_MENTIRA_SETUP,
+    SUBMIT_MENTIRA_SELECT_CARD,
+    SUBMIT_MENTIRA_DECLARE_COLOR,
     SUBMIT_MENTIRA_CLAIM,
     RESOLVE_MENTIRA,
     SELECT_JUICIO_PLAYERS,
@@ -114,6 +115,8 @@ data class OnlineProcedurePublic(
     val totalRequired: Int,
     val currentChamber: Int,
     val claimedHasColor: Boolean?,
+    val claimedColor: CardColor? = null,
+    val revealedMentiraCard: ArcanaCard? = null,
     val triggerColorWheelAfter: Boolean,
     val quienDaMasQuota: Int? = null,
     val rouletteParticipantIds: List<String> = emptyList(),
@@ -150,6 +153,7 @@ data class OnlineProcedurePublic(
         chainPassedPlayerIds = chainPassedPlayerIds,
         chainCurrentIndex = chainCurrentIndex,
         claimedHasColor = claimedHasColor,
+        claimedColor = claimedColor,
         triggerColorWheelAfter = triggerColorWheelAfter,
         statusMessage = statusMessage,
         revealReady = revealReady,
@@ -196,6 +200,8 @@ data class OnlineProcedurePublic(
         put("totalRequired", totalRequired)
         put("currentChamber", currentChamber)
         put("claimedHasColor", claimedHasColor)
+        put("claimedColor", claimedColor?.name)
+        put("revealedMentiraCard", if (revealReady) revealedMentiraCard?.let { cardToMap(it) } else null)
         put("triggerColorWheelAfter", triggerColorWheelAfter)
         put("quienDaMasQuota", quienDaMasQuota)
         put("rouletteParticipantIds", rouletteParticipantIds)
@@ -254,6 +260,10 @@ data class OnlineProcedurePublic(
                 totalRequired = proc.pendingPlayerIds.size,
                 currentChamber = proc.currentChamber,
                 claimedHasColor = proc.claimedHasColor,
+                claimedColor = proc.claimedColor,
+                revealedMentiraCard = if (proc.type == PendingProcedureType.LA_ULTIMA_MENTIRA && proc.revealReady && state != null) {
+                    state.players.find { it.id == proc.targetPlayerId }?.hand?.firstOrNull { it.id == proc.drawnMentiraCardId }
+                } else null,
                 triggerColorWheelAfter = proc.triggerColorWheelAfter,
                 quienDaMasQuota = proc.quienDaMasQuota,
                 rouletteParticipantIds = proc.rouletteParticipantIds,
@@ -296,6 +306,13 @@ data class OnlineProcedurePublic(
             totalRequired = (map["totalRequired"] as? Number)?.toInt() ?: 0,
             currentChamber = (map["currentChamber"] as? Number)?.toInt() ?: 0,
             claimedHasColor = map["claimedHasColor"] as? Boolean,
+            claimedColor = (map["claimedColor"] as? String)?.let { safeEnumOrNull<CardColor>(it) },
+            revealedMentiraCard = if ((map["revealReady"] as? Boolean) == true) {
+                (map["revealedMentiraCard"] as? Map<*, *>)?.let {
+                    @Suppress("UNCHECKED_CAST")
+                    cardFromMap(it as Map<String, Any?>)
+                }
+            } else null,
             triggerColorWheelAfter = (map["triggerColorWheelAfter"] as? Boolean) ?: false,
             quienDaMasQuota = (map["quienDaMasQuota"] as? Number)?.toInt(),
             rouletteParticipantIds = map.stringList("rouletteParticipantIds"),
@@ -346,32 +363,10 @@ data class OnlineRoomSnapshot(
     val deckRecycleCount: Int = 0,
     val lockedCards: List<LockedCardState> = emptyList(),
     val lastPresentationEvent: SharedPresentationEvent? = null,
-    val lastWinningCards: List<ArcanaCard> = emptyList(),
-    val matchAwards: List<MatchAward> = emptyList(),
-    val finalScores: List<PlayerScoreSummary> = emptyList(),
-    val winnerRecorded: Boolean = false,
-    val history: List<HistoryEntry> = emptyList(),
-    val playerStats: Map<String, PlayerMatchStats> = emptyMap()
+    val lastReaction: PlayerReactionEvent? = null
 ) {
     val currentSeat: OnlineSeat?
         get() = players.getOrNull(currentPlayerIndex)
-
-    /** Donantes elegibles para Maldición del Mendigo usando handCount público menos cartas bloqueadas. */
-    fun beggarEligibleDonorSeats(beggarSeatId: String): List<OnlineSeat> =
-        players.filter { seat ->
-            if (seat.id == beggarSeatId) return@filter false
-            val lockedCount = lockedCards.count { it.ownerPlayerId == seat.id }
-            (seat.handCount - lockedCount) > 0
-        }
-
-    /** Verdadero si en Online el mendigo puede robar directo del mazo (rivales <= 1 carta o sin donantes desbloqueados). */
-    fun canBeggarDrawFromDeckByCounts(beggarSeatId: String, beggarHandSize: Int): Boolean {
-        if (beggarHandSize >= DeckFactory.MAX_NORMAL_DRAW) return false
-        if (drawsThisTurn >= DeckFactory.MAX_NORMAL_DRAW) return false
-        val others = players.filter { it.id != beggarSeatId }
-        val allOthersSingleOrEmpty = others.isNotEmpty() && others.all { it.handCount <= 1 }
-        return allOthersSingleOrEmpty || beggarEligibleDonorSeats(beggarSeatId).isEmpty()
-    }
 
     /** Construye un EnCasaGameState local proyectado SOLO con la mano del usuario actual. */
     fun toProjectedGameState(selfUid: String, selfHand: List<ArcanaCard>): EnCasaGameState {
@@ -416,13 +411,7 @@ data class OnlineRoomSnapshot(
             handRevealedForCurrentPlayer = true,
             lastEffectBanner = lastEffectBanner,
             deckRecycleCount = deckRecycleCount,
-            lockedCards = lockedCards,
-            lastWinningCards = lastWinningCards,
-            matchAwards = matchAwards,
-            finalScores = finalScores,
-            winnerRecorded = winnerRecorded,
-            history = history,
-            playerStats = playerStats
+            lockedCards = lockedCards
         )
     }
 
@@ -434,15 +423,6 @@ data class OnlineRoomSnapshot(
             val rawEffects = (map["activeEffects"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> }.orEmpty()
             val rawSlots = (map["selectedSkillSlots"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
             val rawLocked = (map["lockedCards"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> }.orEmpty()
-            val rawWinCards = (map["lastWinningCards"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> }.orEmpty()
-            val rawAwards = (map["matchAwards"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> }.orEmpty()
-            val rawScores = (map["finalScores"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> }.orEmpty()
-            val rawHistory = (map["history"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> }.orEmpty()
-            val rawPlayerStats = (map["playerStats"] as? Map<*, *>)?.entries?.mapNotNull { (k, v) ->
-                val ks = k as? String
-                val vm = v as? Map<String, Any?>
-                if (ks != null && vm != null) ks to playerStatsFromMap(vm) else null
-            }?.toMap().orEmpty()
             val procMap = map["pendingProcedurePublic"] as? Map<String, Any?>
             return OnlineRoomSnapshot(
                 roomCode = (map["roomCode"] as? String).orEmpty(),
@@ -472,12 +452,7 @@ data class OnlineRoomSnapshot(
                 deckRecycleCount = (map["deckRecycleCount"] as? Number)?.toInt() ?: 0,
                 lockedCards = rawLocked.map { lockedCardFromMap(it) },
                 lastPresentationEvent = SharedPresentationEvent.fromMap(map["lastPresentationEvent"]),
-                lastWinningCards = rawWinCards.map { cardFromMap(it) },
-                matchAwards = rawAwards.map { matchAwardFromMap(it) },
-                finalScores = rawScores.map { finalScoreFromMap(it) },
-                winnerRecorded = (map["winnerRecorded"] as? Boolean) ?: false,
-                history = rawHistory.map { historyEntryFromMap(it) },
-                playerStats = rawPlayerStats
+                lastReaction = (map["lastReaction"] as? Map<*, *>)?.let { reactionFromMap(it) }
             )
         }
     }
@@ -560,6 +535,30 @@ internal fun lockedCardFromMap(map: Map<String, Any?>): LockedCardState = Locked
     effectId = (map["effectId"] as? String).orEmpty()
 )
 
+internal fun reactionToMap(event: PlayerReactionEvent): Map<String, Any> = mapOf(
+    "id" to event.id.coerceAtLeast(1L),
+    "playerId" to event.playerId.take(128),
+    "playerName" to event.playerName.trim().ifBlank { "Jugador" }.take(32),
+    "reaction" to event.reaction.name,
+    "timestampMs" to event.timestampMs.coerceAtLeast(1L)
+)
+
+internal fun reactionFromMap(map: Map<*, *>): PlayerReactionEvent? {
+    val id = (map["id"] as? Number)?.toLong()?.takeIf { it > 0L } ?: return null
+    val playerId = (map["playerId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val playerName = (map["playerName"] as? String)?.takeIf { it.isNotBlank() } ?: "Jugador"
+    val reactionName = map["reaction"] as? String ?: return null
+    val reaction = safeEnumOrNull<ReactionType>(reactionName) ?: return null
+    val timestampMs = (map["timestampMs"] as? Number)?.toLong()?.takeIf { it > 0L } ?: System.currentTimeMillis()
+    return PlayerReactionEvent(
+        id = id,
+        playerId = playerId,
+        playerName = playerName,
+        reaction = reaction,
+        timestampMs = timestampMs
+    )
+}
+
 internal fun effectToMap(eff: ActiveEffect): Map<String, Any> = buildMap<String, Any?> {
     put("id", eff.id)
     put("type", eff.type.name)
@@ -613,6 +612,7 @@ internal fun procedureToMap(proc: PendingProcedure): Map<String, Any> = buildMap
     put("chainPassedPlayerIds", proc.chainPassedPlayerIds)
     put("chainCurrentIndex", proc.chainCurrentIndex)
     put("claimedHasColor", proc.claimedHasColor)
+    put("claimedColor", proc.claimedColor?.name)
     put("triggerColorWheelAfter", proc.triggerColorWheelAfter)
     put("statusMessage", proc.statusMessage)
     put("revealReady", proc.revealReady)
@@ -665,6 +665,7 @@ internal fun procedureFromMap(map: Map<String, Any?>): PendingProcedure {
         chainPassedPlayerIds = map.stringList("chainPassedPlayerIds"),
         chainCurrentIndex = (map["chainCurrentIndex"] as? Number)?.toInt() ?: 0,
         claimedHasColor = map["claimedHasColor"] as? Boolean,
+        claimedColor = (map["claimedColor"] as? String)?.let { safeEnumOrNull<CardColor>(it) },
         triggerColorWheelAfter = (map["triggerColorWheelAfter"] as? Boolean) ?: false,
         statusMessage = (map["statusMessage"] as? String).orEmpty(),
         revealReady = (map["revealReady"] as? Boolean) ?: false,
@@ -725,11 +726,6 @@ internal fun engineStateToMap(state: EnCasaGameState): Map<String, Any> = buildM
     put("lockedCards", state.lockedCards.map { lockedCardToMap(it) })
     put("deckRecycleCount", state.deckRecycleCount)
     put("pendingForcedSkips", state.pendingForcedSkips)
-    put("lastWinningCards", state.lastWinningCards.take(8).map { cardToMap(it) })
-    put("playerStats", state.playerStats.mapValues { playerStatsToMap(it.value) })
-    put("matchAwards", state.matchAwards.take(8).map { matchAwardToMap(it) })
-    put("finalScores", state.finalScores.take(8).map { finalScoreToMap(it) })
-    put("winnerRecorded", state.winnerRecorded)
 }.filterValues { it != null }.mapValues { it.value!! }
 
 internal fun engineStateFromMap(map: Map<String, Any?>): EnCasaGameState {
@@ -744,15 +740,6 @@ internal fun engineStateFromMap(map: Map<String, Any?>): EnCasaGameState {
         val vi = (v as? Number)?.toInt()
         if (ks != null && vi != null) ks to vi else null
     }?.toMap().orEmpty()
-    val rawWinCards = (map["lastWinningCards"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> }.orEmpty()
-    val rawStats = (map["playerStats"] as? Map<*, *>)?.entries?.mapNotNull { (k, v) ->
-        val ks = k as? String
-        @Suppress("UNCHECKED_CAST")
-        val vm = v as? Map<String, Any?>
-        if (ks != null && vm != null) ks to playerStatsFromMap(vm) else null
-    }?.toMap().orEmpty()
-    val rawAwards = (map["matchAwards"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> }.orEmpty()
-    val rawScores = (map["finalScores"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> }.orEmpty()
     val procMap = map["pendingProcedure"] as? Map<String, Any?>
     return EnCasaGameState(
         matchId = (map["matchId"] as? String).orEmpty(),
@@ -789,119 +776,6 @@ internal fun engineStateFromMap(map: Map<String, Any?>): EnCasaGameState {
         beggarTransferPending = (map["beggarTransferPending"] as? Boolean) ?: false,
         lockedCards = rawLocked.map { lockedCardFromMap(it) },
         deckRecycleCount = (map["deckRecycleCount"] as? Number)?.toInt() ?: 0,
-        pendingForcedSkips = rawSkips,
-        lastWinningCards = rawWinCards.map { cardFromMap(it) },
-        playerStats = rawStats,
-        matchAwards = rawAwards.map { matchAwardFromMap(it) },
-        finalScores = rawScores.map { finalScoreFromMap(it) },
-        winnerRecorded = (map["winnerRecorded"] as? Boolean) ?: false
+        pendingForcedSkips = rawSkips
     )
 }
-
-internal fun matchAwardToMap(award: MatchAward): Map<String, Any> = buildMap<String, Any?> {
-    put("playerId", award.playerId)
-    put("playerName", award.playerName.take(32))
-    put("characterId", award.characterId)
-    put("seatIndex", award.seatIndex)
-    put("categoryId", award.categoryId.take(40))
-    put("title", award.title.take(60))
-    put("description", award.description.take(140))
-    put("statLabel", award.statLabel.take(40))
-    put("statValue", award.statValue)
-    put("isWinner", award.isWinner)
-}.filterValues { it != null }.mapValues { it.value!! }
-
-internal fun matchAwardFromMap(map: Map<String, Any?>): MatchAward = MatchAward(
-    playerId = (map["playerId"] as? String).orEmpty(),
-    playerName = (map["playerName"] as? String).orEmpty(),
-    characterId = (map["characterId"] as? String)?.takeIf { it.isNotBlank() },
-    seatIndex = (map["seatIndex"] as? Number)?.toInt() ?: 0,
-    categoryId = (map["categoryId"] as? String).orEmpty(),
-    title = (map["title"] as? String).orEmpty(),
-    description = (map["description"] as? String).orEmpty(),
-    statLabel = (map["statLabel"] as? String).orEmpty(),
-    statValue = (map["statValue"] as? Number)?.toInt() ?: 0,
-    isWinner = (map["isWinner"] as? Boolean) ?: false
-)
-
-internal fun finalScoreToMap(score: PlayerScoreSummary): Map<String, Any> = mapOf(
-    "playerId" to score.playerId,
-    "playerName" to score.playerName.take(32),
-    "numericSum" to score.numericSum,
-    "numericCount" to score.numericCount,
-    "totalCards" to score.totalCards,
-    "isWinner" to score.isWinner
-)
-
-internal fun finalScoreFromMap(map: Map<String, Any?>): PlayerScoreSummary = PlayerScoreSummary(
-    playerId = (map["playerId"] as? String).orEmpty(),
-    playerName = (map["playerName"] as? String).orEmpty(),
-    numericSum = (map["numericSum"] as? Number)?.toInt() ?: 0,
-    numericCount = (map["numericCount"] as? Number)?.toInt() ?: 0,
-    totalCards = (map["totalCards"] as? Number)?.toInt() ?: 0,
-    isWinner = (map["isWinner"] as? Boolean) ?: false
-)
-
-internal fun playerStatsToMap(stats: PlayerMatchStats): Map<String, Any> = mapOf(
-    "playerId" to stats.playerId,
-    "cardsPlayed" to stats.cardsPlayed,
-    "cardsDrawn" to stats.cardsDrawn,
-    "penaltyCardsDrawn" to stats.penaltyCardsDrawn,
-    "attacksSent" to stats.attacksSent,
-    "attacksReceived" to stats.attacksReceived,
-    "negativeEffectsReceived" to stats.negativeEffectsReceived,
-    "specialCardsPlayed" to stats.specialCardsPlayed,
-    "protectionsBlocked" to stats.protectionsBlocked,
-    "directionChanges" to stats.directionChanges,
-    "skipsSent" to stats.skipsSent,
-    "skipsReceived" to stats.skipsReceived,
-    "turnsSurvived" to stats.turnsSurvived,
-    "validPlaysWithoutDraw" to stats.validPlaysWithoutDraw,
-    "multiCardChainsPlayed" to stats.multiCardChainsPlayed,
-    "maxCardsInHand" to stats.maxCardsInHand,
-    "timesLocked" to stats.timesLocked,
-    "rouletteHits" to stats.rouletteHits,
-    "cardsTransferred" to stats.cardsTransferred,
-    "colorSearchesHit" to stats.colorSearchesHit
-)
-
-internal fun playerStatsFromMap(map: Map<String, Any?>): PlayerMatchStats = PlayerMatchStats(
-    playerId = (map["playerId"] as? String).orEmpty(),
-    cardsPlayed = (map["cardsPlayed"] as? Number)?.toInt() ?: 0,
-    cardsDrawn = (map["cardsDrawn"] as? Number)?.toInt() ?: 0,
-    penaltyCardsDrawn = (map["penaltyCardsDrawn"] as? Number)?.toInt() ?: 0,
-    attacksSent = (map["attacksSent"] as? Number)?.toInt() ?: 0,
-    attacksReceived = (map["attacksReceived"] as? Number)?.toInt() ?: 0,
-    negativeEffectsReceived = (map["negativeEffectsReceived"] as? Number)?.toInt() ?: 0,
-    specialCardsPlayed = (map["specialCardsPlayed"] as? Number)?.toInt() ?: 0,
-    protectionsBlocked = (map["protectionsBlocked"] as? Number)?.toInt() ?: 0,
-    directionChanges = (map["directionChanges"] as? Number)?.toInt() ?: 0,
-    skipsSent = (map["skipsSent"] as? Number)?.toInt() ?: 0,
-    skipsReceived = (map["skipsReceived"] as? Number)?.toInt() ?: 0,
-    turnsSurvived = (map["turnsSurvived"] as? Number)?.toInt() ?: 0,
-    validPlaysWithoutDraw = (map["validPlaysWithoutDraw"] as? Number)?.toInt() ?: 0,
-    multiCardChainsPlayed = (map["multiCardChainsPlayed"] as? Number)?.toInt() ?: 0,
-    maxCardsInHand = (map["maxCardsInHand"] as? Number)?.toInt() ?: 0,
-    timesLocked = (map["timesLocked"] as? Number)?.toInt() ?: 0,
-    rouletteHits = (map["rouletteHits"] as? Number)?.toInt() ?: 0,
-    cardsTransferred = (map["cardsTransferred"] as? Number)?.toInt() ?: 0,
-    colorSearchesHit = (map["colorSearchesHit"] as? Number)?.toInt() ?: 0
-)
-
-internal fun historyEntryToMap(entry: HistoryEntry): Map<String, Any> = mapOf(
-    "id" to entry.id.take(80),
-    "turnNumber" to entry.turnNumber,
-    "category" to entry.category.take(32),
-    "actorName" to entry.actorName.take(32),
-    "message" to entry.message.take(200),
-    "timestampMs" to entry.timestampMs
-)
-
-internal fun historyEntryFromMap(map: Map<String, Any?>): HistoryEntry = HistoryEntry(
-    id = (map["id"] as? String).orEmpty(),
-    turnNumber = (map["turnNumber"] as? Number)?.toInt() ?: 1,
-    category = (map["category"] as? String).orEmpty(),
-    actorName = (map["actorName"] as? String).orEmpty(),
-    message = (map["message"] as? String).orEmpty(),
-    timestampMs = (map["timestampMs"] as? Number)?.toLong() ?: 0L
-)
