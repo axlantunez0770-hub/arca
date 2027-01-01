@@ -11,9 +11,9 @@ import kotlin.random.Random
 class ArcanaSkillPreviewAndTextsTest {
 
     @Test
-    fun all23ImplementedSkillsProduceOrdered10StepScenarios() {
+    fun all24ImplementedSkillsProduceOrdered10StepScenarios() {
         val implemented = SkillLibrary.officialSlots().filter { !it.isReserved }
-        assertEquals(23, implemented.size)
+        assertEquals(24, implemented.size)
 
         val expectedPhases = PreviewPhase.entries
         assertEquals(10, expectedPhases.size)
@@ -43,9 +43,9 @@ class ArcanaSkillPreviewAndTextsTest {
     }
 
     @Test
-    fun all9ReservedSlotsReportPendingWithoutFakeDemo() {
+    fun all8ReservedSlotsReportPendingWithoutFakeDemo() {
         val reserved = SkillLibrary.officialSlots().filter { it.isReserved }
-        assertEquals(9, reserved.size)
+        assertEquals(8, reserved.size)
 
         reserved.forEach { slot ->
             val scenario = SkillPreviewEngine.buildScenario(slot, GamePaceMode.TRANQUILO)
@@ -124,11 +124,11 @@ class ArcanaSkillPreviewAndTextsTest {
         // Verificar cantidades oficiales críticas intactas
         assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.VINCULO_DE_SANGRE))).contains("10"))
         assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.BAJO_CERO))).contains("4 turnos propios"))
-        assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.RULETA_RUSA))).contains("8"))
-        assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.RULETA_RUSA))).contains("6"))
+        assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.RULETA_RUSA))).contains("6 espacios"))
+        assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.RULETA_RUSA))).contains("8 cartas"))
         assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.EL_ULTIMO))).contains("5"))
-        assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.LA_ULTIMA_MENTIRA))).contains("8"))
-        assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.LA_ULTIMA_MENTIRA))).contains("2"))
+        assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.LA_ULTIMA_MENTIRA))).contains("10 cartas"))
+        assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.LA_ULTIMA_MENTIRA))).contains("2 cartas"))
         assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.DOMO_IMPENETRABLE))).contains("6"))
         assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.EPIDEMIA))).contains("10"))
         assertTrue(SkillLibrary.formatPlainGuide(SkillLibrary.plainGuideFor(SkillLibrary.byId(SkillId.EL_MAS_AMADO))).contains("pendiente"))

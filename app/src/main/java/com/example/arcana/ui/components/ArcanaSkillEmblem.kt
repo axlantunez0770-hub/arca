@@ -264,6 +264,7 @@ private fun skillEmblemPalette(skillId: SkillId): EmblemPalette = when (skillId)
     SkillId.CADENAS_PERPETUAS -> EmblemPalette(Color(0xFF3E3834), Color(0xFF151210), Color(0xFFD6C8B4), Color(0xFFFFFFFF))
     SkillId.EQUILIBRIO_PERFECTO -> EmblemPalette(Color(0xFF1B544A), Color(0xFF071E1A), Color(0xFF69F0D2), Color(0xFFFFE8A6))
     SkillId.EPIDEMIA -> EmblemPalette(Color(0xFF365919), Color(0xFF111F07), Color(0xFFA8F05A), Color(0xFFEBFFC2))
+    SkillId.SACRIFICIO -> EmblemPalette(Color(0xFF6B1020), Color(0xFF1F0409), Color(0xFFFF5E73), Color(0xFFFFDF9B))
 }
 
 private fun DrawScope.drawDropShadowPath(path: Path, shift: Offset = Offset(1.2f, 2.0f)) {
@@ -807,6 +808,33 @@ private fun DrawScope.drawSkillGlyph(
             drawCircle(Color(0xAA040207), s * 0.36f, c + Offset(1f, 2f))
             drawCircle(Brush.radialGradient(listOf(hi, accent, Color(0xFF1F3809)), c - Offset(s * 0.08f, s * 0.08f), s * 0.45f), s * 0.36f, c)
             drawCircle(Color(0xFF1A2E08), s * 0.14f, c)
+        }
+
+        // 24. Sacrificio: reloj de arena carmesí atravesado por daga ritual dorada
+        SkillId.SACRIFICIO -> {
+            val hw = s * 0.44f
+            val hh = s * 0.56f
+            val glass = Path().apply {
+                moveTo(c.x - hw, c.y - hh)
+                lineTo(c.x + hw, c.y - hh)
+                lineTo(c.x + s * 0.08f, c.y)
+                lineTo(c.x + hw, c.y + hh)
+                lineTo(c.x - hw, c.y + hh)
+                lineTo(c.x - s * 0.08f, c.y)
+                close()
+            }
+            drawDropShadowPath(glass)
+            drawPath(glass, Brush.verticalGradient(listOf(Color(0xFF420814), Color(0xFF8C142B), Color(0xFF2B050D))))
+            drawPath(glass, hi, style = Stroke(st * 0.70f, join = StrokeJoin.Round))
+            // Arena / sangre cayendo hacia abajo
+            drawLine(accent, Offset(c.x, c.y - hh * 0.45f), Offset(c.x, c.y + hh * 0.78f), st * 0.75f, cap = StrokeCap.Round)
+            // Daga dorada ritual cruzando en diagonal
+            val bladeStart = Offset(c.x - s * 0.68f, c.y + s * 0.52f)
+            val bladeEnd = Offset(c.x + s * 0.68f, c.y - s * 0.52f)
+            drawLine(Color(0xFF1A050A), bladeStart, bladeEnd, st * 1.15f, cap = StrokeCap.Round)
+            drawLine(hi, bladeStart, bladeEnd, st * 0.58f, cap = StrokeCap.Round)
+            drawCircle(accent, s * 0.16f, c)
+            drawCircle(hi, s * 0.06f, c)
         }
     }
 }

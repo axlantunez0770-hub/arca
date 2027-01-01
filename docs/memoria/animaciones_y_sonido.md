@@ -43,3 +43,10 @@
 - **Reacciones (`PlayerReactionBubbleOverlay` / `ReactionTriggerButton`)**: 5 stickers vectoriales animados, no bloqueantes, máx. 1 por asiento y expiración de `2.4 s`.
 - **Secuencia de turno de Bots**: los pasos `DRAW` se animan por completo antes de iniciar cualquier animación `PLAY`.
 - **Optimización en `DeckRotationChainOverlay`**: `cardBackBrush`, `cardCorner` y `Stroke` cacheados fuera del bucle `Canvas` por cuadro.
+
+
+---
+
+### Actualización Visual y Sonora: Cartas GPU y Ruleta Rusa 3D (2026-12-28)
+- **Abanico y vuelos en GPU**: `ArcanaSemicircleHandFan` usa `key(card.id)`, resortes amortiguados (`dampingRatio = 0.88f`) en `graphicsLayer` y `externalLiftHandled = true` en `ArcanaCardView` para eliminar rebotes dobles. `MultiCardFlightOverlay` y `TableVisualEventOverlay` leen `progress.value` solo en `graphicsLayer` con `FastOutSlowInEasing`.
+- **Ruleta Rusa 3D**: tambor estriado + revólver lateral 3D con martillo articulado, fogonazo y humo estilizado, cámara individual por participante (`RouletteSpotlightActorStage`) y pistas deduplicadas de amartillado (`playRouletteHammerCock`), clic en seco (`playRouletteTriggerClick`) y transición de turno (`playRouletteTurnShift`).

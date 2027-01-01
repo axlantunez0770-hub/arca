@@ -17,8 +17,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Renderizador central de los 21 personajes originales de ARCANA en Canvas 2.5D.
- * Cada personaje tiene silueta, rostro, vestimenta, accesorios y micro-animación idle propia.
+ * Renderizador central de las 28 entidades originales de ARCANA (7 dimensiones) en Canvas 2.5D.
+ * Cada personaje tiene silueta, rostro/núcleo, vestimenta, accesorios y micro-animación idle propia.
  * Optimizado para 8 personajes simultáneos en pantalla (sin asignaciones innecesarias).
  */
 fun DrawScope.drawArcanaCharacter(
@@ -29,6 +29,7 @@ fun DrawScope.drawArcanaCharacter(
     idlePhase: Float = 0f,
     faceDirection: Float = 1f
 ) {
+    if (charH <= 0f) return
     val sway = sin(idlePhase * 2f * PI).toFloat()
     val bob = sin(idlePhase * 2f * PI + 0.8f).toFloat()
     val pulse = 0.5f + 0.5f * sin(idlePhase * 2f * PI).toFloat()
@@ -114,7 +115,8 @@ fun DrawScope.drawArcanaCharacter(
             17 -> drawObsidianValkyrie(cx, baseY, charH, character, sway, pulse, faceDirection)
             18 -> drawRunicGolem(cx, baseY, charH, character, sway, pulse)
             19 -> drawCrimsonKitsune(cx, baseY, charH, character, idlePhase, pulse)
-            else -> drawEclipseOracle(cx, baseY, charH, character, idlePhase, pulse)
+            20 -> drawEclipseOracle(cx, baseY, charH, character, idlePhase, pulse)
+            else -> drawExtraArcanaCharacter(character.renderIndex, cx, baseY, charH, character, idlePhase, sway, pulse)
         }
 
         // Crisp floating thematic light motes giving each portrait lively fantasy polish

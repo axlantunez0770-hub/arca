@@ -103,48 +103,54 @@ class ArcanaRepository(private val dao: ArcanaDao) {
     val skillPreferences: Flow<List<SkillPreferenceEntity>> = dao.observeSkillPreferences()
 
     suspend fun saveEnCasa(state: EnCasaGameState, undoStack: List<EnCasaGameState>) {
-        val json = enCasaAdapter.toJson(state)
-        val undoJson = enCasaListAdapter.toJson(undoStack.takeLast(12))
-        val label = "${state.players.size} jugadores · Turno ${state.turnNumber}"
-        dao.saveSession(
-            SavedSessionEntity(
-                sessionKey = KEY_EN_CASA,
-                jsonState = json,
-                undoStackJson = undoJson,
-                summaryLabel = label
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val json = enCasaAdapter.toJson(state)
+            val undoJson = enCasaListAdapter.toJson(undoStack.takeLast(6))
+            val label = "${state.players.size} jugadores · Turno ${state.turnNumber}"
+            dao.saveSession(
+                SavedSessionEntity(
+                    sessionKey = KEY_EN_CASA,
+                    jsonState = json,
+                    undoStackJson = undoJson,
+                    summaryLabel = label
+                )
             )
-        )
+        }
     }
 
-    suspend fun loadEnCasa(): Pair<EnCasaGameState, List<EnCasaGameState>>? {
-        val entity = dao.getSession(KEY_EN_CASA) ?: return null
-        val state = runCatching { enCasaAdapter.fromJson(entity.jsonState) }.getOrNull() ?: return null
-        val stack = runCatching { enCasaListAdapter.fromJson(entity.undoStackJson) }.getOrNull().orEmpty()
-        return state to stack
-    }
+    suspend fun loadEnCasa(): Pair<EnCasaGameState, List<EnCasaGameState>>? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val entity = dao.getSession(KEY_EN_CASA) ?: return@withContext null
+            val state = runCatching { enCasaAdapter.fromJson(entity.jsonState) }.getOrNull() ?: return@withContext null
+            val stack = runCatching { enCasaListAdapter.fromJson(entity.undoStackJson) }.getOrNull().orEmpty()
+            state to stack
+        }
 
     suspend fun clearEnCasa() = dao.deleteSession(KEY_EN_CASA)
 
     suspend fun saveTool(state: ToolMatchState, undoStack: List<ToolMatchState>) {
-        val json = toolAdapter.toJson(state)
-        val undoJson = toolListAdapter.toJson(undoStack.takeLast(20))
-        val label = "${state.matchName} · ${state.players.size} jug. · T${state.turnNumber}"
-        dao.saveSession(
-            SavedSessionEntity(
-                sessionKey = KEY_SOLO_TOOL,
-                jsonState = json,
-                undoStackJson = undoJson,
-                summaryLabel = label
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val json = toolAdapter.toJson(state)
+            val undoJson = toolListAdapter.toJson(undoStack.takeLast(12))
+            val label = "${state.matchName} · ${state.players.size} jug. · T${state.turnNumber}"
+            dao.saveSession(
+                SavedSessionEntity(
+                    sessionKey = KEY_SOLO_TOOL,
+                    jsonState = json,
+                    undoStackJson = undoJson,
+                    summaryLabel = label
+                )
             )
-        )
+        }
     }
 
-    suspend fun loadTool(): Pair<ToolMatchState, List<ToolMatchState>>? {
-        val entity = dao.getSession(KEY_SOLO_TOOL) ?: return null
-        val state = runCatching { toolAdapter.fromJson(entity.jsonState) }.getOrNull() ?: return null
-        val stack = runCatching { toolListAdapter.fromJson(entity.undoStackJson) }.getOrNull().orEmpty()
-        return state to stack
-    }
+    suspend fun loadTool(): Pair<ToolMatchState, List<ToolMatchState>>? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val entity = dao.getSession(KEY_SOLO_TOOL) ?: return@withContext null
+            val state = runCatching { toolAdapter.fromJson(entity.jsonState) }.getOrNull() ?: return@withContext null
+            val stack = runCatching { toolListAdapter.fromJson(entity.undoStackJson) }.getOrNull().orEmpty()
+            state to stack
+        }
 
     suspend fun clearTool() = dao.deleteSession(KEY_SOLO_TOOL)
 

@@ -38,11 +38,11 @@ fun EnCasaGameScreen(
 ) {
     val game = uiState.enCasaState ?: return
     var inspectedSpecial by remember { mutableStateOf<InspectedSpecialCard?>(null) }
+    var showSelectedSkills by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var showBeggarPicker by remember { mutableStateOf(false) }
     val isPaused = uiState.isLocalMatchPaused
     var interactionEpoch by remember { mutableIntStateOf(0) }
-    var editingCharacterPlayerId by remember { mutableStateOf<String?>(null) }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -339,19 +339,43 @@ fun EnCasaGameScreen(
         return
     }
 
-    // Smart 4-second inactivity haptic turn reminder (strictly local human's active turn, never when paused)
+    // Smart 4-second inactivity haptic turn reminder:
+    // - Strictly local human's active turn
+    // - Never fires while paused or during blocking animations/procedures
+    // - Max ONE reminder per turn (even across pause/resume)
     val vibrationEnabled = uiState.gameSettings.turnReminderVibrationEnabled
+    val hasBlockingAnim = uiState.activeSkillPresentation != null ||
+        uiState.activeColorSearch != null ||
+        uiState.isDrawSequenceActive ||
+        uiState.activeTurnTransfer != null ||
+        uiState.activeMezclaAnim != null ||
+        uiState.activeOjoExchange != null ||
+        uiState.activeRouletteShot != null ||
+        uiState.activeVisualEvent?.type == VisualEventType.REVERSE_DIR
+    var remindedTurnKey by remember(game.matchId) { mutableStateOf<String?>(null) }
+    val currentTurnKey = "${game.turnNumber}_${game.currentPlayerIndex}_${currentPlayer?.id}"
+
     LaunchedEffect(
-        game.turnNumber,
-        game.currentPlayerIndex,
+        currentTurnKey,
         isHumanTurn,
         isPaused,
+        hasBlockingAnim,
         vibrationEnabled,
         interactionEpoch
     ) {
-        if (!isHumanTurn || isPaused || !vibrationEnabled) return@LaunchedEffect
-        kotlinx.coroutines.delay(4000L)
-        if (!isPaused && isHumanTurn && vibrationEnabled) {
+        val alreadyReminded = remindedTurnKey == currentTurnKey
+        if (!com.example.arcana.audio.ArcanaHapticPolicy.canStartTurnReminder(
+                reminderEnabled = vibrationEnabled,
+                phase = game.phase,
+                isLocalHumanTurn = isHumanTurn,
+                isPaused = isPaused,
+                hasBlockingAnimation = hasBlockingAnim,
+                alreadyRemindedThisTurn = alreadyReminded
+            )
+        ) return@LaunchedEffect
+        kotlinx.coroutines.delay(com.example.arcana.audio.ArcanaHapticPolicy.TURN_REMINDER_DELAY_MS)
+        if (!isPaused && isHumanTurn && vibrationEnabled && remindedTurnKey != currentTurnKey) {
+            remindedTurnKey = currentTurnKey
             viewModel.audio.vibrateTurnReminder()
         }
     }
@@ -432,6 +456,21 @@ fun EnCasaGameScreen(
         onToggleMute = { viewModel.toggleMute() },
         onBack = { viewModel.goBack() },
         topBarActions = {
+            if (uiState.gameSettings.localPrivacyModeEnabled &&
+                isHumanTurn &&
+                game.players.count { it.type == PlayerType.HUMAN } > 1
+            ) {
+                IconButton(
+                    onClick = { viewModel.hideCurrentHand() },
+                    modifier = Modifier.testTag("en_casa_hide_hand")
+                ) {
+                    Icon(
+                        Icons.Rounded.VisibilityOff,
+                        contentDescription = "Ocultar mis cartas y pasar teléfono",
+                        tint = AntiqueGoldBright
+                    )
+                }
+            }
             IconButton(
                 onClick = { viewModel.setLocalMatchPaused(true) },
                 modifier = Modifier.testTag("en_casa_pause")
@@ -447,6 +486,16 @@ fun EnCasaGameScreen(
                     Icons.AutoMirrored.Rounded.Undo,
                     contentDescription = "Deshacer",
                     tint = if (uiState.enCasaUndoCount > 0) AntiqueGoldBright else MutedAsh
+                )
+            }
+            IconButton(
+                onClick = { showSelectedSkills = true },
+                modifier = Modifier.testTag("en_casa_selected_skills")
+            ) {
+                Icon(
+                    Icons.Rounded.AutoAwesome,
+                    contentDescription = "Ver habilidades en partida",
+                    tint = AntiqueGoldBright
                 )
             }
             IconButton(onClick = { showHistory = true }, modifier = Modifier.testTag("en_casa_history")) {
@@ -552,6 +601,7 @@ fun EnCasaGameScreen(
             }
         },
         activeOjoExchange = uiState.activeOjoExchange,
+        activeDivideArena = uiState.activeDivideArena,
         onEffectClick = { eff ->
             val mappedSkill = when (eff.type) {
                 ActiveEffectType.VINCULO_DE_SANGRE -> SkillId.VINCULO_DE_SANGRE
@@ -574,6 +624,7 @@ fun EnCasaGameScreen(
             uiState.activeTurnTransfer != null ||
             uiState.activeMezclaAnim != null ||
             uiState.activeOjoExchange != null ||
+            uiState.activeDivideArena?.phase == DivideArenaPhase.DISINTEGRATING ||
             uiState.activeSkillPresentation?.skillId == SkillId.OJO_DE_SENU,
         activeNotification = uiState.activeNotification,
         hudMessageMs = ArcanaPaceController.eventHudDurationMs(uiState.gameSettings),
@@ -585,10 +636,7 @@ fun EnCasaGameScreen(
         eventTitle = null,
         activeReactions = uiState.activeReactions,
         onSendReaction = { viewModel.sendLocalReaction(it) },
-        onAvatarClick = { clickedPlayerId ->
-            interactionEpoch++
-            editingCharacterPlayerId = clickedPlayerId
-        },
+        onAvatarClick = null,
         onUserInteract = { interactionEpoch++ }
     )
 
@@ -638,58 +686,32 @@ fun EnCasaGameScreen(
         )
     }
 
-    // Beggar Curse Transfer / Deck-Draw Dialog
-    if (showBeggarPicker && currentPlayer != null) {
-        val donors = ArcanaGameEngine.beggarEligibleDonors(game, currentPlayer.id)
-        val canDrawFromDeck = ArcanaGameEngine.canBeggarDrawFromDeck(game, currentPlayer.id)
-        val atCap = currentPlayer.hand.size >= 4
-        AlertDialog(
-            onDismissRequest = { showBeggarPicker = false },
-            containerColor = ObsidianElevated,
-            title = { Text("Mendigo (${currentPlayer.hand.size}/4)", color = ArcaneAmber) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (atCap) {
-                        Text(
-                            "Límite 4/4 cartas.",
-                            color = ArcaneCrimson,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    } else {
-                        Text(
-                            if (canDrawFromDeck) "Roba o pide 1 carta:" else "Pide 1 carta:",
-                            color = ParchmentText,
-                            fontSize = 13.sp
-                        )
-                        if (canDrawFromDeck) {
-                            Button(
-                                onClick = {
-                                    viewModel.beggarDrawFromDeck(1)
-                                    showBeggarPicker = false
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("beggar_draw_deck_button")
-                            ) {
-                                Text("ROBAR (${currentPlayer.hand.size}/4)", fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-                        donors.forEach { d ->
-                            Button(
-                                onClick = {
-                                    val givenCard = d.hand.lastOrNull { !game.isCardLocked(it.id) } ?: return@Button
-                                    viewModel.resolveBeggarTransfer(d.id, givenCard.id)
-                                    showBeggarPicker = false
-                                },
-                                modifier = Modifier.fillMaxWidth().height(48.dp)
-                            ) {
-                                Text("${d.name} (${d.hand.size} cartas)")
-                            }
-                        }
-                    }
-                }
+    // Maldición del Mendigo: donor picker + centered upside-down face-down sliding hand HUD
+    if (showBeggarPicker && currentPlayer != null && isHumanTurn && !isPaused) {
+        BeggarStealOverlay(
+            game = game,
+            beggarPlayer = currentPlayer,
+            onStealCards = { donorId, cardIds ->
+                showBeggarPicker = false
+                viewModel.resolveBeggarTransferMultiple(donorId, cardIds)
             },
-            confirmButton = { TextButton(onClick = { showBeggarPicker = false }) { Text("CERRAR", color = AntiqueGoldBright) } }
+            onDrawFromDeck = {
+                showBeggarPicker = false
+                viewModel.beggarDrawFromDeck(1)
+            },
+            onDismiss = { showBeggarPicker = false }
+        )
+    }
+
+    if (showSelectedSkills) {
+        Selected16Dialog(
+            skills = uiState.skills,
+            selectedSlots = game.selectedSkillSlots,
+            title = "HABILIDADES EN PARTIDA",
+            onInspectSkill = { skill ->
+                inspectedSpecial = InspectedSpecialCard(skill, null)
+            },
+            onDismiss = { showSelectedSkills = false }
         )
     }
 
@@ -707,40 +729,6 @@ fun EnCasaGameScreen(
             onDeleteEntry = { viewModel.deleteEnCasaHistoryEntry(it) },
             onDismiss = { showHistory = false }
         )
-    }
-
-    // Live Character Picker Dialog (tapping any player's character on the 3D table)
-    editingCharacterPlayerId?.let { targetId ->
-        val idx = game.players.indexOfFirst { it.id == targetId }
-        val targetPlayer = game.players.getOrNull(idx)
-        if (targetPlayer != null) {
-            val occupied = remember(game.players) {
-                game.players.mapIndexed { pIdx, p ->
-                    val chId = ArcanaCharacters.resolve(p.characterId, pIdx).id
-                    chId to OccupiedCharacterInfo(
-                        holderId = p.id,
-                        holderName = p.name,
-                        isBot = p.type == PlayerType.BOT
-                    )
-                }.toMap()
-            }
-            CharacterPickerDialog(
-                targetPlayerId = targetPlayer.id,
-                currentParticipantName = targetPlayer.name,
-                currentCharacterId = targetPlayer.characterId,
-                fallbackSeatIndex = idx.coerceAtLeast(0),
-                occupiedByCharacterId = occupied,
-                onSelectCharacter = { ch, updatedName ->
-                    viewModel.selectLiveCharacter(targetPlayer.id, ch.id, updatedName)
-                },
-                onRandomize = {
-                    viewModel.randomizeLiveCharacter(targetPlayer.id)
-                },
-                favoriteCharacterIds = uiState.gameSettings.favoriteCharacterIds.toSet(),
-                onToggleFavorite = { charId -> viewModel.toggleFavoriteCharacter(charId) },
-                onDismiss = { editingCharacterPlayerId = null }
-            )
-        }
     }
 
     // Smart Medieval-Dark Pause Screen (stops bots/audio/animations/timers without losing progress)

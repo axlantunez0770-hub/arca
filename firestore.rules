@@ -115,6 +115,7 @@ service cloud.firestore {
         (!('lockedCards' in data) || (data.lockedCards is list && data.lockedCards.size() <= 32)) &&
         (!('lastPresentationEvent' in data) || data.lastPresentationEvent == null || data.lastPresentationEvent is map) &&
         (!('lastReaction' in data) || data.lastReaction == null || isValidReaction(data.lastReaction)) &&
+        (!('lastEpidemiaChain' in data) || data.lastEpidemiaChain == null || (data.lastEpidemiaChain is map && data.lastEpidemiaChain.id is int)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -142,7 +143,7 @@ service cloud.firestore {
         'SUBMIT_JUICIO_CHOICE', 'RESOLVE_DOMO', 'START_GOLPE_CADENA',
         'STEP_GOLPE_CADENA', 'SUBMIT_EL_MAS_AMADO_VOTE', 'RESOLVE_MALA_FORTUNA',
         'SELECT_CADENAS_TARGET', 'RESOLVE_CADENAS_LOCK', 'SUBMIT_EQUILIBRIO_CHOICE',
-        'ACK_PROCEDURE_REVEAL', 'REGISTER_UNO_RESPONSE'
+        'RESOLVE_SACRIFICIO', 'ACK_PROCEDURE_REVEAL', 'REGISTER_UNO_RESPONSE'
       ];
     }
 
@@ -224,7 +225,7 @@ service cloud.firestore {
           'discardTop', 'drawPileCount', 'selectedSkillSlots', 'activeEffects',
           'pendingProcedurePublic', 'winnerId', 'finishReason', 'lastEffectBanner',
           'lastActionId', 'version', 'manualEndTurnMode', 'deckRecycleCount', 'lockedCards',
-          'lastPresentationEvent', 'lastReaction', 'createdAt', 'updatedAt'
+          'lastPresentationEvent', 'lastReaction', 'lastEpidemiaChain', 'createdAt', 'updatedAt'
         ]);
 
       allow update: if isSignedIn() &&
@@ -263,7 +264,7 @@ service cloud.firestore {
               'discardTop', 'drawPileCount', 'selectedSkillSlots', 'activeEffects',
               'pendingProcedurePublic', 'winnerId', 'finishReason', 'lastEffectBanner',
               'lastActionId', 'version', 'manualEndTurnMode', 'deckRecycleCount', 'lockedCards',
-              'lastPresentationEvent', 'lastReaction', 'updatedAt'
+              'lastPresentationEvent', 'lastReaction', 'lastEpidemiaChain', 'updatedAt'
             ])) ||
           // Action E: Existing room member broadcasts a lightweight non-blocking reaction
           (request.auth.uid in existing().memberUids &&

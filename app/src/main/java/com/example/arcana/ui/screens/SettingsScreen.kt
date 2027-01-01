@@ -5,9 +5,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -16,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,9 +44,14 @@ import com.example.arcana.data.ArcanaCharacter
 import com.example.arcana.data.ArcanaCharacters
 import com.example.arcana.data.GamePaceMode
 import com.example.arcana.data.GameSettings
+import com.example.arcana.data.GraphicsQuality
+import com.example.arcana.story.StoryModeHub
 import com.example.arcana.ui.components.CharacterPickerDialog
 import com.example.arcana.ui.components.CharacterPortraitBox
+import com.example.arcana.ui.components.GraphicsQualitySelectorCard
 import com.example.arcana.ui.components.SkillPreviewOverlay
+import com.example.arcana.data.SkillConfigField
+import com.example.arcana.data.SkillConfigSchema
 import com.example.arcana.data.SkillLibrary
 import com.example.arcana.data.SkillOverride
 import com.example.arcana.data.SkillSlot
@@ -122,33 +131,41 @@ fun SettingsScreen(
                     )
                 )
         ) {
-            // Section Tabs
+            // Section Tabs (scrollable so all 4 labels stay crisp and never wrap)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SettingsTabChip(
                     label = "Ritmo",
                     icon = Icons.Default.Speed,
                     selected = activeTab == 0,
-                    modifier = Modifier.weight(1f).testTag("settings_tab_timing"),
+                    modifier = Modifier.testTag("settings_tab_timing"),
                     onClick = { activeTab = 0 }
                 )
                 SettingsTabChip(
                     label = "Habilidades",
                     icon = Icons.Default.AutoAwesome,
                     selected = activeTab == 1,
-                    modifier = Modifier.weight(1.1f).testTag("settings_tab_skills"),
+                    modifier = Modifier.testTag("settings_tab_skills"),
                     onClick = { activeTab = 1 }
                 )
                 SettingsTabChip(
                     label = "Cuenta",
                     icon = Icons.Default.Person,
                     selected = activeTab == 2,
-                    modifier = Modifier.weight(1f).testTag("settings_tab_account"),
+                    modifier = Modifier.testTag("settings_tab_account"),
                     onClick = { activeTab = 2 }
+                )
+                SettingsTabChip(
+                    label = "Historia",
+                    icon = Icons.Rounded.AutoStories,
+                    selected = activeTab == 3,
+                    modifier = Modifier.testTag("settings_tab_lore"),
+                    onClick = { activeTab = 3 }
                 )
             }
 
@@ -156,6 +173,7 @@ fun SettingsScreen(
                 0 -> TimingAndAudioTab(
                     settings = settings,
                     onUpdate = { viewModel.updateGameSettings(it) },
+                    onSelectGraphicsQuality = { viewModel.setGraphicsQuality(it) },
                     onToggleMute = { viewModel.toggleMute() },
                     onToggleAnimations = { viewModel.setAnimationsEnabled(it) },
                     onMasterChange = { viewModel.setMasterVolume(it) },
@@ -169,11 +187,12 @@ fun SettingsScreen(
                     onPreview = { previewSkill = it },
                     onClearOverride = { viewModel.clearSkillOverride(it) }
                 )
-                else -> AccountProfileTab(
+                2 -> AccountProfileTab(
                     settings = settings,
                     onSaveProfile = { name, charId -> viewModel.updateAccountProfile(name, charId) },
                     onToggleFavorite = { charId -> viewModel.toggleFavoriteCharacter(charId) }
                 )
+                else -> StoryModeHub()
             }
         }
     }
@@ -260,18 +279,19 @@ private fun SettingsTabChip(
         shape = RoundedCornerShape(14.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
                 label,
                 color = contentColor,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -453,7 +473,7 @@ private fun AccountProfileTab(
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(ch.defaultName, color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                        Text(ch.category.label, color = Color(ch.category.badgeHex), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("${ch.dimension.sigilSymbol} ${ch.dimension.label} · ${ch.title}", color = ch.dimension.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     IconButton(
                                         onClick = { onToggleFavorite(ch.id) },
@@ -519,6 +539,7 @@ private fun AccountProfileTab(
 private fun TimingAndAudioTab(
     settings: GameSettings,
     onUpdate: ((GameSettings) -> GameSettings) -> Unit,
+    onSelectGraphicsQuality: (GraphicsQuality) -> Unit,
     onToggleMute: () -> Unit,
     onToggleAnimations: (Boolean) -> Unit,
     onMasterChange: (Float) -> Unit,
@@ -533,6 +554,13 @@ private fun TimingAndAudioTab(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            GraphicsQualitySelectorCard(
+                current = settings.graphicsQuality,
+                onSelect = onSelectGraphicsQuality
+            )
+        }
+
         item {
             SettingsCardHeader(
                 title = "AUDIO Y ATMÓSFERA",
@@ -658,6 +686,13 @@ private fun TimingAndAudioTab(
                         modifier = Modifier.testTag("settings_turn_vibration_switch")
                     )
                 }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ObsidianCardBorder)
+                SettingsToggleRow(
+                    title = "Vibración en eventos propios",
+                    subtitle = "Vibra solo cuando un robo, castigo, congelamiento o habilidad negativa te afecta a ti.",
+                    checked = settings.eventHapticsEnabled,
+                    testTag = "settings_event_haptics_switch"
+                ) { enabled -> onUpdate { it.copy(eventHapticsEnabled = enabled) } }
             }
         }
 
@@ -910,10 +945,13 @@ private fun SkillCustomizationTab(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val customRulesSummary = baseSlot.skillId?.let { SkillConfigSchema.summarizeOverride(it, ov) }
                         Text(
-                            "Duración: ${slot.durationLabel}" + (ov?.introMs?.let { " · Presentación: ${"%.1f".format(it / 1000f)} s" } ?: ""),
-                            color = AntiqueGold,
-                            fontSize = 11.sp
+                            customRulesSummary ?: ("Duración: ${slot.durationLabel}" + (ov?.introMs?.let { " · Presentación: ${"%.1f".format(it / 1000f)} s" } ?: "")),
+                            color = if (customRulesSummary != null) ArcaneShield else AntiqueGold,
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     IconButton(
@@ -947,12 +985,12 @@ private fun SkillEditDialog(
     onSave: (SkillOverride) -> Unit,
     onResetSkill: () -> Unit
 ) {
+    val fields = remember(slot.skillId) {
+        slot.skillId?.let { SkillConfigSchema.fieldsFor(it) }.orEmpty()
+    }
     var description by remember(slot.slotNumber) { mutableStateOf(currentOverride?.description ?: slot.description) }
     var effectSummary by remember(slot.slotNumber) { mutableStateOf(currentOverride?.effectSummary ?: slot.effectSummary) }
-    val supportsCounter = slot.skillId?.let { SkillLibrary.isCounterBased(it) } == true
-    var customTurns by remember(slot.slotNumber) {
-        mutableStateOf(currentOverride?.customDurationTurns?.toString().orEmpty())
-    }
+    var draftOverride by remember(slot.slotNumber) { mutableStateOf(currentOverride ?: SkillOverride()) }
     var introMs by remember(slot.slotNumber) { mutableFloatStateOf((currentOverride?.introMs ?: 2200L).toFloat()) }
 
     AlertDialog(
@@ -961,49 +999,178 @@ private fun SkillEditDialog(
         titleContentColor = AntiqueGoldBright,
         textContentColor = ParchmentText,
         title = {
-            Text("Personalizar: ${slot.name}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Configurar: ${slot.name}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text(
+                    "Ajusta las reglas reales de esta habilidad (o pulsa Oficial para restaurar).",
+                    color = MutedAsh,
+                    fontSize = 11.sp
+                )
+            }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = effectSummary,
-                    onValueChange = { effectSummary = it },
-                    label = { Text("Resumen corto del efecto") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AntiqueGoldBright,
-                        focusedLabelColor = AntiqueGoldBright,
-                        focusedTextColor = ParchmentText,
-                        unfocusedTextColor = ParchmentText
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 430.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (fields.isNotEmpty()) {
+                    Text(
+                        "REGLAS DE LA HABILIDAD",
+                        color = AntiqueGoldBright,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp
                     )
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Descripción") },
-                    minLines = 3,
-                    maxLines = 5,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AntiqueGoldBright,
-                        focusedLabelColor = AntiqueGoldBright,
-                        focusedTextColor = ParchmentText,
-                        unfocusedTextColor = ParchmentText
-                    )
-                )
-                AnimatedVisibility(visible = supportsCounter) {
-                    OutlinedTextField(
-                        value = customTurns,
-                        onValueChange = { txt -> customTurns = txt.filter { it.isDigit() }.take(2) },
-                        label = { Text("Duración en turnos (vacío = oficial)") },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AntiqueGoldBright,
-                            focusedLabelColor = AntiqueGoldBright,
-                            focusedTextColor = ParchmentText,
-                            unfocusedTextColor = ParchmentText
-                        )
-                    )
+                    fields.forEach { field ->
+                        when (field) {
+                            is SkillConfigField.IntField -> {
+                                val currentVal = SkillConfigSchema.readInt(draftOverride, field)
+                                val isCustom = currentVal != field.defaultValue
+                                Surface(
+                                    color = ObsidianSurface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (isCustom) ArcaneShield.copy(alpha = 0.7f) else ObsidianCardBorder
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                field.label,
+                                                color = ParchmentText,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                "$currentVal ${field.unitSuffix}".trim(),
+                                                color = if (isCustom) ArcaneShield else AntiqueGoldBright,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                        Text(field.helper, color = MutedAsh, fontSize = 11.sp)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val next = (currentVal - 1).coerceAtLeast(field.minValue)
+                                                    draftOverride = SkillConfigSchema.applyInt(
+                                                        draftOverride,
+                                                        field.key,
+                                                        next.takeIf { it != field.defaultValue }
+                                                    )
+                                                },
+                                                enabled = currentVal > field.minValue,
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag("skill_cfg_dec_${field.key.name.lowercase()}")
+                                            ) {
+                                                Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Slider(
+                                                value = currentVal.toFloat(),
+                                                onValueChange = { v ->
+                                                    val next = kotlin.math.round(v).toInt().coerceIn(field.minValue, field.maxValue)
+                                                    draftOverride = SkillConfigSchema.applyInt(
+                                                        draftOverride,
+                                                        field.key,
+                                                        next.takeIf { it != field.defaultValue }
+                                                    )
+                                                },
+                                                valueRange = field.minValue.toFloat()..field.maxValue.toFloat(),
+                                                steps = (field.maxValue - field.minValue - 1).coerceAtLeast(0),
+                                                colors = SliderDefaults.colors(
+                                                    thumbColor = if (isCustom) ArcaneShield else AntiqueGoldBright,
+                                                    activeTrackColor = if (isCustom) ArcaneShield else AntiqueGold
+                                                ),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val next = (currentVal + 1).coerceAtMost(field.maxValue)
+                                                    draftOverride = SkillConfigSchema.applyInt(
+                                                        draftOverride,
+                                                        field.key,
+                                                        next.takeIf { it != field.defaultValue }
+                                                    )
+                                                },
+                                                enabled = currentVal < field.maxValue,
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag("skill_cfg_inc_${field.key.name.lowercase()}")
+                                            ) {
+                                                Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            is SkillConfigField.BoolField -> {
+                                val checked = SkillConfigSchema.readBool(draftOverride, field)
+                                val isCustom = checked != field.defaultValue
+                                Surface(
+                                    color = ObsidianSurface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (isCustom) ArcaneShield.copy(alpha = 0.7f) else ObsidianCardBorder
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(field.label, color = ParchmentText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            Text(field.helper, color = MutedAsh, fontSize = 11.sp)
+                                        }
+                                        Switch(
+                                            checked = checked,
+                                            onCheckedChange = { next ->
+                                                draftOverride = SkillConfigSchema.applyBool(
+                                                    draftOverride,
+                                                    field.key,
+                                                    next.takeIf { it != field.defaultValue }
+                                                )
+                                            },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = ObsidianNight,
+                                                checkedTrackColor = ArcaneShield
+                                            ),
+                                            modifier = Modifier.testTag("skill_cfg_toggle_${field.key.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = ObsidianCardBorder, modifier = Modifier.padding(vertical = 2.dp))
                 }
+
+                Text(
+                    "PRESENTACIÓN Y TEXTOS",
+                    color = AntiqueGoldBright,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp
+                )
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1022,22 +1189,47 @@ private fun SkillEditDialog(
                         )
                     )
                 }
+                OutlinedTextField(
+                    value = effectSummary,
+                    onValueChange = { effectSummary = it },
+                    label = { Text("Resumen corto del efecto") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AntiqueGoldBright,
+                        focusedLabelColor = AntiqueGoldBright,
+                        focusedTextColor = ParchmentText,
+                        unfocusedTextColor = ParchmentText
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Descripción") },
+                    minLines = 2,
+                    maxLines = 4,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AntiqueGoldBright,
+                        focusedLabelColor = AntiqueGoldBright,
+                        focusedTextColor = ParchmentText,
+                        unfocusedTextColor = ParchmentText
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val turnsInt = customTurns.toIntOrNull()?.takeIf { it in 1..40 }
-                    onSave(
-                        SkillOverride(
-                            description = description.trim().takeIf { it.isNotBlank() && it != slot.description },
-                            effectSummary = effectSummary.trim().takeIf { it.isNotBlank() && it != slot.effectSummary },
-                            customDurationTurns = if (supportsCounter) turnsInt else null,
-                            introMs = introMs.toLong()
-                        )
+                    val saved = draftOverride.copy(
+                        description = description.trim().takeIf { it.isNotBlank() && it != slot.description },
+                        effectSummary = effectSummary.trim().takeIf { it.isNotBlank() && it != slot.effectSummary },
+                        introMs = introMs.toLong().takeIf { it != 2200L || currentOverride?.introMs != null }
                     )
+                    if (SkillConfigSchema.isEmpty(saved)) onResetSkill() else onSave(saved)
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold)
+                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("skill_cfg_save")
             ) {
                 Text("Guardar", color = ObsidianNight, fontWeight = FontWeight.Bold)
             }
@@ -1045,11 +1237,17 @@ private fun SkillEditDialog(
         dismissButton = {
             Row {
                 if (currentOverride != null) {
-                    TextButton(onClick = onResetSkill) {
+                    TextButton(
+                        onClick = onResetSkill,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("skill_cfg_reset")
+                    ) {
                         Text("Oficial", color = ArcaneCrimson)
                     }
                 }
-                TextButton(onClick = onDismiss) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Cancelar", color = MutedAsh)
                 }
             }

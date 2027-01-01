@@ -106,18 +106,9 @@ fun EpidemiaChainOverlay(
     onFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Strictly start at the FIRST player hit by the triggering negative effect, NEVER at casterId or ownerId!
-    val stepNodes = remember(chain.id, chain.primaryVictimId, chain.orderedVictimIds, chain.casterId, chain.ownerId) {
-        buildList {
-            if (chain.primaryVictimId != chain.casterId && chain.primaryVictimId != chain.ownerId) {
-                add(chain.primaryVictimId)
-            }
-            chain.orderedVictimIds.forEach { vid ->
-                if (vid != chain.casterId && vid != chain.ownerId && vid !in this) {
-                    add(vid)
-                }
-            }
-        }
+    // Strictly consume the single authoritative ordered list computed by the engine.
+    val stepNodes = remember(chain.id, chain.orderedStepIds, chain.primaryVictimId, chain.orderedVictimIds, chain.casterId, chain.ownerId) {
+        chain.authoritativeSteps()
     }
     val totalSteps = stepNodes.size.coerceAtLeast(1)
     val totalSegments = (stepNodes.size - 1).coerceAtLeast(0)
@@ -343,7 +334,12 @@ fun EpidemiaChainOverlay(
                                         .border(if (idx == currentActiveIdx && p < 0.84f) 2.2.dp else 1.4.dp, ringColor, CircleShape)
                                         .graphicsLayer { alpha = if (reached) 1f else 0.45f }
                                 ) {
-                                    TavernMiniAvatar(relSeatIndex = seatIdx, size = 24.dp, highlighted = reached)
+                                    TavernMiniAvatar(
+                                        relSeatIndex = seatIdx,
+                                        size = 24.dp,
+                                        highlighted = reached,
+                                        characterId = players.getOrNull(seatIdx)?.characterId
+                                    )
                                 }
                                 Text(
                                     text = if (blocked) "Domo" else pName.take(6),
@@ -397,6 +393,7 @@ fun DedicatedSkillArchetypeOverlay(
         SkillAnimationArchetype.UNO_RACE -> Color(0xFFFFE066)
         SkillAnimationArchetype.BID_RING -> Color(0xFFFFB74D)
         SkillAnimationArchetype.EQUILIBRIUM -> Color(0xFFEBD287)
+        SkillAnimationArchetype.SACRIFICE_PACT -> Color(0xFFFF4F68)
         else -> theme.primary
     }
 
@@ -499,6 +496,30 @@ fun DedicatedSkillArchetypeOverlay(
                     drawCircle(accent, radius = 16f, center = right)
                     drawLine(AntiqueGoldBright, Offset(cx, cy - baseR * 0.55f), Offset(cx, cy + baseR * 0.55f), strokeWidth = 5f)
                 }
+                SkillAnimationArchetype.SACRIFICE_PACT -> {
+                    for (ring in 0..2) {
+                        val rp = ((p * 1.15f + ring * 0.28f) % 1f)
+                        drawCircle(
+                            color = accent.copy(alpha = (1f - rp) * 0.72f),
+                            radius = size.minDimension * (0.14f + rp * 0.42f),
+                            center = center,
+                            style = Stroke(width = 3.5f)
+                        )
+                    }
+                    val rays = 6
+                    for (i in 0 until rays) {
+                        val a = i * (2f * Math.PI.toFloat() / rays) - Math.PI.toFloat() / 2f
+                        val inner = size.minDimension * 0.14f
+                        val outer = size.minDimension * (0.24f + 0.28f * p)
+                        drawLine(
+                            color = if (i % 2 == 0) accent.copy(alpha = 0.8f * (1f - p * 0.35f)) else AntiqueGoldBright.copy(alpha = 0.75f * (1f - p * 0.4f)),
+                            start = Offset(center.x + cos(a) * inner, center.y + sin(a) * inner),
+                            end = Offset(center.x + cos(a) * outer, center.y + sin(a) * outer),
+                            strokeWidth = 3f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
                 else -> {
                     // Clean dynamic geometric sigil rings specific to the skill's accent color
                     val rot = if (reducedMotion) 0f else p * 120f
@@ -530,46 +551,59 @@ fun DedicatedSkillArchetypeOverlay(
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.8.dp, accent)
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = spec.displayTitle,
-                        color = AntiqueGoldBright,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.2.sp,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = buildString {
+                val titleSize = when {
+                    spec.displayTitle.length >= 22 -> 12.sp
+                    spec.displayTitle.length >= 16 -> 13.5.sp
+                    else -> 15.sp
+                }
+                val summaryLine = remember(presentation.activatorName, presentation.targetName, presentation.skillId) {
+                    when (presentation.skillId) {
+                        SkillId.EPIDEMIA -> "${presentation.activatorName} inmune · Propaga +2 y Pierde Turno"
+                        SkillId.SACRIFICIO -> "${presentation.activatorName} entrega turnos · Rivales roban 2/4/6"
+                        SkillId.DOMO_IMPENETRABLE -> "Protección exclusiva · 6 turnos"
+                        else -> buildString {
                             append(presentation.activatorName)
                             if (!presentation.targetName.isNullOrBlank()) {
                                 append(" → ${presentation.targetName}")
                             }
-                        },
-                        color = ParchmentText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = spec.displayTitle,
+                        color = AntiqueGoldBright,
+                        fontSize = titleSize,
+                        lineHeight = titleSize * 1.15f,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = if (spec.displayTitle.length >= 18) 0.7.sp else 1.2.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (presentation.skillId == SkillId.EPIDEMIA) {
-                        Text(
-                            text = "${presentation.activatorName} inmune · Propaga +2 y Pierde Turno",
-                            color = Color(0xFFD8FF9A),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    } else if (presentation.skillId == SkillId.DOMO_IMPENETRABLE) {
-                        Text(
-                            text = "Protección exclusiva · 6 turnos",
-                            color = Color(0xFFB3F3FF),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Text(
+                        text = summaryLine,
+                        color = when (presentation.skillId) {
+                            SkillId.EPIDEMIA -> Color(0xFFD8FF9A)
+                            SkillId.SACRIFICIO -> Color(0xFFFFA3B0)
+                            SkillId.DOMO_IMPENETRABLE -> Color(0xFFB3F3FF)
+                            else -> ParchmentText
+                        },
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.graphicsLayer {
+                            val t = ((progressProvider() - 0.12f) / 0.18f).coerceIn(0f, 1f)
+                            alpha = t
+                            translationY = (1f - t) * 8f
+                        }
+                    )
                 }
             }
         }

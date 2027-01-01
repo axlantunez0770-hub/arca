@@ -131,17 +131,60 @@ class ArcanaBotLifecycleAndRouletteTest {
         assertEquals(2, state.pendingProcedure!!.currentChamber)
         assertEquals("p2", state.pendingProcedure!!.rouletteShooterId)
 
-        // Chamber 2 (loaded bullet!): p2 takes EXACTLY +6 cards and revealReady becomes true
+        // Chamber 2 (loaded bullet!): p2 takes EXACTLY +8 cards and revealReady becomes true
         val p2Before = state.players.first { it.id == "p2" }.hand.size
         state = ArcanaGameEngine.fireRoulette(state, "p2")
         val finalProc = state.pendingProcedure!!
         assertTrue(finalProc.revealReady)
         assertEquals(listOf("p2"), finalProc.penalizedPlayerIds)
-        assertEquals(p2Before + 6, state.players.first { it.id == "p2" }.hand.size)
+        assertEquals(p2Before + 8, state.players.first { it.id == "p2" }.hand.size)
         assertTrue(DeckFactory.verifyInventory(state).isValid)
 
         // Attempting to fire again after closing MUST be a strict no-op (no double penalty!)
         val afterExtra = ArcanaGameEngine.fireRoulette(state, "p2")
-        assertEquals(p2Before + 6, afterExtra.players.first { it.id == "p2" }.hand.size)
+        assertEquals(p2Before + 8, afterExtra.players.first { it.id == "p2" }.hand.size)
+    }
+
+    @Test
+    fun botActivatedRouletteHandsTurnCleanlyToHumanAndHandlesMissingShooterId() {
+        val players = listOf(
+            Player("bot1", "Bot Activador", PlayerType.BOT, BotDifficulty.EXPERTO),
+            Player("hum1", "Jugador", PlayerType.HUMAN),
+            Player("bot2", "Bot Dos", PlayerType.BOT, BotDifficulty.MEDIO)
+        )
+        val base = ArcanaGameEngine.startNewGame(players, default16Skills, 0, TurnDirection.CLOCKWISE, random = Random(7))
+        val proc = PendingProcedure(
+            id = "rr_bot_start",
+            type = PendingProcedureType.RULETA_RUSA,
+            activatorPlayerId = "bot1",
+            skillSlotNumber = 12,
+            skillName = "Ruleta Rusa",
+            step = 0,
+            currentResponderId = "bot1",
+            currentChamber = 0,
+            bulletChamber = 3
+        )
+        var state = base.copy(phase = GamePhase.PROCEDURE_PAUSED, pendingProcedure = proc)
+
+        // Bot configures roulette (step 0 -> step 1)
+        state = ArcanaBotEngine.resolveBotProcedureStep(state)
+        val afterCfg = state.pendingProcedure!!
+        assertEquals(1, afterCfg.step)
+        assertNotNull(afterCfg.rouletteShooterId)
+        assertEquals(afterCfg.rouletteShooterId, afterCfg.currentResponderId)
+        assertFalse(afterCfg.rouletteParticipantIds.contains("bot1"))
+
+        // Even if rouletteShooterId were ever null while currentResponderId is hum1, firing succeeds cleanly
+        val forcedHuman = state.copy(
+            pendingProcedure = afterCfg.copy(
+                rouletteParticipantIds = listOf("hum1", "bot2"),
+                rouletteShooterId = null,
+                currentResponderId = "hum1"
+            )
+        )
+        val afterHumanShot = ArcanaGameEngine.fireRoulette(forcedHuman, "hum1")
+        assertEquals(1, afterHumanShot.pendingProcedure!!.currentChamber)
+        assertEquals("bot2", afterHumanShot.pendingProcedure!!.rouletteShooterId)
+        assertEquals("bot2", afterHumanShot.pendingProcedure!!.currentResponderId)
     }
 }

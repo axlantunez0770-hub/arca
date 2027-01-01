@@ -26,7 +26,8 @@ enum class SkillAnimationArchetype {
     LAST_LIE,
     UNO_RACE,
     BID_RING,
-    EQUILIBRIUM
+    EQUILIBRIUM,
+    SACRIFICE_PACT
 }
 
 data class SkillAnimationSpec(
@@ -101,27 +102,27 @@ object SkillAnimationRegistry {
             skillId = SkillId.DIVIDE_Y_VENCERAS,
             displayTitle = "DIVIDE Y VENCERÁS",
             archetype = SkillAnimationArchetype.DECK_DIVIDE,
-            startPhase = "Foco central de reparto",
-            participantsRule = "Activador + rival",
-            mainAnimationKey = "DivideYVencerasShowcaseOverlay",
-            secondaryEffects = "División simétrica en 2 pilas doradas",
+            startPhase = "Arena de Polvo bajo los mazos centrales",
+            participantsRule = "Activador (visible para todos)",
+            mainAnimationKey = "DivideYVencerasArenaOverlay",
+            secondaryEffects = "Selección boca abajo en vivo y desintegración diagonal al vórtice",
             soundCueKey = "playGenericSkillPresentation(DIVIDE)",
-            recommendedDurationMs = 2200L,
-            transitionMode = "Bifurcación suave",
-            endPhase = "Cierre y retorno a mesa",
-            hudUpdate = "Manos niveladas",
-            playbackPolicy = AnimationPlaybackState.DECORATIVE
+            recommendedDurationMs = 2900L,
+            transitionMode = "Erosión progresiva escalonada",
+            endPhase = "Disipación sobre el tapete de la mesa",
+            hudUpdate = "Mazo de robo actualizado",
+            playbackPolicy = AnimationPlaybackState.BLOCKING
         ),
         SkillAnimationSpec(
             skillId = SkillId.OJO_DE_SENU,
-            displayTitle = "OJO DE SENU",
+            displayTitle = "OJO DE SENÚ",
             archetype = SkillAnimationArchetype.EAGLE_SCOUT,
-            startPhase = "Aparición de Senu sobre el activador",
+            startPhase = "Invocación mágica de Senú con sello rúnico",
             participantsRule = "Activador + rival objetivo",
-            mainAnimationKey = "OjoDeSenuEagleOverlay",
-            secondaryEffects = "Vuelo rasante, garras con dorsos ocultos y sombra proyectada",
+            mainAnimationKey = "OjoDeSenuCinematicOverlay",
+            secondaryEffects = "Extracción escalonada boca abajo, portal lateral, regreso opuesto y entrega",
             soundCueKey = "playEagleAppear/WingWhoosh/RaptorCall/Grab/Deliver",
-            recommendedDurationMs = 3000L,
+            recommendedDurationMs = 3200L,
             transitionMode = "Planeo dinámico entre asientos",
             endPhase = "Entrega al activador y despegue",
             hudUpdate = "Conteos de mano sin filtrar cartas ajenas",
@@ -161,16 +162,16 @@ object SkillAnimationRegistry {
             skillId = SkillId.COLOR_PROHIBIDO,
             displayTitle = "COLOR PROHIBIDO",
             archetype = SkillAnimationArchetype.COLOR_BAN,
-            startPhase = "Foco cálido radiante sobre cartas vivas",
-            participantsRule = "Global (toda la mesa)",
-            mainAnimationKey = "ColorProhibidoShowcaseOverlay",
-            secondaryEffects = "Onda dorada, partículas y sello luminoso «SELLADO»",
-            soundCueKey = "playGenericSkillPresentation(COLOR_PROHIBIDO)",
-            recommendedDurationMs = 2400L,
-            transitionMode = "Expansión radial luminosa",
-            endPhase = "Insignia de color sellado",
-            hudUpdate = "Chip de color prohibido en barra superior",
-            playbackPolicy = AnimationPlaybackState.DECORATIVE
+            startPhase = "Invocación rúnica oscura en el centro de la mesa",
+            participantsRule = "Global (todos los jugadores)",
+            mainAnimationKey = "ColorProhibidoCinematicOverlay",
+            secondaryEffects = "Círculo rúnico, núcleo cromático, sello forjado, onda elíptica y sello persistente",
+            soundCueKey = "playForbiddenStart..playForbiddenFade (10 cues)",
+            recommendedDurationMs = 3200L,
+            transitionMode = "5 fases continuas con contracción final",
+            endPhase = "Grabado rúnico sutil bajo los mazos centrales",
+            hudUpdate = "Auras discretas en cartas afectadas según reglas",
+            playbackPolicy = AnimationPlaybackState.BLOCKING
         ),
         SkillAnimationSpec(
             skillId = SkillId.MEZCLA_IMPERFECTA,
@@ -206,7 +207,7 @@ object SkillAnimationRegistry {
             skillId = SkillId.RULETA_RUSA,
             displayTitle = "RULETA RUSA",
             archetype = SkillAnimationArchetype.ROULETTE,
-            startPhase = "Tambor de 8 recámaras sin revelar bala",
+            startPhase = "Tambor de 6 recámaras sin revelar bala",
             participantsRule = "Participantes seleccionados (activador excluido)",
             mainAnimationKey = "RuletaRusaCinematicOverlay",
             secondaryEffects = "Giro, suspenso, cañón orientado y disparo/alivio",
@@ -214,7 +215,7 @@ object SkillAnimationRegistry {
             recommendedDurationMs = 3000L,
             transitionMode = "Enfoque cinematográfico de 6 fases",
             endPhase = "Cierre y transición a mesa",
-            hudUpdate = "+6 cartas reales solo si hubo impacto",
+            hudUpdate = "+8 cartas reales solo si hubo impacto",
             playbackPolicy = AnimationPlaybackState.BLOCKING
         ),
         SkillAnimationSpec(
@@ -395,6 +396,21 @@ object SkillAnimationRegistry {
             transitionMode = "Transmisión secuencial por asiento real",
             endPhase = "Resumen de afectados y portador inmune",
             hudUpdate = "Marca de Epidemia (10 turnos) y efectos en cadena",
+            playbackPolicy = AnimationPlaybackState.BLOCKING
+        ),
+        SkillAnimationSpec(
+            skillId = SkillId.SACRIFICIO,
+            displayTitle = "SACRIFICIO",
+            archetype = SkillAnimationArchetype.SACRIFICE_PACT,
+            startPhase = "El activador entrega 1, 2 o 3 próximos turnos en el altar",
+            participantsRule = "Activador (pierde turnos, inmune no aplica) + todos los rivales en orden de mesa",
+            mainAnimationKey = "SacrificePactShowcaseOverlay",
+            secondaryEffects = "Onda carmesí de condena y reloj de arena fracturado",
+            soundCueKey = "playGenericSkillPresentation(SACRIFICIO)",
+            recommendedDurationMs = 2400L,
+            transitionMode = "Entrega secuencial de cartas completas por rival",
+            endPhase = "Coste de turnos registrado y castigo aplicado",
+            hudUpdate = "Turnos sacrificados en indicador del activador",
             playbackPolicy = AnimationPlaybackState.BLOCKING
         )
     ).associateBy { it.skillId }

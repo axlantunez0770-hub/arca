@@ -12,6 +12,13 @@ import com.example.R
 import com.example.arcana.data.AudioSettings
 import com.example.arcana.data.SkillId
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+
 enum class ArcanaSfx {
     SHUFFLE,
     DEAL,
@@ -33,28 +40,88 @@ enum class ArcanaSfx {
     ROULETTE_CLICK,
     ROULETTE_SPIN,
     ROULETTE_BANG,
-    VICTORY
+    VICTORY,
+    // Unified dark-fantasy renewal cues
+    CANCEL,
+    TURN_PASS,
+    DEFEAT,
+    SHIELD_BLOCK,
+    UI_TAP
 }
 
 /**
- * Motor de audio real basado en SoundPool.
- * Precarga 21 archivos de audio reales CC0 1.0 Public Domain descargados de OpenGameArt
- * (Kenney Casino Audio, Kenney Interface Sounds, RPG Sound Pack y CompleteTask).
- * Controla volumen independiente, silencio y evita saturación por sonidos repetidos.
+ * Política pura de mezcla, enfriamiento y jerarquía sonora (testeable en JVM sin Context).
+ */
+object ArcanaAudioPolicy {
+    fun minGapMs(sfx: ArcanaSfx): Long = when (sfx) {
+        ArcanaSfx.DEAL -> 65L
+        ArcanaSfx.UI_TAP -> 90L
+        ArcanaSfx.SKILL_ACTIVATE -> 650L
+        ArcanaSfx.SHUFFLE -> 800L
+        ArcanaSfx.ROULETTE_BANG -> 500L
+        ArcanaSfx.TURN_PASS -> 260L
+        ArcanaSfx.SHIELD_BLOCK -> 220L
+        ArcanaSfx.VICTORY, ArcanaSfx.DEFEAT -> 1200L
+        else -> 110L
+    }
+
+    fun gainMultiplier(sfx: ArcanaSfx): Float = when (sfx) {
+        ArcanaSfx.SELECT -> 0.44f
+        ArcanaSfx.UI_TAP -> 0.40f
+        ArcanaSfx.TURN_PASS -> 0.52f
+        ArcanaSfx.CANCEL -> 0.62f
+        ArcanaSfx.VICTORY, ArcanaSfx.DEFEAT, ArcanaSfx.ROULETTE_BANG, ArcanaSfx.SKILL_ACTIVATE -> 0.96f
+        ArcanaSfx.SHIELD_BLOCK -> 0.88f
+        else -> 0.84f
+    }
+
+    fun effectiveSfxVolume(settings: AudioSettings, sfx: ArcanaSfx): Float {
+        val master = settings.masterVolume.coerceIn(0f, 1f)
+        val sfxVol = settings.sfxVolume.coerceIn(0f, 1f)
+        if (settings.muted || master <= 0.01f || sfxVol <= 0.01f) return 0f
+        return (master * sfxVol * gainMultiplier(sfx)).coerceIn(0f, 1f)
+    }
+
+    fun effectiveAmbientVolume(settings: AudioSettings): Float {
+        val master = settings.masterVolume.coerceIn(0f, 1f)
+        val musicVol = settings.musicVolume.coerceIn(0f, 1f)
+        if (settings.muted || master <= 0.01f || musicVol <= 0.01f) return 0f
+        return (master * musicVol * 0.24f).coerceIn(0f, 0.35f)
+    }
+}
+
+/**
+ * Motor de audio renovado de ARCANA:
+ * - SoundPool de 10 canales para evitar recortes durante jugadas rápidas o castigos en cadena.
+ * - Precarga y disparo de MediaPlayer (MP3 largos) en `Dispatchers.IO` para CERO bloqueos en el hilo UI.
+ * - Variación orgánica de tono/timbre en acciones repetidas (barajar, robar, jugar, clic).
+ * - Cobertura completa de fantasía oscura vía `ArcanaSkillAudio` (cancelación, cambio de turno, derrota,
+ *   bloqueo de escudo, UI y ambiente sutil de taberna controlado por `musicVolume`).
+ * - Respeta silencio, volumen maestro, volumen SFX y volumen de música de forma independiente.
  */
 class ArcanaAudio(context: Context) {
 
     private val appContext = context.applicationContext
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val soundPool: SoundPool
-    private val soundMap = mutableMapOf<ArcanaSfx, Int>()
-    private val mediaPlayers = mutableMapOf<ArcanaSfx, MediaPlayer>()
-    private val lastPlayedMs = mutableMapOf<ArcanaSfx, Long>()
+    private val soundMap = ConcurrentHashMap<ArcanaSfx, Int>()
+    private val mediaPlayers = ConcurrentHashMap<ArcanaSfx, MediaPlayer>()
+    private val lastPlayedMs = ConcurrentHashMap<ArcanaSfx, Long>()
+
+    @Volatile
     private var lastAnySoundMs = 0L
 
     @Volatile
-    var settings: AudioSettings = AudioSettings()
+    private var released = false
 
-    /** Estándar de audio temático sincronizado para animaciones de habilidades y ruedas de color. */
+    @Volatile
+    var settings: AudioSettings = AudioSettings()
+        set(value) {
+            field = value
+            syncAmbient()
+        }
+
+    /** Estándar de audio temático sincronizado para habilidades, ambiente y nuevos cues de fantasía oscura. */
     val skillAudio = ArcanaSkillAudio { settings }
 
     private val vibrator: Vibrator? = run {
@@ -72,11 +139,11 @@ class ArcanaAudio(context: Context) {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         soundPool = SoundPool.Builder()
-            .setMaxStreams(4)
+            .setMaxStreams(10)
             .setAudioAttributes(attrs)
             .build()
 
-        // Preload real audio assets from res/raw/ (short crisp effects in SoundPool)
+        // Short crisp foley loaded asynchronously by SoundPool (zero main-thread blocking)
         soundMap[ArcanaSfx.DEAL] = soundPool.load(appContext, R.raw.sfx_card_deal, 1)
         soundMap[ArcanaSfx.DRAW] = soundPool.load(appContext, R.raw.sfx_card_draw, 1)
         soundMap[ArcanaSfx.PLAY_CARD] = soundPool.load(appContext, R.raw.sfx_card_play, 1)
@@ -96,13 +163,16 @@ class ArcanaAudio(context: Context) {
         soundMap[ArcanaSfx.ROULETTE_SPIN] = soundPool.load(appContext, R.raw.sfx_roulette_spin, 1)
         soundMap[ArcanaSfx.VICTORY] = soundPool.load(appContext, R.raw.sfx_victory, 1)
 
-        // Preload user's custom high-fidelity MP3s via MediaPlayer so full duration plays cleanly
-        preloadMediaPlayer(ArcanaSfx.SKILL_ACTIVATE, R.raw.sfx_skill_activate)
-        preloadMediaPlayer(ArcanaSfx.SHUFFLE, R.raw.sfx_card_shuffle)
-        preloadMediaPlayer(ArcanaSfx.ROULETTE_BANG, R.raw.sfx_roulette_bang)
+        // Preload heavy MP3 assets strictly on Dispatchers.IO so startup & turns never stall
+        ioScope.launch {
+            preloadMediaPlayer(ArcanaSfx.SKILL_ACTIVATE, R.raw.sfx_skill_activate)
+            preloadMediaPlayer(ArcanaSfx.SHUFFLE, R.raw.sfx_card_shuffle)
+            preloadMediaPlayer(ArcanaSfx.ROULETTE_BANG, R.raw.sfx_roulette_bang)
+        }
     }
 
     private fun preloadMediaPlayer(sfx: ArcanaSfx, resId: Int) {
+        if (released) return
         var player: MediaPlayer? = null
         runCatching {
             val afd = appContext.resources.openRawResourceFd(resId) ?: return
@@ -117,7 +187,11 @@ class ArcanaAudio(context: Context) {
                 )
                 mp.setDataSource(it.fileDescriptor, it.startOffset, it.length)
                 mp.prepare()
-                mediaPlayers[sfx] = mp
+                if (released) {
+                    runCatching { mp.release() }
+                } else {
+                    mediaPlayers[sfx] = mp
+                }
             }
         }.onFailure {
             runCatching { player?.release() }
@@ -125,44 +199,65 @@ class ArcanaAudio(context: Context) {
     }
 
     fun play(sfx: ArcanaSfx) {
-        val effectiveMaster = settings.masterVolume.coerceIn(0f, 1f)
-        if (settings.muted || settings.sfxVolume <= 0.01f || effectiveMaster <= 0.01f) return
+        if (released) return
+        val vol = ArcanaAudioPolicy.effectiveSfxVolume(settings, sfx)
+        if (vol <= 0f) return
         val now = System.currentTimeMillis()
-        // Reserve audio for meaningful actions; throttle rapid repeats & dedupe skill cue
-        val minGap = when (sfx) {
-            ArcanaSfx.DEAL -> 65L
-            ArcanaSfx.SKILL_ACTIVATE -> 650L
-            ArcanaSfx.SHUFFLE -> 800L
-            ArcanaSfx.ROULETTE_BANG -> 500L
-            else -> 110L
-        }
-        if (now - (lastPlayedMs[sfx] ?: 0L) < minGap) return
-        if (sfx == ArcanaSfx.SELECT && now - lastAnySoundMs < 130L) return
+        val minGap = ArcanaAudioPolicy.minGapMs(sfx)
+        val prev = lastPlayedMs[sfx] ?: 0L
+        if (now - prev < minGap) return
+        if ((sfx == ArcanaSfx.SELECT || sfx == ArcanaSfx.UI_TAP) && now - lastAnySoundMs < 95L) return
+        lastPlayedMs[sfx] = now
+        lastAnySoundMs = now
 
-        val baseVol = settings.sfxVolume.coerceIn(0f, 1f) * effectiveMaster
-        val vol = when (sfx) {
-            ArcanaSfx.SELECT -> (baseVol * 0.45f).coerceIn(0f, 1f)
-            ArcanaSfx.VICTORY, ArcanaSfx.ROULETTE_BANG, ArcanaSfx.SKILL_ACTIVATE -> baseVol
-            else -> (baseVol * 0.85f).coerceIn(0f, 1f)
+        when (sfx) {
+            ArcanaSfx.CANCEL -> {
+                skillAudio.playCancelCue()
+                vibrate(14L)
+                return
+            }
+            ArcanaSfx.TURN_PASS -> {
+                skillAudio.playTurnPassCue()
+                return
+            }
+            ArcanaSfx.DEFEAT -> {
+                skillAudio.playDefeatCue()
+                vibrate(70L)
+                return
+            }
+            ArcanaSfx.SHIELD_BLOCK -> {
+                skillAudio.playShieldBlockCue()
+                vibrate(32L)
+                return
+            }
+            ArcanaSfx.UI_TAP -> {
+                skillAudio.playUiTapCue()
+                return
+            }
+            else -> Unit
         }
 
         val mp = mediaPlayers[sfx]
         if (mp != null) {
-            lastPlayedMs[sfx] = now
-            lastAnySoundMs = now
-            runCatching {
-                if (mp.isPlaying) mp.pause()
-                mp.seekTo(0)
-                mp.setVolume(vol, vol)
-                mp.start()
+            ioScope.launch {
+                if (released) return@launch
+                runCatching {
+                    synchronized(mp) {
+                        if (mp.isPlaying) mp.pause()
+                        mp.seekTo(0)
+                        mp.setVolume(vol, vol)
+                        mp.start()
+                    }
+                }
             }
         } else {
             val sampleId = soundMap[sfx] ?: return
             if (sampleId == 0) return
-            lastPlayedMs[sfx] = now
-            lastAnySoundMs = now
             val pitchJitter = when (sfx) {
-                ArcanaSfx.DEAL, ArcanaSfx.DRAW, ArcanaSfx.PLAY_CARD -> 0.96f + (Math.random().toFloat() * 0.08f)
+                ArcanaSfx.DEAL, ArcanaSfx.DRAW, ArcanaSfx.PLAY_CARD, ArcanaSfx.TABLE_HIT, ArcanaSfx.DISCARD ->
+                    0.94f + (Math.random().toFloat() * 0.12f)
+                ArcanaSfx.SELECT, ArcanaSfx.CONFIRM ->
+                    0.97f + (Math.random().toFloat() * 0.06f)
                 else -> 1.0f
             }
             soundPool.play(sampleId, vol, vol, 1, 0, pitchJitter)
@@ -176,6 +271,16 @@ class ArcanaAudio(context: Context) {
         }
     }
 
+    fun syncAmbient() {
+        if (released) return
+        val ambVol = ArcanaAudioPolicy.effectiveAmbientVolume(settings)
+        if (ambVol <= 0.005f) {
+            skillAudio.stopAmbient()
+        } else {
+            skillAudio.startAmbient(ambVol)
+        }
+    }
+
     fun sfxForSkill(skillId: SkillId): ArcanaSfx = when (skillId) {
         SkillId.DOMO_IMPENETRABLE -> ArcanaSfx.DOME_SHIELD
         SkillId.ROTACION_DE_MAZOS, SkillId.EQUILIBRIO_PERFECTO -> ArcanaSfx.REVERSE
@@ -184,7 +289,7 @@ class ArcanaAudio(context: Context) {
         SkillId.RULETA_RUSA -> ArcanaSfx.ROULETTE_SPIN
         SkillId.BAJO_CERO, SkillId.MALA_FORTUNA, SkillId.MALDICION_DEL_MENDIGO,
         SkillId.GOLPE_EN_CADENA, SkillId.EL_ULTIMO, SkillId.MALA_SELECCION,
-        SkillId.CADENAS_PERPETUAS, SkillId.EPIDEMIA -> ArcanaSfx.PENALTY
+        SkillId.CADENAS_PERPETUAS, SkillId.EPIDEMIA, SkillId.SACRIFICIO -> ArcanaSfx.PENALTY
         SkillId.OJO_DE_SENU, SkillId.LA_ULTIMA_MENTIRA -> ArcanaSfx.SKILL_REVEAL
         else -> ArcanaSfx.SKILL_ACTIVATE
     }
@@ -192,40 +297,75 @@ class ArcanaAudio(context: Context) {
     fun stopAllSfx() {
         runCatching { soundPool.autoPause() }
         skillAudio.stopAll()
-        mediaPlayers.values.forEach { mp ->
-            runCatching {
-                if (mp.isPlaying) {
-                    mp.pause()
-                    mp.seekTo(0)
+        ioScope.launch {
+            mediaPlayers.values.forEach { mp ->
+                runCatching {
+                    synchronized(mp) {
+                        if (mp.isPlaying) {
+                            mp.pause()
+                            mp.seekTo(0)
+                        }
+                    }
                 }
             }
         }
     }
 
     fun release() {
-        stopAllSfx()
+        released = true
+        runCatching { soundPool.autoPause() }
         skillAudio.release()
         runCatching { soundPool.release() }
-        mediaPlayers.values.forEach { runCatching { it.release() } }
+        mediaPlayers.values.forEach { mp ->
+            runCatching {
+                synchronized(mp) {
+                    if (mp.isPlaying) mp.stop()
+                    mp.release()
+                }
+            }
+        }
         mediaPlayers.clear()
+        ioScope.cancel()
     }
 
-    fun vibrateTurnReminder() {
+    private val hapticDedup = HapticEventDeduplicator()
+
+    fun hasVibratorSupport(): Boolean = runCatching { vibrator?.hasVibrator() == true }.getOrDefault(false)
+
+    fun vibrateEvent(event: ArcanaHapticEvent, eventKey: String? = null) {
+        if (eventKey != null && !hapticDedup.shouldEmit(eventKey)) return
         runCatching {
             val v = vibrator ?: return
             if (!v.hasVibrator()) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                v.vibrate(VibrationEffect.createOneShot(45L, 95))
+                val effect = if (event.timingsMs.size <= 2) {
+                    VibrationEffect.createOneShot(
+                        event.timingsMs.last().coerceIn(20L, 120L),
+                        event.amplitudes.last().coerceIn(1, 255)
+                    )
+                } else {
+                    VibrationEffect.createWaveform(event.timingsMs, event.amplitudes, -1)
+                }
+                v.vibrate(effect)
             } else {
                 @Suppress("DEPRECATION")
-                v.vibrate(45L)
+                if (event.timingsMs.size <= 2) {
+                    v.vibrate(event.timingsMs.last().coerceIn(20L, 120L))
+                } else {
+                    v.vibrate(event.timingsMs, -1)
+                }
             }
         }
+    }
+
+    fun vibrateTurnReminder() {
+        vibrateEvent(ArcanaHapticEvent.TURN_REMINDER)
     }
 
     private fun vibrate(ms: Long) {
         runCatching {
             val v = vibrator ?: return
+            if (!v.hasVibrator()) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
             } else {

@@ -826,11 +826,12 @@ private fun ToolSkillProcedureDialog(
     var penalty by remember {
         mutableIntStateOf(
             when (proc.type) {
-                PendingProcedureType.RULETA_RUSA -> 6
+                PendingProcedureType.RULETA_RUSA -> 8
                 PendingProcedureType.EL_ULTIMO -> 5
-                PendingProcedureType.LA_ULTIMA_MENTIRA -> 8
+                PendingProcedureType.LA_ULTIMA_MENTIRA -> 10
                 PendingProcedureType.MALA_SELECCION -> 4
                 PendingProcedureType.JUICIO_FINAL -> 4
+                PendingProcedureType.SACRIFICIO -> 1
                 else -> 3
             }
         )
@@ -883,7 +884,8 @@ private fun ToolSkillProcedureDialog(
                 val needsTarget = proc.type !in listOf(
                     PendingProcedureType.COLOR_PROHIBIDO,
                     PendingProcedureType.ROTACION_DE_MAZOS,
-                    PendingProcedureType.DIVIDE_Y_VENCERAS
+                    PendingProcedureType.DIVIDE_Y_VENCERAS,
+                    PendingProcedureType.SACRIFICIO
                 )
                 if (needsTarget) {
                     Text("Jugador afectado / objetivo:", color = AntiqueGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -963,6 +965,43 @@ private fun ToolSkillProcedureDialog(
                     }
                 }
 
+                // Sacrificio: choose 1, 2 or 3 sacrificed turns (not cards!)
+                if (proc.type == PendingProcedureType.SACRIFICIO) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Turnos a sacrificar (no son cartas):",
+                            color = AntiqueGoldBright,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf(1, 2, 3).forEach { t ->
+                                val selected = penalty == t
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { penalty = t },
+                                    label = {
+                                        Text(
+                                            text = "$t turno${if (t == 1) "" else "s"} (+${t * 2})",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("tool_sacrificio_turns_$t")
+                                )
+                            }
+                        }
+                        Text(
+                            text = "$activatorName pierde $penalty próximo(s) turno(s) (Domo no bloquea su coste). Cada rival sin Domo roba ${penalty * 2} carta(s) en orden real de mesa.",
+                            color = MutedAsh,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -979,7 +1018,11 @@ private fun ToolSkillProcedureDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Confirmación: $activatorName${if (needsTarget && targetName != null) " → $targetName" else ""}",
+                        text = if (proc.type == PendingProcedureType.SACRIFICIO) {
+                            "Confirmación: $activatorName sacrifica $penalty turno(s) → rivales +${penalty * 2} c/u"
+                        } else {
+                            "Confirmación: $activatorName${if (needsTarget && targetName != null) " → $targetName" else ""}"
+                        },
                         color = AntiqueGoldBright,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,

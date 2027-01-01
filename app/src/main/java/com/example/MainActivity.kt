@@ -16,12 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.example.arcana.ui.components.LocalGraphicsQuality
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.arcana.AppDestination
@@ -53,6 +55,7 @@ class MainActivity : ComponentActivity() {
                     viewModel.goBack()
                 }
 
+                CompositionLocalProvider(LocalGraphicsQuality provides uiState.gameSettings.graphicsQuality) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     AnimatedContent(
                         targetState = uiState.destination,
@@ -88,6 +91,7 @@ class MainActivity : ComponentActivity() {
                             actionColor = AntiqueGoldBright
                         )
                     }
+                }
                 }
             }
         }

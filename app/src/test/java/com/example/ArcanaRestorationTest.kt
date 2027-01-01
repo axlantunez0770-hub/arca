@@ -183,9 +183,9 @@ class ArcanaRestorationTest {
     // -----------------------------------------------------------------
 
     @Test
-    fun skillAnimationRegistryCoversAll23ImplementedSkills() {
+    fun skillAnimationRegistryCoversAll24ImplementedSkills() {
         val specs = SkillAnimationRegistry.allSpecs()
-        assertEquals(23, SkillId.entries.size)
+        assertEquals(24, SkillId.entries.size)
         assertEquals(SkillId.entries.size, specs.size)
         specs.forEach { spec ->
             assertTrue("Título vacío en ${spec.skillId}", spec.displayTitle.isNotBlank())

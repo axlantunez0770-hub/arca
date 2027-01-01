@@ -77,7 +77,8 @@ enum class SkillId(val slotNumber: Int) {
     MALA_FORTUNA(20),
     CADENAS_PERPETUAS(21),
     EQUILIBRIO_PERFECTO(22),
-    EPIDEMIA(23);
+    EPIDEMIA(23),
+    SACRIFICIO(24);
 
     companion object {
         fun fromSlot(slot: Int): SkillId? = entries.firstOrNull { it.slotNumber == slot }
@@ -264,7 +265,39 @@ data class EpidemiaChainEvent(
     val primaryVictimId: String,
     val orderedVictimIds: List<String>,
     val blockedVictimIds: List<String> = emptyList(),
-    val issuedAtMs: Long = System.currentTimeMillis()
+    val issuedAtMs: Long = System.currentTimeMillis(),
+    // Authoritative single-source sequence computed by the engine (excludes caster & owner, starts at primaryVictimId).
+    val orderedStepIds: List<String> = emptyList()
+) {
+    /**
+     * Devuelve la secuencia única y autoritativa de nodos de propagación.
+     * Si el evento proviene de un snapshot antiguo sin `orderedStepIds`, reconstruye el mismo orden determinista.
+     */
+    fun authoritativeSteps(): List<String> {
+        if (orderedStepIds.isNotEmpty()) return orderedStepIds
+        return buildList {
+            if (primaryVictimId.isNotBlank() && primaryVictimId != casterId && primaryVictimId != ownerId) {
+                add(primaryVictimId)
+            }
+            orderedVictimIds.forEach { vid ->
+                if (vid.isNotBlank() && vid != casterId && vid != ownerId && vid !in this) {
+                    add(vid)
+                }
+            }
+        }
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class DrawDeliveryOrder(
+    val sequenceId: Long,
+    val actionEventId: Long,
+    val playerId: String,
+    val playerName: String,
+    val cardIds: List<String>,
+    val count: Int,
+    val reason: String,
+    val isPenalty: Boolean
 )
 
 enum class PendingProcedureType {
@@ -290,7 +323,8 @@ enum class PendingProcedureType {
     MALA_FORTUNA,
     CADENAS_PERPETUAS,
     EQUILIBRIO_PERFECTO,
-    EPIDEMIA
+    EPIDEMIA,
+    SACRIFICIO
 }
 
 @JsonClass(generateAdapter = true)
@@ -324,6 +358,8 @@ data class PendingProcedure(
     val claimedColor: CardColor? = null,
     // For black color-change card applied after mandatory effect
     val triggerColorWheelAfter: Boolean = false,
+    // For CHOOSE_COLOR_WHEEL right after Color Prohibido: forbids picking this color
+    val excludedColorOverride: CardColor? = null,
     // For ambiguous/pending definition states
     val statusMessage: String = "",
     val revealReady: Boolean = false,
@@ -349,7 +385,9 @@ data class PendingProcedure(
     // Actual card drawn from central deck in La Última Mentira
     val drawnMentiraCardId: String? = null,
     // Minimum hand size snapshot for Equilibrio Perfecto
-    val equilibriumMinHand: Int? = null
+    val equilibriumMinHand: Int? = null,
+    // Chosen sacrificed turns (1..3) for Sacrificio
+    val sacrificedTurns: Int = 0
 )
 
 object ArcanaTiming {
@@ -417,6 +455,10 @@ data class EnCasaGameState(
     val lastEpidemiaChain: EpidemiaChainEvent? = null,
     // Origin reason for each player's queued skip turns (e.g. "Epidemia", "Mala Fortuna")
     val pendingSkipReasons: Map<String, String> = emptyMap(),
+    // Authoritative two-level sequential draw delivery orders (all cards of player 1, then player 2, etc.)
+    val lastDrawDeliveries: List<DrawDeliveryOrder> = emptyList(),
+    // Set when a black +2 color-change card is played so CHOOSE_COLOR_WHEEL triggers after its effect ends
+    val pendingColorWheelForActivatorId: String? = null,
     val createdAtMs: Long = System.currentTimeMillis()
 ) {
     val currentPlayer: Player?
@@ -537,13 +579,37 @@ data class SkillOverride(
     val description: String? = null,
     val effectSummary: String? = null,
     val customDurationTurns: Int? = null,
-    val introMs: Long? = null
+    val introMs: Long? = null,
+    val penaltyCards: Int? = null,
+    val secondaryPenaltyCards: Int? = null,
+    val tertiaryPenaltyCards: Int? = null,
+    val maxTargets: Int? = null,
+    val chamberCount: Int? = null,
+    val bulletCount: Int? = null,
+    val allowReverseEffect: Boolean? = null,
+    val allowOptionToggle: Boolean? = null
 )
 
 enum class GamePaceMode(val label: String, val description: String) {
     TRANQUILO("Tranquilo", "Recomendado para principiantes y partidas familiares."),
     NORMAL("Normal", "Ritmo equilibrado con pausas moderadas."),
     RAPIDO("Rápido", "Menor espera manteniendo visibles los eventos clave.")
+}
+
+enum class GraphicsQuality(
+    val label: String,
+    val subtitle: String,
+    val level: Int,
+    val particleScale: Float,
+    val showCardFiligree: Boolean,
+    val showAmbientEmbers: Boolean,
+    val showAdvancedGlows: Boolean,
+    val maxShadowElevationDp: Float
+) {
+    BAJA("Baja", "Máxima fluidez y mínimo consumo.", 0, 0f, false, false, false, 2f),
+    MEDIA("Media", "Equilibrio limpio entre detalle y fluidez.", 1, 0.45f, true, false, false, 5f),
+    ALTA("Alta", "Efectos y brillos completos optimizados.", 2, 0.80f, true, true, true, 8f),
+    ULTRA("Ultra", "Máximo detalle arcano optimizado para gama media.", 3, 1.0f, true, true, true, 12f)
 }
 
 @JsonClass(generateAdapter = true)
@@ -580,6 +646,8 @@ data class GameSettings(
     val reducedMotion: Boolean = false,
     // Smart 4s inactivity haptic reminder on local player's active turn
     val turnReminderVibrationEnabled: Boolean = true,
+    // Targeted haptic feedback exclusively when events affect the local human player
+    val eventHapticsEnabled: Boolean = true,
     // Learning mode for new players (brief real-rule hints, extra read time, calmer bots)
     val learningModeEnabled: Boolean = true,
     // Local privacy mode when multiple humans share one device
@@ -593,7 +661,9 @@ data class GameSettings(
     // Persistent account profile & favorite characters (kept across updates/resets until cleared by user)
     val accountDisplayName: String = "",
     val accountCharacterId: String? = null,
-    val favoriteCharacterIds: List<String> = emptyList()
+    val favoriteCharacterIds: List<String> = emptyList(),
+    // Optimized visual quality tier (BAJA / MEDIA / ALTA / ULTRA)
+    val graphicsQuality: GraphicsQuality = GraphicsQuality.ALTA
 ) {
     fun botDelayFor(difficulty: BotDifficulty): Long = when (difficulty) {
         BotDifficulty.FACIL -> botEasyDelayMs
@@ -694,7 +764,8 @@ enum class VisualEventType {
     EFFECT_EXPIRED,
     CHAINS_LOCKED,
     UNO_RACE,
-    DECK_ROTATION
+    DECK_ROTATION,
+    CARD_STEAL
 }
 
 data class VisualEvent(
@@ -730,7 +801,8 @@ data class CardDrawStep(
     val durationMs: Long,
     val pauseAfterMs: Long = 170L,
     val playPenaltySfx: Boolean = false,
-    val postRecycle: Boolean = false
+    val postRecycle: Boolean = false,
+    val faceDownOnly: Boolean = false
 )
 
 enum class ColorSearchPhase {
@@ -757,7 +829,8 @@ data class ColorSearchAnimState(
     val donorId: String? = null,
     val donorName: String? = null,
     val stolenCard: ArcanaCard? = null,
-    val phase: ColorSearchPhase = ColorSearchPhase.SEARCHING
+    val phase: ColorSearchPhase = ColorSearchPhase.SEARCHING,
+    val targetCharacterId: String? = null
 )
 
 /**
@@ -778,7 +851,9 @@ data class SkillPresentationState(
     val variantColor: CardColor? = null,
     val headlineText: String,
     val durationMs: Long = 3000L,
-    val playbackState: AnimationPlaybackState = AnimationPlaybackState.BLOCKING
+    val playbackState: AnimationPlaybackState = AnimationPlaybackState.BLOCKING,
+    val activatorCharacterId: String? = null,
+    val targetCharacterId: String? = null
 )
 
 /**
@@ -796,7 +871,8 @@ data class SharedPresentationEvent(
     val headlineText: String = "",
     val durationMs: Long = 3000L,
     val playbackState: AnimationPlaybackState = AnimationPlaybackState.BLOCKING,
-    val issuedAtMs: Long = 0L
+    val issuedAtMs: Long = 0L,
+    val amount: Int = 0
 ) {
     fun toMap(): Map<String, Any?> = mapOf(
         "id" to id,
@@ -809,7 +885,8 @@ data class SharedPresentationEvent(
         "headlineText" to headlineText,
         "durationMs" to durationMs,
         "playbackState" to playbackState.name,
-        "issuedAtMs" to issuedAtMs
+        "issuedAtMs" to issuedAtMs,
+        "amount" to amount
     )
 
     companion object {
@@ -836,7 +913,8 @@ data class SharedPresentationEvent(
                 headlineText = map["headlineText"] as? String ?: "",
                 durationMs = (map["durationMs"] as? Number)?.toLong()?.coerceIn(1000L, 4500L) ?: 3000L,
                 playbackState = playback,
-                issuedAtMs = (map["issuedAtMs"] as? Number)?.toLong() ?: 0L
+                issuedAtMs = (map["issuedAtMs"] as? Number)?.toLong() ?: 0L,
+                amount = (map["amount"] as? Number)?.toInt() ?: 0
             )
         }
     }
@@ -857,7 +935,9 @@ data class InstantSkillNotification(
     val targetName: String? = null,
     val targetRelSeatIndex: Int? = null,
     val colorParam: CardColor? = null,
-    val durationMs: Long = 3000L
+    val durationMs: Long = 3000L,
+    val activatorCharacterId: String? = null,
+    val targetCharacterId: String? = null
 )
 
 /**
@@ -871,7 +951,31 @@ data class OjoDeSenuExchangeAnimState(
     val targetId: String,
     val targetName: String,
     val exchangeCount: Int,
-    val durationMs: Long = 1350L
+    val durationMs: Long = 3200L
+)
+
+/**
+ * Fases compartidas de la nueva experiencia visual de Divide y Vencerás
+ * sobre la Arena de Polvo central de la mesa.
+ */
+enum class DivideArenaPhase {
+    SELECTING,
+    DISINTEGRATING
+}
+
+/**
+ * Estado visual compartido de la Arena de Polvo y desintegración progresiva
+ * de Divide y Vencerás. Visible para todos los jugadores; solo transporta
+ * cantidades y metadatos públicos (nunca cartas privadas).
+ */
+data class DivideArenaAnimState(
+    val id: Long,
+    val activatorId: String,
+    val activatorName: String,
+    val phase: DivideArenaPhase,
+    val selectedCount: Int = 0,
+    val requiredCount: Int = 0,
+    val durationMs: Long = 2900L
 )
 
 /**

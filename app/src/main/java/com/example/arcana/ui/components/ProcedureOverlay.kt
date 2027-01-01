@@ -33,6 +33,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.arcana.ArcanaViewModel
 import com.example.arcana.data.*
+import com.example.arcana.engine.ArcanaGameEngine
 import com.example.ui.theme.*
 import kotlin.math.PI
 import kotlin.math.cos
@@ -40,7 +41,7 @@ import kotlin.math.floor
 import kotlin.math.sin
 
 /**
- * HUD central de procedimientos para las 23 habilidades oficiales en EN CASA.
+ * HUD central de procedimientos para las 24 habilidades oficiales en EN CASA.
  * Pausa la partida, muestra controles exclusivamente al participante autorizado
  * y mantiene elecciones secretas ocultas hasta la revelación simultánea.
  */
@@ -67,7 +68,14 @@ fun EnCasaProcedureDialog(
     // (never shows generic "BOT PENSANDO" or reveals the hidden bullet position).
     if (proc.type == PendingProcedureType.RULETA_RUSA) {
         val isActivatorHuman = activator?.type == PlayerType.HUMAN
-        val shooter = game.players.find { it.id == proc.rouletteShooterId }
+        val eligibleParticipants = proc.rouletteParticipantIds
+            .filter { it != proc.activatorPlayerId }
+            .mapNotNull { id -> game.players.find { it.id == id } }
+            .ifEmpty { others }
+        val resolvedShooterId = proc.rouletteShooterId ?: proc.currentResponderId
+        val shooter = eligibleParticipants.find { it.id == resolvedShooterId }
+            ?: game.players.find { it.id == resolvedShooterId }
+            ?: eligibleParticipants.firstOrNull()
         val isShooterHuman = shooter?.type == PlayerType.HUMAN
         RuletaRusaCinematicOverlay(
             game = game,
@@ -279,16 +287,11 @@ fun EnCasaProcedureDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                "NOMBRE: ${skillMeta.name}",
-                                color = AntiqueGoldBright,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
                             SkillPlainGuideBlock(
                                 skill = skillMeta,
                                 overrides = game.skillOverrides,
-                                compact = true
+                                compact = true,
+                                includeName = false
                             )
                         }
                     }
@@ -339,7 +342,8 @@ fun EnCasaProcedureDialog(
                                 UltimaMentiraRevealCard(
                                     revealedCard = revealedCard,
                                     requestedColor = proc.selectedColor,
-                                    declaredColor = proc.claimedColor
+                                    declaredColor = proc.claimedColor,
+                                    claimedHasRequested = proc.claimedHasColor
                                 )
                             }
                             Text(
@@ -389,45 +393,31 @@ fun EnCasaProcedureDialog(
                                     }
                                 }
                             } else if (proc.type == PendingProcedureType.QUIEN_DA_MAS && proc.quienDaMasScores.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                                ) {
-                                    game.players.forEach { p ->
-                                        val sc = proc.quienDaMasScores[p.id] ?: 0
-                                        val isLoser = p.id in proc.penalizedPlayerIds
-                                        Surface(
-                                            color = if (isLoser) ArcaneCrimson.copy(alpha = 0.22f) else ObsidianElevated,
-                                            shape = RoundedCornerShape(8.dp),
-                                            border = androidx.compose.foundation.BorderStroke(
-                                                1.dp,
-                                                if (isLoser) ArcaneCrimson else ObsidianCardBorder
-                                            )
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                Text(p.name, color = ParchmentText, fontSize = 10.sp, maxLines = 1)
-                                                Text(
-                                                    if (isLoser) "$sc (+${proc.quienDaMasPotCount})" else "$sc",
-                                                    color = if (isLoser) ArcaneCrimson else AntiqueGoldBright,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.ExtraBold
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                // Handled via full animated chart below
                             }
                         }
                     }
+                    var qdmMinElapsed by remember(proc.id) { mutableStateOf(proc.type != PendingProcedureType.QUIEN_DA_MAS || proc.quienDaMasScores.isEmpty()) }
+                    if (proc.type == PendingProcedureType.QUIEN_DA_MAS && proc.quienDaMasScores.isNotEmpty()) {
+                        QuienDaMasResultsChart(
+                            procId = proc.id,
+                            players = game.players,
+                            scores = proc.quienDaMasScores,
+                            penalizedPlayerIds = proc.penalizedPlayerIds,
+                            tiedPlayerIds = proc.tiedPlayerIds,
+                            potCount = proc.quienDaMasPotCount,
+                            activatorPlayerId = proc.activatorPlayerId,
+                            reducedMotion = gameSettings.reducedMotion,
+                            onMinDurationElapsed = { qdmMinElapsed = it }
+                        )
+                    }
                     Button(
                         onClick = { viewModel.acknowledgeProcedureReveal() },
+                        enabled = qdmMinElapsed,
                         colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("proc_ack_button")
                     ) {
-                        Text("CONTINUAR", fontWeight = FontWeight.Bold)
+                        Text(if (qdmMinElapsed) "CONTINUAR" else "REVELANDO…", fontWeight = FontWeight.Bold)
                     }
                     return@Column
                 }
@@ -435,7 +425,7 @@ fun EnCasaProcedureDialog(
                 when (proc.type) {
                     PendingProcedureType.CHOOSE_COLOR_WHEEL -> {
                         BlackCardColorWheel(
-                            disabledColor = game.activeColor,
+                            disabledColor = proc.excludedColorOverride ?: game.activeColor,
                             onSelectColor = { viewModel.resolveColorWheel(it) }
                         )
                     }
@@ -463,7 +453,7 @@ fun EnCasaProcedureDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    TavernMiniAvatar(relSeatIndex = relIdx, size = 44.dp)
+                                    TavernMiniAvatar(relSeatIndex = relIdx, size = 44.dp, characterId = p.characterId)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(p.name, color = ParchmentText, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                                         Text(
@@ -690,7 +680,7 @@ fun EnCasaProcedureDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        TavernMiniAvatar(relSeatIndex = relIdx, size = 46.dp)
+                                        TavernMiniAvatar(relSeatIndex = relIdx, size = 46.dp, characterId = p.characterId)
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -794,7 +784,7 @@ fun EnCasaProcedureDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                TavernMiniAvatar(relSeatIndex = relIdx, size = 40.dp, highlighted = true)
+                                TavernMiniAvatar(relSeatIndex = relIdx, size = 40.dp, highlighted = true, characterId = selectedTarget.characterId)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = selectedTarget.name,
@@ -863,10 +853,15 @@ fun EnCasaProcedureDialog(
 
                     PendingProcedureType.DIVIDE_Y_VENCERAS -> {
                         val player = activator ?: return@Column
-                        DivideYVencerasProcedureContent(
+                        DivideYVencerasSelectorContent(
                             game = game,
                             activator = player,
-                            viewModel = viewModel
+                            onSelectionChanged = { selectedCount, requiredCount ->
+                                viewModel.updateDivideArenaSelection(player.id, player.name, selectedCount, requiredCount)
+                            },
+                            onConfirm = { chosenIds ->
+                                viewModel.resolveDivide(chosenIds)
+                            }
                         )
                     }
 
@@ -937,7 +932,7 @@ fun EnCasaProcedureDialog(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                TavernMiniAvatar(relSeatIndex = targetRelIdx, size = 28.dp)
+                                                TavernMiniAvatar(relSeatIndex = targetRelIdx, size = 28.dp, characterId = target.characterId)
                                                 Text(
                                                     text = "Mano de ${target.name}",
                                                     color = Color(0xFFFFB4BE),
@@ -1011,7 +1006,7 @@ fun EnCasaProcedureDialog(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                TavernMiniAvatar(relSeatIndex = 0, size = 28.dp)
+                                                TavernMiniAvatar(relSeatIndex = 0, size = 28.dp, characterId = me.characterId)
                                                 Text(
                                                     text = "Tu mano (${me.name})",
                                                     color = AntiqueGoldBright,
@@ -1225,8 +1220,10 @@ fun EnCasaProcedureDialog(
                                 .mapNotNull { id -> game.players.find { it.id == id } }
                                 .ifEmpty { eligiblePlayers }
                             val shooter = participants.find { it.id == proc.rouletteShooterId } ?: participants.first()
+                            val chamberCount = ArcanaGameEngine.rouletteChamberCount(game)
                             RouletteCylinderHud(
                                 currentChamber = proc.currentChamber,
+                                chamberCount = chamberCount,
                                 participantNames = participants.map { it.name },
                                 activeIndex = participants.indexOfFirst { it.id == shooter.id }.coerceAtLeast(0)
                             )
@@ -1237,14 +1234,32 @@ fun EnCasaProcedureDialog(
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Button(
-                                onClick = { viewModel.fireRoulette(shooter.id) },
-                                colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson, contentColor = Color.White),
-                                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("roulette_shoot_self")
-                            ) {
-                                Icon(Icons.Rounded.GpsFixed, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("APRETAR GATILLO (${proc.currentChamber + 1}/8)", fontWeight = FontWeight.Bold)
+                            if (shooter.type == PlayerType.BOT) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0xFF3A0F18),
+                                    border = androidx.compose.foundation.BorderStroke(1.4.dp, ArcaneCrimson),
+                                    modifier = Modifier.fillMaxWidth().testTag("roulette_bot_autofire_notice")
+                                ) {
+                                    Text(
+                                        text = "¡ATENCIÓN! ${shooter.name} (BOT) va a disparar automáticamente…",
+                                        color = Color(0xFFFFC4CE),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = { viewModel.fireRoulette(shooter.id) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson, contentColor = Color.White),
+                                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("roulette_shoot_self")
+                                ) {
+                                    Icon(Icons.Rounded.GpsFixed, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("APRETAR GATILLO (${proc.currentChamber.coerceIn(0, chamberCount - 1) + 1}/$chamberCount)", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -1305,6 +1320,7 @@ fun EnCasaProcedureDialog(
                             step = proc.step,
                             requestedColor = proc.selectedColor,
                             declaredColor = proc.claimedColor,
+                            claimedHasRequested = proc.claimedHasColor,
                             targetName = targetPlayer?.name ?: "Participante",
                             activatorName = activatorPlayer?.name ?: "Retador",
                             otherPlayers = others.map { it.id to it.name },
@@ -1314,6 +1330,7 @@ fun EnCasaProcedureDialog(
                             onSetupChallenge = { targetId, color -> viewModel.submitMentiraSetup(targetId, color) },
                             onSelectSecretCard = { cardId -> viewModel.submitMentiraSelectCard(cardId) },
                             onDeclareColor = { color -> viewModel.submitMentiraDeclareColor(color) },
+                            onDeclareClaim = { hasRequested -> viewModel.submitMentiraClaim(hasRequested) },
                             onDecision = { accepts -> viewModel.resolveMentira(accepts) }
                         )
                     }
@@ -1469,6 +1486,81 @@ fun EnCasaProcedureDialog(
                             Text("OK", fontWeight = FontWeight.Bold)
                         }
                     }
+
+                    PendingProcedureType.SACRIFICIO -> {
+                        val activatorHasDome = ArcanaGameEngine.hasDome(game, proc.activatorPlayerId)
+                        Text(
+                            text = "Elige cuántos de tus próximos turnos deseas sacrificar (no son cartas):",
+                            color = AntiqueGoldBright,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "No cuenta el turno actual · Cada rival recibe sus cartas en orden de mesa.",
+                            color = MutedAsh,
+                            fontSize = 11.5.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (activatorHasDome) {
+                            Text(
+                                text = "Aviso: tu Domo Impenetrable NO bloquea el coste voluntario de Sacrificio.",
+                                color = Color(0xFFFF9FB0),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        listOf(1, 2, 3).forEach { turns ->
+                            val cards = turns * 2
+                            val title = if (turns == 1) "Sacrificar 1 próximo turno" else "Sacrificar $turns próximos turnos"
+                            Surface(
+                                onClick = { viewModel.resolveSacrificio(turns) },
+                                color = Color(0xFF3A0F18),
+                                shape = RoundedCornerShape(14.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFFF5E73)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .testTag("sacrificio_turns_$turns")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(title, color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Text("Cada rival debe robar $cards cartas", color = Color(0xFFFFB5C0), fontSize = 11.5.sp)
+                                    }
+                                    Surface(
+                                        color = Color(0xFFD6324B),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "+$cards c/u",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Los rivales con Domo bloquean solo su propio robo; el resto igual recibe el castigo.",
+                            color = MutedAsh,
+                            fontSize = 10.5.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }
@@ -1498,7 +1590,7 @@ private fun TargetPlayerList(players: List<Player>, onSelect: (Player) -> Unit) 
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                TavernMiniAvatar(relSeatIndex = seatIdx, size = 44.dp)
+                TavernMiniAvatar(relSeatIndex = seatIdx, size = 44.dp, characterId = p.characterId)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = p.name,
@@ -1572,11 +1664,15 @@ private fun DirectionChoiceButtons(onChoose: (TurnDirection) -> Unit) {
 @Composable
 private fun RouletteCylinderHud(
     currentChamber: Int,
+    chamberCount: Int = ArcanaGameEngine.DEFAULT_ROULETTE_CHAMBERS,
     participantNames: List<String> = emptyList(),
     activeIndex: Int = 0
 ) {
+    val safeCount = chamberCount.coerceIn(4, 12)
+    val stepDeg = 360f / safeCount
+    val clampedChamber = currentChamber.coerceIn(0, safeCount - 1)
     val spin by animateFloatAsState(
-        targetValue = currentChamber * 45f + activeIndex * 360f,
+        targetValue = clampedChamber * stepDeg + activeIndex * 360f,
         animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
         label = "cylinder_spin"
     )
@@ -1623,23 +1719,23 @@ private fun RouletteCylinderHud(
             drawCircle(color = ObsidianSurface, radius = r)
             drawCircle(color = AntiqueGold, radius = r, style = Stroke(4.5f))
             drawCircle(color = Color(0x55C8A35F), radius = r * 0.88f, style = Stroke(1.5f))
-            for (i in 0 until 8) {
-                val angle = Math.toRadians((i * 45f + spin - 90f).toDouble())
+            for (i in 0 until safeCount) {
+                val angle = Math.toRadians((i * stepDeg + spin - 90f).toDouble())
                 val cx = center.x + r * 0.60f * cos(angle).toFloat()
                 val cy = center.y + r * 0.60f * sin(angle).toFloat()
-                val used = i < currentChamber
+                val used = i < clampedChamber
                 drawCircle(
                     color = when {
                         used -> Color(0xFF2B2435)
-                        i == currentChamber -> ArcaneCrimson
+                        i == clampedChamber -> ArcaneCrimson
                         else -> Color(0xFF140F1B)
                     },
-                    radius = 15f,
+                    radius = if (safeCount <= 6) 17f else 14f,
                     center = Offset(cx, cy)
                 )
                 drawCircle(
-                    color = if (i == currentChamber) AntiqueGoldBright else AntiqueGold.copy(alpha = 0.7f),
-                    radius = 15f,
+                    color = if (i == clampedChamber) AntiqueGoldBright else AntiqueGold.copy(alpha = 0.7f),
+                    radius = if (safeCount <= 6) 17f else 14f,
                     center = Offset(cx, cy),
                     style = Stroke(2.2f)
                 )
@@ -1647,7 +1743,7 @@ private fun RouletteCylinderHud(
             drawCircle(color = AntiqueGoldBright, radius = 16f)
         }
         Text(
-            text = "${currentChamber + 1}/8",
+            text = "${clampedChamber + 1}/$safeCount",
             color = ObsidianNight,
             fontSize = 10.sp,
             fontWeight = FontWeight.ExtraBold

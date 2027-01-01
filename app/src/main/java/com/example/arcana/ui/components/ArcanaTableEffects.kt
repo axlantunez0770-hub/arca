@@ -278,6 +278,10 @@ fun MultiCardFlightOverlay(
     val density = LocalDensity.current
     val halfW = with(density) { 18.dp.toPx() }
     val halfH = with(density) { 26.dp.toPx() }
+    val badgeHalfW = with(density) { 26.dp.toPx() }
+    val badgeHalfH = with(density) { 14.dp.toPx() }
+    val badgeLiftPx = with(density) { 58.dp.toPx() }
+    val lateralUnitPx = with(density) { 14.dp.toPx() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         flights.forEach { event ->
@@ -289,13 +293,15 @@ fun MultiCardFlightOverlay(
                         targetValue = 1f,
                         animationSpec = tween(
                             durationMillis = event.durationMs.toInt().coerceIn(550, 2600),
-                            easing = FastOutSlowInEasing
+                            easing = LinearEasing
                         )
                     )
                 }
-                val t = progress.value
+                val actorIdx = event.actorId?.let { aid -> players.indexOfFirst { it.id == aid } } ?: -1
                 val targetIdx = players.indexOfFirst { it.id == event.targetId }
-                val start = drawPileCenter
+                val start = if (event.type == VisualEventType.CARD_STEAL && actorIdx >= 0) {
+                    seatCoords.getOrNull(actorIdx) ?: drawPileCenter
+                } else drawPileCenter
                 val end = seatCoords.getOrNull(targetIdx) ?: Offset(drawPileCenter.x, drawPileCenter.y + 180f)
                 val totalCards = event.amount.coerceIn(1, 8)
                 val stagger = if (totalCards <= 1) 0f else (0.48f / (totalCards - 1).coerceAtLeast(1)).coerceAtMost(0.11f)
@@ -303,46 +309,57 @@ fun MultiCardFlightOverlay(
 
                 val isPenalty = event.type == VisualEventType.PENALTY_PLUS_TWO
                 val labelText = event.label.ifBlank { "+${event.amount.coerceAtLeast(1)}" }
+                val settleSeed = ((event.id % 7) - 3).toFloat()
 
                 for (i in 0 until totalCards) {
-                    val localT = ((t - i * stagger) / singleSpan).coerceIn(0f, 1f)
-                    if (localT <= 0.005f || localT >= 0.995f) continue
-                    val lateral = ((i % 3) - 1) * with(density) { 14.dp.toPx() }
-                    val arcLift = sin(localT * PI).toFloat() * with(density) { (40 + (i % 3) * 10).dp.toPx() }
-                    val x = start.x + (end.x - start.x) * localT + sin(localT * PI).toFloat() * lateral
-                    val y = start.y + (end.y - start.y) * localT - arcLift
+                    val lateral = ((i % 3) - 1) * lateralUnitPx
+                    val peakLiftPx = with(density) { (38 + (i % 3) * 12).dp.toPx() }
+                    val tiltBase = (i - (totalCards - 1) * 0.5f) * 5.5f + settleSeed * 1.4f
 
                     ArcanaCardBack(
                         width = 36.dp,
                         height = 52.dp,
-                        modifier = Modifier
-                            .offset { IntOffset((x - halfW).roundToInt(), (y - halfH).roundToInt()) }
-                            .graphicsLayer {
-                                rotationZ = (localT * 36f) + (i - totalCards / 2f) * 6f
-                                val sc = 1.06f - localT * 0.16f
-                                scaleX = sc
-                                scaleY = sc
-                                shadowElevation = 8f
-                            }
+                        modifier = Modifier.graphicsLayer {
+                            val rawT = ((progress.value - i * stagger) / singleSpan).coerceIn(0f, 1f)
+                            val eased = FastOutSlowInEasing.transform(rawT)
+                            val arcSin = sin(eased * PI).toFloat()
+                            val x = start.x + (end.x - start.x) * eased + arcSin * lateral
+                            val y = start.y + (end.y - start.y) * eased - arcSin * peakLiftPx
+                            translationX = x - halfW
+                            translationY = y - halfH
+                            rotationZ = (1f - eased) * (-12f) + eased * (tiltBase + 18f)
+                            val sc = (1.02f + arcSin * 0.14f - eased * 0.14f).coerceIn(0.82f, 1.22f)
+                            scaleX = sc
+                            scaleY = sc
+                            alpha = when {
+                                rawT <= 0.004f || rawT >= 0.996f -> 0f
+                                rawT < 0.12f -> rawT / 0.12f
+                                rawT > 0.84f -> (1f - rawT) / 0.16f
+                                else -> 1f
+                            }.coerceIn(0f, 1f)
+                            shadowElevation = 6f + arcSin * 6f
+                        }
                     )
                 }
 
-                // Glowing +N label riding along the card stream so victim & count are unmistakable
-                val badgeAlpha = when {
-                    t < 0.15f -> t / 0.15f
-                    t > 0.78f -> (1f - t) / 0.22f
-                    else -> 1f
-                }.coerceIn(0f, 1f)
-                val badgeT = t.coerceIn(0f, 0.9f)
-                val bx = start.x + (end.x - start.x) * badgeT
-                val by = start.y + (end.y - start.y) * badgeT - sin(badgeT * PI).toFloat() * with(density) { 58.dp.toPx() }
+                // Glowing +N label riding cleanly along the card stream (GPU-only updates)
                 Surface(
                     color = if (isPenalty) Color(0xE86E101E) else Color(0xE81C1426),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.5.dp, if (isPenalty) Color(0xFFFFB0BD) else AntiqueGoldBright),
-                    modifier = Modifier
-                        .offset { IntOffset((bx - with(density) { 26.dp.toPx() }).roundToInt(), (by - with(density) { 14.dp.toPx() }).roundToInt()) }
-                        .graphicsLayer { alpha = badgeAlpha }
+                    modifier = Modifier.graphicsLayer {
+                        val t = progress.value
+                        val badgeEased = FastOutSlowInEasing.transform(t.coerceIn(0f, 0.92f))
+                        val bx = start.x + (end.x - start.x) * badgeEased
+                        val by = start.y + (end.y - start.y) * badgeEased - sin(badgeEased * PI).toFloat() * badgeLiftPx
+                        translationX = bx - badgeHalfW
+                        translationY = by - badgeHalfH
+                        alpha = when {
+                            t < 0.14f -> t / 0.14f
+                            t > 0.78f -> (1f - t) / 0.22f
+                            else -> 1f
+                        }.coerceIn(0f, 1f)
+                    }
                 ) {
                     Text(
                         text = labelText,
@@ -370,7 +387,8 @@ fun TableVisualEventOverlay(
     drawPileCenter: Offset = center,
     discardPileCenter: Offset = center,
     skillAudio: com.example.arcana.audio.ArcanaSkillAudio? = null,
-    reducedMotion: Boolean = false
+    reducedMotion: Boolean = false,
+    pendingForcedSkips: Map<String, Int> = emptyMap()
 ) {
     val progress = remember(event.id) { Animatable(0f) }
     LaunchedEffect(event.id) {
@@ -390,26 +408,34 @@ fun TableVisualEventOverlay(
             val actorIdx = players.indexOfFirst { it.id == event.actorId }
             val start = seatCoords.getOrNull(actorIdx) ?: Offset(center.x, center.y + 180f)
             val end = discardPileCenter
-            val liftPx = with(density) { 46.dp.toPx() }
-            val halfW = with(density) { 26.dp.toPx() }
-            val halfH = with(density) { 38.dp.toPx() }
+            val liftPx = with(density) { 48.dp.toPx() }
+            val halfW = with(density) { 27.dp.toPx() }
+            val halfH = with(density) { 39.dp.toPx() }
+            val startTilt = if (actorIdx == 0) -8f else ((actorIdx % 3) - 1) * 14f
+            val finalDiscardTilt = ((event.id % 13) - 6).toFloat()
             Box(modifier = Modifier.fillMaxSize()) {
                 event.card?.let { c ->
                     ArcanaCardView(
                         card = c,
-                        width = 52.dp,
-                        height = 76.dp,
+                        width = 54.dp,
+                        height = 78.dp,
                         playable = true,
+                        externalLiftHandled = true,
                         modifier = Modifier.graphicsLayer {
                             val p = progress.value
                             val arcLift = sin(p * PI).toFloat() * liftPx
                             translationX = start.x + (end.x - start.x) * p - halfW
                             translationY = start.y + (end.y - start.y) * p - arcLift - halfH
-                            rotationZ = (1f - p) * 28f
-                            val sc = 0.86f + sin(p * PI).toFloat() * 0.25f
+                            rotationZ = startTilt * (1f - p) + finalDiscardTilt * p
+                            val sc = 0.90f + sin(p * PI).toFloat() * 0.22f
                             scaleX = sc
                             scaleY = sc
-                            shadowElevation = 10f
+                            alpha = when {
+                                p < 0.08f -> p / 0.08f
+                                p > 0.88f -> (1f - p) / 0.12f
+                                else -> 1f
+                            }.coerceIn(0f, 1f)
+                            shadowElevation = 6f + sin(p * PI).toFloat() * 10f
                         }
                     )
                 }
@@ -419,9 +445,10 @@ fun TableVisualEventOverlay(
             val targetIdx = players.indexOfFirst { it.id == event.targetId }
             val start = drawPileCenter
             val end = seatCoords.getOrNull(targetIdx) ?: Offset(center.x, center.y + 180f)
-            val liftPx = with(density) { 40.dp.toPx() }
+            val liftPx = with(density) { 42.dp.toPx() }
             val halfW = with(density) { 18.dp.toPx() }
             val halfH = with(density) { 26.dp.toPx() }
+            val endTilt = ((targetIdx % 3) - 1) * 10f
             Box(modifier = Modifier.fillMaxSize()) {
                 ArcanaCardBack(
                     width = 36.dp,
@@ -431,11 +458,16 @@ fun TableVisualEventOverlay(
                         val arcLift = sin(p * PI).toFloat() * liftPx
                         translationX = start.x + (end.x - start.x) * p - halfW
                         translationY = start.y + (end.y - start.y) * p - arcLift - halfH
-                        rotationZ = p * 32f
-                        val sc = 1.05f - p * 0.15f
+                        rotationZ = (-14f) * (1f - p) + endTilt * p
+                        val sc = 1.02f + sin(p * PI).toFloat() * 0.12f - p * 0.10f
                         scaleX = sc
                         scaleY = sc
-                        shadowElevation = 8f
+                        alpha = when {
+                            p < 0.08f -> p / 0.08f
+                            p > 0.86f -> (1f - p) / 0.14f
+                            else -> 1f
+                        }.coerceIn(0f, 1f)
+                        shadowElevation = 6f + sin(p * PI).toFloat() * 6f
                     }
                 )
                 if (event.label.isNotBlank()) {
@@ -449,7 +481,11 @@ fun TableVisualEventOverlay(
                             val arcLift = sin(p * PI).toFloat() * liftPx
                             translationX = start.x + (end.x - start.x) * p - 16f
                             translationY = start.y + (end.y - start.y) * p - arcLift - halfH - 26f
-                            alpha = (1f - p * 0.65f).coerceIn(0f, 1f)
+                            alpha = when {
+                                p < 0.12f -> p / 0.12f
+                                p > 0.72f -> (1f - p) / 0.28f
+                                else -> 1f
+                            }.coerceIn(0f, 1f)
                         }
                     )
                 }
@@ -465,7 +501,8 @@ fun TableVisualEventOverlay(
                 durationMs = event.durationMs,
                 progressProvider = { progress.value },
                 skillAudio = skillAudio,
-                reducedMotion = reducedMotion
+                reducedMotion = reducedMotion,
+                stackCount = (event.targetId?.let { pendingForcedSkips[it] } ?: 1).coerceAtLeast(1)
             )
         }
         VisualEventType.REVERSE_DIR -> {
@@ -551,27 +588,55 @@ fun TableVisualEventOverlay(
             }
         }
         VisualEventType.CHAINS_LOCKED -> {
+            val targetIdx = players.indexOfFirst { it.id == event.targetId }
+            val actorIdx = event.actorId?.let { aid -> players.indexOfFirst { it.id == aid } } ?: -1
+            val targetPos = seatCoords.getOrNull(targetIdx) ?: Offset(center.x, center.y + 120f)
+            val originPos = seatCoords.getOrNull(actorIdx)?.takeIf { actorIdx >= 0 && actorIdx != targetIdx } ?: center
+            val density = LocalDensity.current
             val t = progress.value
-            val alpha = (1f - t * 0.45f).coerceIn(0f, 1f)
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Surface(
-                    color = Color(0xE61A1613),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(2.dp, Color(0xFFB5A996)),
-                    modifier = Modifier.graphicsLayer { this.alpha = alpha }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            val badgeAlpha = (if (t < 0.44f) 0f else if (t > 0.78f) (1f - t) / 0.22f else 1f).coerceIn(0f, 1f)
+            val badgeOffsetY = with(density) { 36.dp.toPx() }
+            Box(modifier = Modifier.fillMaxSize()) {
+                CadenasPerpetuasSeatOverlay(
+                    eventId = event.id,
+                    originPos = originPos,
+                    targetPos = targetPos,
+                    progressProvider = { progress.value },
+                    reducedMotion = reducedMotion
+                )
+                if (badgeAlpha > 0.01f && event.amount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    x = (targetPos.x - 64.dp.toPx()).roundToInt(),
+                                    y = (targetPos.y + badgeOffsetY).roundToInt()
+                                )
+                            }
+                            .width(128.dp)
+                            .graphicsLayer { alpha = badgeAlpha },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Lock, null, tint = AntiqueGoldBright, modifier = Modifier.size(20.dp))
-                        Text(
-                            text = "Cadenas Perpetuas · ${event.label}",
-                            color = ParchmentText,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 13.sp
-                        )
+                        Surface(
+                            color = Color(0xEC1A1613),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.3.dp, AntiqueGoldBright)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Lock, null, tint = AntiqueGoldBright, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = "×${event.amount} bloqueada${if (event.amount == 1) "" else "s"}",
+                                    color = ParchmentText,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -638,7 +703,7 @@ fun SequentialCardDrawOverlay(
     val liftPx = with(density) { 54.dp.toPx() }
     val accent = if (step.isPenalty) ArcaneCrimson else AntiqueGoldBright
     val allBotsMatch = players.all { it.type == PlayerType.BOT }
-    val canRevealDrawnCard = allBotsMatch || (viewerPlayerId != null && step.targetId == viewerPlayerId && !privacyLocked)
+    val canRevealDrawnCard = !step.faceDownOnly && (allBotsMatch || (viewerPlayerId != null && step.targetId == viewerPlayerId && !privacyLocked))
     val cardAccent = if (canRevealDrawnCard) {
         step.card.color?.let { cardColorAccent(it) } ?: AntiqueGoldBright
     } else {
@@ -915,7 +980,8 @@ fun ColorSearchSequenceOverlay(
                     TavernMiniAvatar(
                         relSeatIndex = search.targetRelSeatIndex,
                         size = 42.dp,
-                        highlighted = search.phase == ColorSearchPhase.FOUND
+                        highlighted = search.phase == ColorSearchPhase.FOUND,
+                        characterId = search.targetCharacterId
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(

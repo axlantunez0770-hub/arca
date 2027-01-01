@@ -119,6 +119,7 @@ fun UltimaMentiraProcedureBody(
     step: Int,
     requestedColor: CardColor?,
     declaredColor: CardColor?,
+    claimedHasRequested: Boolean? = null,
     targetName: String,
     activatorName: String,
     otherPlayers: List<Pair<String, String>>, // id to name
@@ -128,6 +129,7 @@ fun UltimaMentiraProcedureBody(
     onSetupChallenge: (targetId: String, requestedColor: CardColor) -> Unit,
     onSelectSecretCard: (cardId: String) -> Unit,
     onDeclareColor: (declaredColor: CardColor) -> Unit,
+    onDeclareClaim: ((claimedHasRequested: Boolean) -> Unit)? = null,
     onDecision: (acceptsDeclaration: Boolean) -> Unit
 ) {
     Column(
@@ -282,10 +284,18 @@ fun UltimaMentiraProcedureBody(
                         }
                     }
 
-                    // Fase 4: Declaración libre del color (verdad o mentira)
+                    // Fase 4: Declaración binaria (verdad o mentira sin nombrar otro color)
                     2 -> {
-                        var declared by remember(requestedColor) { mutableStateOf(requestedColor ?: CardColor.ROJO) }
                         var peekMyCard by remember { mutableStateOf(false) }
+                        val submitClaim: (Boolean) -> Unit = { hasRequested ->
+                            if (onDeclareClaim != null) {
+                                onDeclareClaim(hasRequested)
+                            } else {
+                                val req = requestedColor ?: CardColor.ROJO
+                                val fallback = if (hasRequested) req else CardColor.PLAYABLE_COLORS.first { it != req }
+                                onDeclareColor(fallback)
+                            }
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -332,62 +342,86 @@ fun UltimaMentiraProcedureBody(
                         }
 
                         Text(
-                            "Declara qué color sacaste (puedes decir la verdad o mentir):",
+                            "Responde (puedes decir la verdad o mentir):",
                             color = ParchmentText,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            CardColor.entries.forEach { color ->
-                                val isSel = declared == color
-                                val chipColor = color.toComposeColor()
-                                Surface(
-                                    color = if (isSel) chipColor.copy(alpha = 0.34f) else ObsidianSurface,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(if (isSel) 2.dp else 1.dp, if (isSel) chipColor else chipColor.copy(alpha = 0.45f)),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clickable { declared = color }
-                                        .testTag("mentira_declare_${color.name.lowercase()}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.size(10.dp).clip(CircleShape).background(chipColor)
-                                        )
-                                        Text(
-                                            color.label,
-                                            color = ParchmentText,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.Medium
-                                        )
-                                    }
-                                }
+                            Button(
+                                onClick = { submitClaim(true) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ArcaneShield,
+                                    contentColor = ObsidianNight
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .testTag("mentira_claim_yes")
+                            ) {
+                                Text(
+                                    "SÍ, SAQUÉ LA QUE ME PEDISTE",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center
+                                )
                             }
-                        }
-                        Button(
-                            onClick = { onDeclareColor(declared) },
-                            colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("mentira_confirm_declare")
-                        ) {
-                            Text("DECLARAR: «SAQUÉ ${declared.label.uppercase()}»", fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = { submitClaim(false) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ObsidianSurface,
+                                    contentColor = ParchmentText
+                                ),
+                                border = BorderStroke(1.5.dp, AntiqueGoldBright),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .testTag("mentira_claim_no")
+                            ) {
+                                Text(
+                                    "NO, SAQUÉ OTRA",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
 
-                    // Fase 5: Decisión del retador (Aceptar o Acusar de mentira) — CERO pistas
+                    // Fase 5: Decisión del retador (Aceptar o Acusar de mentira) — CERO pistas de color
                     else -> {
+                        val claimedMatches = claimedHasRequested ?: (declaredColor != null && declaredColor == requestedColor)
+                        val claimText = if (claimedMatches) "Sí, saqué la que me pediste" else "No, saqué otra"
+                        val claimTint = if (claimedMatches) ArcaneShield else AntiqueGoldBright
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            MentiraColorBadge(label = "Pedido", color = requestedColor, modifier = Modifier.weight(1f))
-                            MentiraColorBadge(label = "$targetName declaró", color = declaredColor, modifier = Modifier.weight(1f))
+                            MentiraColorBadge(label = "Pedido", color = requestedColor, modifier = Modifier.weight(0.46f))
+                            Surface(
+                                color = claimTint.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.2.dp, claimTint.copy(alpha = 0.85f)),
+                                modifier = Modifier.weight(0.54f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text("$targetName dijo", color = MutedAsh, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (claimedMatches) "Sí, la pedida" else "No, otra",
+                                        color = ParchmentText,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
 
                         // Always sealed face-down card with zero color/identity clues!
@@ -398,7 +432,7 @@ fun UltimaMentiraProcedureBody(
                             ArcanaCardBack(width = 76.dp, height = 112.dp)
                         }
                         Text(
-                            "«Saqué una carta ${declaredColor?.label ?: "—"}»\n¿Aceptas su palabra o acusas de mentira?",
+                            "«$claimText»\n¿Aceptas su palabra o acusas de mentira?",
                             color = ParchmentText,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -434,7 +468,8 @@ fun UltimaMentiraProcedureBody(
 fun UltimaMentiraRevealCard(
     revealedCard: ArcanaCard?,
     requestedColor: CardColor?,
-    declaredColor: CardColor?
+    declaredColor: CardColor?,
+    claimedHasRequested: Boolean? = null
 ) {
     val flip = remember(revealedCard?.id) { Animatable(180f) }
     LaunchedEffect(revealedCard?.id) {
@@ -444,6 +479,8 @@ fun UltimaMentiraRevealCard(
         )
     }
     val actualColor = revealedCard?.let { it.color ?: CardColor.NEGRO }
+    val showBinaryClaim = claimedHasRequested != null || declaredColor == null
+    val binaryClaimTint = if (claimedHasRequested == true) ArcaneShield else AntiqueGoldBright
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -471,10 +508,31 @@ fun UltimaMentiraRevealCard(
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             MentiraColorBadge(label = "Pedido", color = requestedColor, modifier = Modifier.weight(1f))
-            MentiraColorBadge(label = "Declarado", color = declaredColor, modifier = Modifier.weight(1f))
+            if (showBinaryClaim) {
+                Surface(
+                    color = binaryClaimTint.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.2.dp, binaryClaimTint.copy(alpha = 0.85f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text("Dijo", color = MutedAsh, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (claimedHasRequested == true) "Sí, la pedida" else "No, otra",
+                            color = ParchmentText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            } else {
+                MentiraColorBadge(label = "Declarado", color = declaredColor, modifier = Modifier.weight(1f))
+            }
             MentiraColorBadge(label = "Real", color = actualColor, modifier = Modifier.weight(1f))
         }
     }

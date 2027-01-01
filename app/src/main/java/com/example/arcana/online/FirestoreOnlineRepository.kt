@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 private enum class OpType { GET, LIST, CREATE, UPDATE, DELETE }
@@ -36,6 +37,12 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
     )
 
     private val auth = Firebase.auth
+    private val lastCommittedHandSignatures = ConcurrentHashMap<String, String>()
+
+    fun clearRoomHandCache(roomCode: String) {
+        val prefix = "$roomCode|"
+        lastCommittedHandSignatures.keys.removeIf { it.startsWith(prefix) }
+    }
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -523,6 +530,9 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                 val snap = tx.get(ref)
                 val data = snap.data ?: throw IllegalStateException("La sala ya no existe.")
                 val room = OnlineRoomSnapshot.fromMap(data)
+                if (room.status != OnlineRoomStatus.WAITING) {
+                    throw IllegalStateException("No se puede editar el personaje una vez iniciada la partida.")
+                }
                 val targetSeat = room.players.find { it.id == targetSeatId }
                     ?: throw IllegalStateException("Participante no encontrado.")
                 val canEdit = targetSeat.uid == uid || (targetSeat.isBot && room.hostUid == uid)
@@ -603,7 +613,8 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
         room: OnlineRoomSnapshot,
         state: EnCasaGameState,
         lastActionId: String? = null,
-        presentationEvent: SharedPresentationEvent? = null
+        presentationEvent: SharedPresentationEvent? = null,
+        forceWriteAllHands: Boolean = false
     ): Result<Unit> {
         val path = "onlineRooms/${room.roomCode}"
         return try {
@@ -653,6 +664,7 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
                 put("pendingProcedurePublic", state.pendingProcedure?.let { OnlineProcedurePublic.fromEngine(it, state).toMap() })
                 put("winnerId", state.winnerId)
                 put("finishReason", state.finishReason.take(240))
+                put("lastEpidemiaChain", state.lastEpidemiaChain?.let { epidemiaChainToMap(it) })
                 put("lastEffectBanner", state.lastEffectBanner?.take(240))
                 put("lastActionId", lastActionId)
                 put("version", nextVersion)
@@ -667,22 +679,28 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
             // Note: keep explicit null for clearing optional pendingProcedurePublic on update
             batch.update(roomRef, publicRoomUpdate)
 
-            // Update each human player's strictly private hand document
-            for (seat in updatedSeats) {
-                if (!seat.isBot && seat.uid.isNotBlank()) {
-                    val cards = state.players.find { it.id == seat.id }?.hand.orEmpty()
-                    val handRef = roomRef.collection("privateHands").document(seat.uid)
-                    batch.set(
-                        handRef,
-                        mapOf(
-                            "ownerUid" to seat.uid,
-                            "roomCode" to room.roomCode,
-                            "hostUid" to uid,
-                            "cards" to cards.map { cardToMap(it) },
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
+            // Update ONLY human players whose private hand actually changed (cuts Firestore writes dramatically)
+            val handsToCommit = computeChangedPrivateHandSeats(
+                roomCode = room.roomCode,
+                seats = updatedSeats,
+                state = state,
+                previousSignatures = if (forceWriteAllHands) emptyMap() else lastCommittedHandSignatures,
+                forceWriteAll = forceWriteAllHands
+            )
+            val newSignatures = mutableMapOf<String, String>()
+            for ((seat, cards, sig) in handsToCommit) {
+                val handRef = roomRef.collection("privateHands").document(seat.uid)
+                batch.set(
+                    handRef,
+                    mapOf(
+                        "ownerUid" to seat.uid,
+                        "roomCode" to room.roomCode,
+                        "hostUid" to uid,
+                        "cards" to cards.map { cardToMap(it) },
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
-                }
+                )
+                newSignatures["${room.roomCode}|${seat.uid}"] = sig
             }
 
             // Persist full authoritative engineState for reconnect / host transfer
@@ -699,6 +717,7 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
             )
 
             batch.commit().await()
+            lastCommittedHandSignatures.putAll(newSignatures)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -775,6 +794,39 @@ class FirestoreOnlineRepository(private val db: FirebaseFirestore) {
         } catch (e: Exception) {
             handleFirestoreError(e, OpType.CREATE, path)
             Result.failure(e)
+        }
+    }
+
+    companion object {
+        fun handSignature(cards: List<ArcanaCard>): String {
+            if (cards.isEmpty()) return "0:"
+            val sb = StringBuilder(cards.size * 10 + 4)
+            sb.append(cards.size).append(':')
+            for (c in cards) {
+                sb.append(c.id).append(',')
+            }
+            return sb.toString()
+        }
+
+        fun computeChangedPrivateHandSeats(
+            roomCode: String,
+            seats: List<OnlineSeat>,
+            state: EnCasaGameState,
+            previousSignatures: Map<String, String>,
+            forceWriteAll: Boolean = false
+        ): List<Triple<OnlineSeat, List<ArcanaCard>, String>> {
+            val playersById = state.players.associateBy { it.id }
+            val result = mutableListOf<Triple<OnlineSeat, List<ArcanaCard>, String>>()
+            for (seat in seats) {
+                if (seat.isBot || seat.uid.isBlank()) continue
+                val cards = playersById[seat.id]?.hand.orEmpty()
+                val sig = handSignature(cards)
+                val cacheKey = "$roomCode|${seat.uid}"
+                if (forceWriteAll || previousSignatures[cacheKey] != sig) {
+                    result += Triple(seat, cards, sig)
+                }
+            }
+            return result
         }
     }
 }

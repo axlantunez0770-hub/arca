@@ -158,16 +158,30 @@ fun LocalPrivacyVeilScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = AntiqueGoldBright.copy(alpha = 0.18f),
+                        border = BorderStroke(1.2.dp, AntiqueGoldBright)
+                    ) {
+                        Text(
+                            text = "ES TU TURNO · TOMA EL TELÉFONO",
+                            color = AntiqueGoldBright,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 1.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                     TavernMiniAvatar(
                         relSeatIndex = activeSeatIndex,
-                        size = 82.dp,
+                        size = 86.dp,
                         highlighted = true,
                         characterId = activePlayer.characterId
                     )
                     Text(
                         text = activePlayer.name.uppercase(),
                         color = AntiqueGoldBright,
-                        fontSize = 22.sp,
+                        fontSize = 23.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = 1.2.sp,
                         textAlign = TextAlign.Center,
@@ -181,10 +195,10 @@ fun LocalPrivacyVeilScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Entrega el dispositivo a ${activePlayer.name} y asegúrate de que nadie más esté mirando.",
+                        text = "Entrega el teléfono a ${activePlayer.name}. Las demás personas pueden leer el resumen público mientras tanto.",
                         color = ParchmentText.copy(alpha = 0.90f),
-                        fontSize = 13.5.sp,
-                        lineHeight = 19.sp,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         textAlign = TextAlign.Center
                     )
 
@@ -256,6 +270,32 @@ fun LocalPrivacyVeilScreen(
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+
+                    // Show who plays next in exact table direction (zero private info)
+                    if (game.players.size > 1) {
+                        val nextIdx = (activeSeatIndex + game.direction.step() + game.players.size) % game.players.size
+                        val nextPlayer = game.players.getOrNull(nextIdx)
+                        if (nextPlayer != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = null,
+                                    tint = ArcaneShield,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Siguiente en turno: ${nextPlayer.name}",
+                                    color = ParchmentText.copy(alpha = 0.92f),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
 
                     // Last card + active color row

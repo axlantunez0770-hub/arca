@@ -14,19 +14,31 @@ class GameSettingsRepository(context: Context) {
     private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
     private val adapter = moshi.adapter(GameSettings::class.java)
 
+    @Volatile
+    private var cached: GameSettings? = null
+
     fun load(): GameSettings {
-        val raw = prefs.getString(KEY_SETTINGS, null) ?: return GameSettings.DEFAULT
-        return runCatching { adapter.fromJson(raw) ?: GameSettings.DEFAULT }
-            .getOrDefault(GameSettings.DEFAULT)
+        cached?.let { return it }
+        val raw = prefs.getString(KEY_SETTINGS, null)
+        val loaded = if (raw == null) {
+            GameSettings.DEFAULT
+        } else {
+            runCatching { adapter.fromJson(raw) ?: GameSettings.DEFAULT }
+                .getOrDefault(GameSettings.DEFAULT)
+        }
+        cached = loaded
+        return loaded
     }
 
     fun save(settings: GameSettings) {
+        cached = settings
         runCatching {
             prefs.edit().putString(KEY_SETTINGS, adapter.toJson(settings)).apply()
         }
     }
 
     fun reset(): GameSettings {
+        cached = GameSettings.DEFAULT
         prefs.edit().remove(KEY_SETTINGS).apply()
         return GameSettings.DEFAULT
     }

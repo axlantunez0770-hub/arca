@@ -44,7 +44,7 @@ import kotlinx.coroutines.delay
 /**
  * Demostración interactiva y completamente aislada de una habilidad.
  * - Reutiliza la mesa real [ArcanaTableView], las animaciones reales ([SkillPresentationOverlay],
- *   [MezclaImperfectaOverlay], [RevolverCylinderStage]) y los sonidos reales ([ArcanaSkillAudio]).
+ *   [MezclaImperfectaOverlay], [TableRevolver3D]) y los sonidos reales ([ArcanaSkillAudio]).
  * - Respeta [GameSettings.paceMode] y [GameSettings.animationSpeedFactor].
  * - NO modifica partidas guardadas, manos reales, mazo real, estadísticas ni conexiones online.
  */
@@ -118,9 +118,10 @@ fun SkillPreviewOverlay(
                 )
 
                 // 1) Mesa real de ARCANA en modo totalmente aislado y de solo lectura
+                val centerOwnsTitle = step.presentation != null || step.eventTitle != null
                 ArcanaTableView(
-                    title = "DEMO · ${skill.name.uppercase()}",
-                    subtitle = "Simulación aislada · ${gameSettings.paceMode.label}",
+                    title = if (centerOwnsTitle) "SIMULACIÓN DE HABILIDAD" else "DEMO · ${skill.name.uppercase()}",
+                    subtitle = "Vista aislada · ${gameSettings.paceMode.label}",
                     game = step.gameState,
                     viewerPlayer = step.gameState.players.firstOrNull(),
                     isViewerTurn = step.phase == com.example.arcana.engine.PreviewPhase.ACTIVE_TURN,
@@ -134,14 +135,14 @@ fun SkillPreviewOverlay(
                     onInspectSpecial = {},
                     activeColorSearch = step.activeColorSearch,
                     activeSkillPresentation = step.presentation,
-                    activeInstantNotification = step.instantNotification,
+                    activeInstantNotification = if (step.presentation != null) null else step.instantNotification,
                     activeMezclaAnim = step.activeMezclaAnim,
                     skillAudio = if (playbackState == PreviewPlaybackState.PLAYING) skillAudio else null,
                     isInteractionLocked = true,
                     animationsEnabled = gameSettings.animationsEnabled,
                     reducedMotion = gameSettings.reducedMotion,
                     isPaused = playbackState == PreviewPlaybackState.PAUSED,
-                    eventTitle = step.eventTitle,
+                    eventTitle = if (step.presentation != null) null else step.eventTitle,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -168,15 +169,19 @@ fun SkillPreviewOverlay(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.padding(horizontal = 24.dp)
                         ) {
-                            RevolverCylinderStage(
-                                size = 216.dp,
-                                cylinderAngleDeg = spinAngle,
-                                loadedChambers = if (step.phase.stepNumber == 4) 8 else 8,
-                                firedChambers = if (step.rouletteShotDidFire) 1 else 0,
-                                showBarrelPointer = step.phase.stepNumber >= 6,
-                                pointerAngleDeg = -35f,
-                                isImpact = step.rouletteBulletRevealed,
-                                isSuspense = step.phase.stepNumber == 6
+                            TableRevolver3D(
+                                cylinderSpinDeg = spinAngle,
+                                drumOpenFraction = if (step.phase.stepNumber == 4) 0.9f else 0f,
+                                chargeInsertProgress = if (step.phase.stepNumber == 4) 0.55f else 0f,
+                                spinArcAlpha = if (step.phase.stepNumber == 5) 0.8f else 0f,
+                                hammerPull = if (step.phase.stepNumber == 6) 1f else 0f,
+                                muzzleFlashAlpha = if (step.rouletteBulletRevealed) 0.9f else 0f,
+                                smokeProgress = if (step.rouletteBulletRevealed) 0.45f else 0f,
+                                liftAmount = if (step.phase.stepNumber >= 5) 0.4f else 0f,
+                                highQuality = !gameSettings.reducedMotion,
+                                modifier = Modifier
+                                    .width(268.dp)
+                                    .height(148.dp)
                             )
                             Surface(
                                 color = ObsidianElevated.copy(alpha = 0.92f),
@@ -188,10 +193,10 @@ fun SkillPreviewOverlay(
                             ) {
                                 Text(
                                     text = when (step.phase.stepNumber) {
-                                        4 -> "8 espacios: 7 vacíos + 1 bala oculta"
+                                        4 -> "Tambor abierto: 5 vacías y 1 carga oculta"
                                         5 -> "Cerrando y girando el tambor…"
-                                        6 -> "Apuntando… espera el disparo"
-                                        else -> "Vacío = sigue · Bala = roba 6 cartas"
+                                        6 -> "Amartillando… silencio en la mesa"
+                                        else -> "Vacío = sigue · Impacto = roba 8 cartas"
                                     },
                                     color = if (step.rouletteBulletRevealed) ArcaneCrimson else AntiqueGoldBright,
                                     fontSize = 12.sp,

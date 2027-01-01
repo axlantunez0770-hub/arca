@@ -30,6 +30,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -342,6 +343,7 @@ fun SetupMatchScreen(
                 },
                 favoriteCharacterIds = uiState.gameSettings.favoriteCharacterIds.toSet(),
                 onToggleFavorite = { charId -> viewModel.toggleFavoriteCharacter(charId) },
+                subtitleNote = "Cambio temporal solo para En Casa · No afecta tu skin Online ni se guarda al cerrar la app.",
                 onDismiss = { editingCharacterPlayerId = null }
             )
         }
@@ -1029,11 +1031,19 @@ fun ManualSwipeSelectionScreen(
                         Button(
                             onClick = { viewModel.manualSwipeDecide(false) },
                             colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             modifier = Modifier.weight(1f).height(52.dp).testTag("manual_reject_button")
                         ) {
-                            Icon(Icons.Rounded.Close, null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Close, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("RECHAZAR", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                "RECHAZAR",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedIconButton(
                             onClick = { viewModel.manualSwipeUndo() },
@@ -1045,11 +1055,19 @@ fun ManualSwipeSelectionScreen(
                         Button(
                             onClick = { viewModel.manualSwipeDecide(true) },
                             colors = ButtonDefaults.buttonColors(containerColor = CardGreenSurface),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             modifier = Modifier.weight(1f).height(52.dp).testTag("manual_accept_button")
                         ) {
-                            Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("ACEPTAR", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                "ACEPTAR",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                     OutlinedButton(

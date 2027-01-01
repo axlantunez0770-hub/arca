@@ -63,7 +63,7 @@ fun HomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             ArcanaTopBar(
-                title = "ARCANA REMIX",
+                title = "ARCANA",
                 subtitle = "Edición II · 112 Cartas · ${SkillLibrary.IMPLEMENTED_COUNT} Habilidades",
                 muted = uiState.audioSettings.muted,
                 onToggleMute = { viewModel.toggleMute() },
@@ -135,7 +135,7 @@ fun HomeScreen(
                             .padding(18.dp)
                     ) {
                         Text(
-                            text = "ARCANA REMIX",
+                            text = "ARCANA",
                             style = MaterialTheme.typography.displaySmall,
                             color = AntiqueGoldBright
                         )

@@ -33,31 +33,31 @@ object ArcanaBotEngine {
         val remainingCount = eligible.count { it !in responded }
 
         val (baseMin, baseMax, fairFloor) = when (bot.difficulty) {
-            BotDifficulty.EXPERTO -> Triple(560L, 860L, 440L)
-            BotDifficulty.MEDIO -> Triple(780L, 1120L, 580L)
-            BotDifficulty.FACIL -> Triple(1050L, 1450L, 760L)
+            BotDifficulty.EXPERTO -> Triple(760L, 1080L, 620L)
+            BotDifficulty.MEDIO -> Triple(980L, 1340L, 780L)
+            BotDifficulty.FACIL -> Triple(1240L, 1620L, 960L)
         }
         var delayMs = if (baseMax > baseMin) random.nextLong(baseMin, baseMax + 1L) else baseMin
 
         // Hand urgency: 1 card left stays competitive without snapping instantly
         if (bot.hand.size == 1) {
-            delayMs -= 100L
+            delayMs -= 90L
         } else if (bot.hand.size == 2) {
-            delayMs -= 50L
+            delayMs -= 45L
         }
 
         // Race tension: last remaining player would immediately suffer the +5 penalty
         if (remainingCount == 1) {
-            delayMs -= 100L
+            delayMs -= 80L
         }
         // Someone already called ¡UNO! -> heightened alertness
         if (responded.isNotEmpty()) {
-            delayMs -= 65L
+            delayMs -= 55L
         }
         // Public threat: an opponent is down to 1-2 cards
         val minOpponentCards = state.players.filter { it.id != bot.id }.minOfOrNull { it.hand.size } ?: 7
         if (minOpponentCards <= 2) {
-            delayMs -= 45L
+            delayMs -= 40L
         }
 
         return delayMs.coerceAtLeast(fairFloor)
@@ -73,12 +73,14 @@ object ArcanaBotEngine {
 
     data class BotTurnStep(
         val state: EnCasaGameState,
-        val kind: BotStepKind
+        val kind: BotStepKind,
+        val donorId: String? = null,
+        val amount: Int = 1
     )
 
     /**
      * Ejecuta el turno real del bot devolviendo cada paso en orden cronológico estricto:
-     * primero cada robo del mazo, después (si ya tiene carta jugable) el lanzamiento, o el pase final.
+     * primero cada robo del mazo o de donante (Mendigo), después (si ya tiene carta jugable) el lanzamiento, o el pase final.
      * Garantiza que la animación de robo SIEMPRE ocurra antes que la de lanzamiento.
      */
     fun performBotTurnSteps(state: EnCasaGameState, random: Random = Random.Default): List<BotTurnStep> {
@@ -88,41 +90,64 @@ object ArcanaBotEngine {
         val steps = mutableListOf<BotTurnStep>()
         val legal = bot.hand.filter { ArcanaGameEngine.canPlayCard(state, it) }
         if (legal.isEmpty()) {
-            // Maldición del Mendigo: respects strict 4-card hand cap and allows deck draw when all rivals have 1 card
+            // Maldición del Mendigo: hasta 4 robos/extracciones en el turno repartidos entre distintos donantes (cada uno conserva >=1 carta)
             if (ArcanaGameEngine.hasBeggarCurse(state, bot.id)) {
-                if (bot.hand.size >= DeckFactory.MAX_NORMAL_DRAW || state.drawsThisTurn >= DeckFactory.MAX_NORMAL_DRAW) {
-                    val passed = ArcanaGameEngine.passOrEndTurn(state, forceSystemSkip = true)
-                    if (passed != state) steps += BotTurnStep(passed, BotStepKind.PASS)
-                    return steps
-                }
-                if (ArcanaGameEngine.canBeggarDrawFromDeck(state, bot.id)) {
-                    val drawn = ArcanaGameEngine.beggarDrawFromDeck(state, 1)
-                    if (drawn != state) steps += BotTurnStep(drawn, BotStepKind.BEGGAR_DRAW)
-                    if (drawn.phase == GamePhase.FINISHED) return steps
-                    val updatedBot = drawn.currentPlayer ?: return steps
-                    val playableNow = updatedBot.hand.filter { ArcanaGameEngine.canPlayCard(drawn, it) }
+                var working = state
+                var lastDonorId: String? = null
+                var safety = 0
+                while (working.drawsThisTurn < DeckFactory.MAX_NORMAL_DRAW && working.phase == GamePhase.PLAYING && safety++ < 8) {
+                    val donors = ArcanaGameEngine.beggarEligibleDonors(working, bot.id)
+                    if (donors.isNotEmpty()) {
+                        // Prefer stealing from different donors with more cards so multi-donor flow feels natural
+                        val orderedDonors = donors.sortedWith(
+                            compareByDescending<Player> { it.id != lastDonorId }
+                                .thenByDescending { it.hand.size }
+                        )
+                        val pool = if (bot.difficulty == BotDifficulty.FACIL) donors else orderedDonors.take(2)
+                        val donor = pool.random(random)
+                        val maxTake = ArcanaGameEngine.maxBeggarStealFromDonor(working, donor)
+                        if (maxTake <= 0) break
+                        val unlocked = donor.hand.filterNot { working.isCardLocked(it.id) }.shuffled(random)
+                        val remaining = DeckFactory.MAX_NORMAL_DRAW - working.drawsThisTurn
+                        // Choose 1 or 2 cards per donor to allow varied multi-player steals
+                        val desired = if (donors.size > 1 && remaining > 1 && maxTake >= 2) {
+                            if (random.nextFloat() < 0.55f) 1 else 2
+                        } else {
+                            minOf(maxTake, remaining)
+                        }
+                        val chosenIds = unlocked.take(desired.coerceIn(1, maxTake)).map { it.id }
+                        val received = ArcanaGameEngine.beggarReceiveCards(working, donor.id, chosenIds)
+                        if (received == working) break
+                        steps += BotTurnStep(
+                            state = received,
+                            kind = BotStepKind.BEGGAR_RECEIVE,
+                            donorId = donor.id,
+                            amount = chosenIds.size
+                        )
+                        lastDonorId = donor.id
+                        working = received
+                    } else if (ArcanaGameEngine.canBeggarDrawFromDeck(working, bot.id)) {
+                        val drawn = ArcanaGameEngine.beggarDrawFromDeck(working, 1)
+                        if (drawn == working) break
+                        steps += BotTurnStep(drawn, BotStepKind.BEGGAR_DRAW, donorId = null, amount = 1)
+                        working = drawn
+                    } else {
+                        break
+                    }
+
+                    if (working.phase == GamePhase.FINISHED) return steps
+                    val updatedBot = working.currentPlayer ?: break
+                    val playableNow = updatedBot.hand.filter { ArcanaGameEngine.canPlayCard(working, it) }
                     if (playableNow.isNotEmpty()) {
-                        val played = ArcanaGameEngine.playCards(drawn, chooseCardsToPlay(drawn, updatedBot, playableNow, random), random)
-                        if (played != drawn) steps += BotTurnStep(played, BotStepKind.PLAY)
+                        val played = ArcanaGameEngine.playCards(working, chooseCardsToPlay(working, updatedBot, playableNow, random), random)
+                        if (played != working) steps += BotTurnStep(played, BotStepKind.PLAY)
                         return steps
                     }
-                    val passed = ArcanaGameEngine.passOrEndTurn(drawn, forceSystemSkip = true)
-                    if (passed != drawn) steps += BotTurnStep(passed, BotStepKind.PASS)
-                    return steps
                 }
-                val donor = ArcanaGameEngine.beggarEligibleDonors(state, bot.id).firstOrNull()
-                if (donor != null) {
-                    val unlocked = donor.hand.filterNot { state.isCardLocked(it.id) }
-                    val blindIdx = random.nextInt(unlocked.size)
-                    val requestedId = unlocked[blindIdx].id
-                    val received = ArcanaGameEngine.beggarReceiveCard(state, donor.id, requestedId)
-                    if (received != state) steps += BotTurnStep(received, BotStepKind.BEGGAR_RECEIVE)
-                    val passed = ArcanaGameEngine.passOrEndTurn(received, forceSystemSkip = true)
-                    if (passed != received) steps += BotTurnStep(passed, BotStepKind.PASS)
-                    return steps
+                if (working.phase != GamePhase.FINISHED) {
+                    val passed = ArcanaGameEngine.passOrEndTurn(working, forceSystemSkip = true)
+                    if (passed != working) steps += BotTurnStep(passed, BotStepKind.PASS)
                 }
-                val passed = ArcanaGameEngine.passOrEndTurn(state, forceSystemSkip = true)
-                if (passed != state) steps += BotTurnStep(passed, BotStepKind.PASS)
                 return steps
             }
             // Draw up to 4 cards step-by-step until playable, cap reached, or deck exhausted
@@ -201,14 +226,54 @@ object ArcanaBotEngine {
 
                 val best = legal.maxByOrNull { card ->
                     val colorScore = colorCounts[card.color] ?: 0
-                    val urgencyBonus = if (minOpponentCards <= 3 && (card.kind == CardKind.SPECIAL || card.kind == CardKind.SKIP)) 10 else 0
+                    val slotId = card.skillSlotNumber?.let { SkillId.fromSlot(it) }
+                    val unprotectedCount = state.players.count { it.id != bot.id && !ArcanaGameEngine.hasDome(state, it.id) }
+                    val botHasDome = ArcanaGameEngine.hasDome(state, bot.id)
+                    val minAllCards = state.players.minOfOrNull { it.hand.size } ?: 0
+                    val isSingleTargetAttack = slotId in setOf(
+                        SkillId.VINCULO_DE_SANGRE,
+                        SkillId.BAJO_CERO,
+                        SkillId.MALDICION_DEL_MENDIGO,
+                        SkillId.MALA_FORTUNA,
+                        SkillId.CADENAS_PERPETUAS,
+                        SkillId.OJO_DE_SENU,
+                        SkillId.LA_ULTIMA_MENTIRA
+                    )
+                    val domeWastePenalty = if (isSingleTargetAttack && unprotectedCount == 0) -14 else 0
+                    val selfDomeAdj = if (slotId == SkillId.DOMO_IMPENETRABLE) {
+                        when {
+                            botHasDome -> -12
+                            unlockedHand.size <= 3 || minOpponentCards <= 3 -> 9
+                            else -> 5
+                        }
+                    } else 0
+                    val balanceAdj = if (slotId == SkillId.EQUILIBRIO_PERFECTO) {
+                        when {
+                            bot.hand.size <= minAllCards -> -10
+                            bot.hand.size >= minAllCards + 4 -> 8
+                            else -> 0
+                        }
+                    } else 0
+                    val divideAdj = if (slotId == SkillId.DIVIDE_Y_VENCERAS && unlockedHand.size >= 6) 7 else 0
+                    val urgencyBonus = if (minOpponentCards <= 3 && (card.kind == CardKind.SPECIAL || card.kind == CardKind.SKIP)) {
+                        if (isSingleTargetAttack && unprotectedCount == 0) 0 else 10
+                    } else 0
+                    val isSacrificio = slotId == SkillId.SACRIFICIO
+                    val sacrificioAdj = if (isSacrificio) {
+                        when {
+                            unprotectedCount == 0 -> -12
+                            unlockedHand.size <= 2 && minOpponentCards > 2 -> -6
+                            minOpponentCards <= 3 -> 5
+                            else -> -2
+                        }
+                    } else 0
                     val kindScore = when (card.kind) {
                         CardKind.SPECIAL -> if (minOpponentCards <= 5) 6 else 3
                         CardKind.SKIP -> 5
                         CardKind.REVERSE -> 4
                         CardKind.NUMERIC -> 2
                     }
-                    kindScore + urgencyBonus + colorScore
+                    kindScore + urgencyBonus + colorScore + sacrificioAdj + domeWastePenalty + selfDomeAdj + balanceAdj + divideAdj
                 } ?: legal.first()
                 listOf(best.id)
             }
@@ -238,21 +303,23 @@ object ArcanaBotEngine {
         val unlockedOwn = responder.hand.filterNot { state.isCardLocked(it.id) }
 
         val result = when (proc.type) {
-            PendingProcedureType.CHOOSE_COLOR_WHEEL ->
-                ArcanaGameEngine.resolveColorWheel(state, bestColorInHand(responder, state, random, excludeCurrentActive = true))
+            PendingProcedureType.CHOOSE_COLOR_WHEEL -> {
+                val allowed = ArcanaGameEngine.allowedColorsForColorWheel(state.activeColor, proc.excludedColorOverride)
+                ArcanaGameEngine.resolveColorWheel(state, bestColorInHand(responder, state, random, allowedOverride = allowed))
+            }
 
             PendingProcedureType.VINCULO_DE_SANGRE -> {
-                val target = if (responder.difficulty == BotDifficulty.FACIL) others.random(random) else threat
+                val target = if (responder.difficulty == BotDifficulty.FACIL) unprotectedOthers.random(random) else threat
                 ArcanaGameEngine.resolveVinculoDeSangre(state, target.id)
             }
 
             PendingProcedureType.BUSQUEDA_COLORIDA -> {
-                val target = if (responder.difficulty == BotDifficulty.EXPERTO) responder else others.random(random)
+                val target = if (responder.difficulty == BotDifficulty.EXPERTO) responder else (unprotectedOthers + responder).random(random)
                 ArcanaGameEngine.resolveBusquedaColorida(state, bestColor, target.id, random)
             }
 
             PendingProcedureType.ROTACION_DE_MAZOS ->
-                ArcanaGameEngine.resolveRotacionDeMazos(state, if (random.nextBoolean()) TurnDirection.CLOCKWISE else TurnDirection.COUNTER_CLOCKWISE)
+                ArcanaGameEngine.resolveRotacionDeMazos(state, evaluateRotationDirection(state, responder, random))
 
             PendingProcedureType.DIVIDE_Y_VENCERAS -> {
                 val count = floor(unlockedOwn.size / 2.0).toInt()
@@ -290,7 +357,13 @@ object ArcanaBotEngine {
 
             PendingProcedureType.MALA_SELECCION -> {
                 if (proc.step == 0) {
-                    ArcanaGameEngine.submitMalaSeleccionActivatorColor(state, CardColor.PLAYABLE_COLORS.random(random))
+                    val secretColor = if (responder.difficulty == BotDifficulty.FACIL) {
+                        CardColor.PLAYABLE_COLORS.random(random)
+                    } else {
+                        // Pick the playable color the bot holds the MOST of so fewer remain with rivals
+                        bestColorInHand(responder, state, random)
+                    }
+                    ArcanaGameEngine.submitMalaSeleccionActivatorColor(state, secretColor)
                 } else {
                     // Strictly exclude black/+2, uncolored, and locked cards!
                     val validColoredCards = unlockedOwn.filter {
@@ -298,25 +371,33 @@ object ArcanaBotEngine {
                     }
                     val choice = if (validColoredCards.isEmpty()) {
                         "NONE"
+                    } else if (responder.difficulty == BotDifficulty.EXPERTO) {
+                        val counts = validColoredCards.groupingBy { it.color }.eachCount()
+                        validColoredCards.maxByOrNull { counts[it.color] ?: 0 }?.id ?: validColoredCards.first().id
                     } else {
-                        val preferredColor = CardColor.PLAYABLE_COLORS.random(random)
-                        val pick = validColoredCards.firstOrNull { it.color == preferredColor }
-                            ?: validColoredCards.random(random)
-                        pick.id
+                        validColoredCards.random(random).id
                     }
                     ArcanaGameEngine.submitMalaSeleccionCard(state, responderId, choice)
                 }
             }
 
             PendingProcedureType.COLOR_PROHIBIDO -> {
-                val leastColor = CardColor.PLAYABLE_COLORS.minByOrNull { c -> unlockedOwn.count { it.color == c } } ?: CardColor.ROJO
+                val currentBanned = ArcanaGameEngine.bannedColor(state)
+                val candidates = CardColor.PLAYABLE_COLORS.filter { it != currentBanned }.ifEmpty { CardColor.PLAYABLE_COLORS }
+                val leastColor = candidates.minByOrNull { c -> unlockedOwn.count { it.color == c } } ?: CardColor.ROJO
                 ArcanaGameEngine.resolveColorProhibido(state, leastColor)
             }
 
             PendingProcedureType.MEZCLA_IMPERFECTA -> {
                 val totalUnlocked = state.players.sumOf { p -> p.hand.count { !state.isCardLocked(it.id) } }
                 val remainder = totalUnlocked % state.players.size
-                val fewer = others.take(remainder.coerceAtMost(others.size)).map { it.id }
+                // Fair & smart: give fewer cards to highest-hand rivals instead of always favoring seat 0
+                val fewerPool = if (responder.difficulty == BotDifficulty.FACIL) {
+                    others.shuffled(random)
+                } else {
+                    others.sortedByDescending { it.hand.size }
+                }
+                val fewer = fewerPool.take(remainder.coerceAtMost(others.size)).map { it.id }
                 ArcanaGameEngine.resolveMezclaImperfecta(state, responderId, fewer, random)
             }
 
@@ -326,15 +407,16 @@ object ArcanaBotEngine {
             PendingProcedureType.RULETA_RUSA -> {
                 val nonActivator = state.players.filter { it.id != proc.activatorPlayerId }
                 if (proc.step == 0) {
-                    val chosen = if (nonActivator.size <= 1) {
-                        nonActivator.map { it.id }
+                    val unprotectedNonAct = nonActivator.filterNot { ArcanaGameEngine.hasDome(state, it.id) }.ifEmpty { nonActivator }
+                    val chosen = if (unprotectedNonAct.size <= 1) {
+                        unprotectedNonAct.map { it.id }
                     } else {
                         val count = when (responder.difficulty) {
-                            BotDifficulty.FACIL -> nonActivator.size
-                            BotDifficulty.MEDIO -> nonActivator.size
-                            BotDifficulty.EXPERTO -> maxOf(1, nonActivator.size - 1)
+                            BotDifficulty.FACIL -> unprotectedNonAct.size
+                            BotDifficulty.MEDIO -> unprotectedNonAct.size
+                            BotDifficulty.EXPERTO -> maxOf(1, unprotectedNonAct.size - 1)
                         }
-                        nonActivator.sortedBy { it.hand.size }.take(count).map { it.id }
+                        unprotectedNonAct.sortedBy { it.hand.size }.take(count).map { it.id }
                     }
                     val unprotectedStarterPool = chosen.filterNot { ArcanaGameEngine.hasDome(state, it) }.ifEmpty { chosen }
                     val starter = if (responder.difficulty == BotDifficulty.FACIL) {
@@ -381,7 +463,7 @@ object ArcanaBotEngine {
 
             PendingProcedureType.LA_ULTIMA_MENTIRA -> when (proc.step) {
                 0 -> {
-                    val target = if (responder.difficulty == BotDifficulty.FACIL) others.random(random) else threat
+                    val target = if (responder.difficulty == BotDifficulty.FACIL) unprotectedOthers.random(random) else threat
                     ArcanaGameEngine.submitMentiraSetup(state, target.id, bestColor, random)
                 }
                 1 -> {
@@ -401,27 +483,22 @@ object ArcanaBotEngine {
                     }
                 }
                 2 -> {
-                    // Target bot sees only the card it picked; decides honestly or bluffs based on difficulty
+                    // Target bot sees only the card it picked; answers «Sí, saqué la que me pediste» or «No, saqué otra»
                     val chosen = responder.hand.firstOrNull { it.id == proc.drawnMentiraCardId }
                     val actualColor = chosen?.let { it.color ?: CardColor.NEGRO } ?: CardColor.ROJO
+                    val requested = proc.selectedColor ?: CardColor.ROJO
+                    val actuallyHasRequested = (actualColor == requested)
                     val bluffChance = when (responder.difficulty) {
                         BotDifficulty.FACIL -> 0.25f
                         BotDifficulty.MEDIO -> 0.40f
                         BotDifficulty.EXPERTO -> 0.52f
                     }
-                    val declared = if (random.nextFloat() >= bluffChance) {
-                        actualColor
-                    } else {
-                        val requested = proc.selectedColor ?: CardColor.ROJO
-                        val alts = CardColor.PLAYABLE_COLORS.filter { it != actualColor }
-                        if (actualColor == requested) alts.random(random)
-                        else if (random.nextFloat() < 0.5f) requested else alts.random(random)
-                    }
-                    ArcanaGameEngine.submitMentiraDeclareColor(state, declared)
+                    val claimedHas = if (random.nextFloat() >= bluffChance) actuallyHasRequested else !actuallyHasRequested
+                    ArcanaGameEngine.submitMentiraClaim(state, claimedHas)
                 }
                 else -> {
-                    // Activator bot judges purely by public info (requested vs declared color; NEVER inspects drawnMentiraCardId or private hand!)
-                    val claimedMatchesRequested = proc.claimedColor != null && proc.claimedColor == proc.selectedColor
+                    // Activator bot judges purely by public info (requested vs binary claim; NEVER inspects drawnMentiraCardId or private hand!)
+                    val claimedMatchesRequested = proc.claimedHasColor ?: (proc.claimedColor != null && proc.claimedColor == proc.selectedColor)
                     val suspicion = when (responder.difficulty) {
                         BotDifficulty.FACIL -> 0.48f
                         BotDifficulty.MEDIO -> if (claimedMatchesRequested) 0.46f else 0.55f
@@ -435,7 +512,9 @@ object ArcanaBotEngine {
 
             PendingProcedureType.JUICIO_FINAL -> {
                 if (proc.step == 0) {
-                    val two = unprotectedOthers.take(2)
+                    // Always judge the 2 unprotected leaders (fewest cards), never seat 0 by default!
+                    val rankedTargets = unprotectedOthers.sortedBy { it.hand.size }
+                    val two = rankedTargets.take(2)
                     if (two.size == 2) ArcanaGameEngine.selectJuicioPlayers(state, two[0].id, two[1].id)
                     else ArcanaGameEngine.selectJuicioPlayers(state, responderId, threat.id)
                 } else {
@@ -517,6 +596,41 @@ object ArcanaBotEngine {
                 ArcanaGameEngine.acknowledgeProcedureReveal(
                     state.copy(pendingProcedure = proc.copy(revealReady = true, revealSummary = "${responder.name} desató Epidemia (10 turnos unitarios)."))
                 )
+
+            PendingProcedureType.SACRIFICIO -> {
+                val sacOv = state.skillOverrides[SkillId.SACRIFICIO.slotNumber]
+                val cardsPerTurn = (sacOv?.penaltyCards ?: 2).coerceIn(1, 5)
+                val maxTurns = (sacOv?.maxTargets ?: 3).coerceIn(1, 5)
+                val unprotectedRivals = others.filterNot { ArcanaGameEngine.hasDome(state, it.id) }
+                val minRivalHand = unprotectedRivals.minOfOrNull { it.hand.size } ?: 99
+                val chosenTurns = when (responder.difficulty) {
+                    BotDifficulty.FACIL -> if (unprotectedRivals.isEmpty()) 1 else if (random.nextFloat() < 0.72f) 1 else minOf(2, maxTurns)
+                    BotDifficulty.MEDIO -> when {
+                        unprotectedRivals.isEmpty() -> 1
+                        minRivalHand <= 2 && responder.hand.size >= 3 -> minOf(2, maxTurns)
+                        unprotectedRivals.size >= 3 && minRivalHand <= 3 -> minOf(2, maxTurns)
+                        else -> 1
+                    }
+                    BotDifficulty.EXPERTO -> {
+                        if (unprotectedRivals.isEmpty()) {
+                            1
+                        } else {
+                            (1..maxTurns).maxByOrNull { t ->
+                                val threatWeight = when {
+                                    minRivalHand <= 1 -> 5.0
+                                    minRivalHand <= 3 -> 3.0
+                                    else -> 1.4
+                                }
+                                val gain = unprotectedRivals.size * (t * cardsPerTurn.toDouble()) * threatWeight
+                                val selfCost = t * (if (responder.hand.size <= 2) 10.0 else if (responder.hand.size <= 4) 5.5 else 3.2)
+                                val existingSkipsPenalty = (state.pendingForcedSkips[responderId] ?: 0) * t * 2.5
+                                gain - selfCost - existingSkipsPenalty
+                            } ?: 1
+                        }
+                    }
+                }
+                ArcanaGameEngine.resolveSacrificio(state, chosenTurns.coerceIn(1, maxTurns))
+            }
         }
 
         // Anti-deadlock safeguard: if a skill validator ever rejected the bot's primary choice,
@@ -536,7 +650,7 @@ object ArcanaBotEngine {
             PendingProcedureType.DIVIDE_Y_VENCERAS -> ArcanaGameEngine.resolveDivideYVenceras(state, emptyList())
             PendingProcedureType.GOLPE_EN_CADENA -> ArcanaGameEngine.stepGolpeEnCadena(state, true)
             PendingProcedureType.CHOOSE_COLOR_WHEEL -> {
-                val validFallback = ArcanaGameEngine.allowedColorsForColorWheel(state.activeColor).firstOrNull() ?: CardColor.ROJO
+                val validFallback = ArcanaGameEngine.allowedColorsForColorWheel(state.activeColor, proc.excludedColorOverride).firstOrNull() ?: CardColor.ROJO
                 ArcanaGameEngine.resolveColorWheel(state, validFallback)
             }
             PendingProcedureType.MALA_SELECCION -> ArcanaGameEngine.submitMalaSeleccionCard(state, responderId, "NONE")
@@ -549,6 +663,7 @@ object ArcanaBotEngine {
                 val fallback = unlockedOwn.take(excess).map { it.id }
                 ArcanaGameEngine.submitEquilibrioPerfectoChoice(state, responderId, fallback)
             }
+            PendingProcedureType.SACRIFICIO -> ArcanaGameEngine.resolveSacrificio(state, 1)
             PendingProcedureType.EL_ULTIMO -> state
             else -> ArcanaGameEngine.acknowledgeProcedureReveal(
                 state.copy(pendingProcedure = proc.copy(revealReady = true, revealSummary = "${responder.name} completó el procedimiento."))
@@ -589,17 +704,49 @@ object ArcanaBotEngine {
         }
     }
 
+    private fun evaluateRotationDirection(
+        state: EnCasaGameState,
+        bot: Player,
+        random: Random
+    ): TurnDirection {
+        if (bot.difficulty == BotDifficulty.FACIL || state.players.size <= 2) {
+            return if (random.nextBoolean()) TurnDirection.CLOCKWISE else TurnDirection.COUNTER_CLOCKWISE
+        }
+        val n = state.players.size
+        val botIdx = state.players.indexOfFirst { it.id == bot.id }.coerceAtLeast(0)
+        fun score(dir: TurnDirection): Double {
+            val giveTo = state.players[ArcanaGameEngine.nextIndex(botIdx, dir, n)]
+            val receiveFrom = state.players[ArcanaGameEngine.nextIndex(botIdx, if (dir == TurnDirection.CLOCKWISE) TurnDirection.COUNTER_CLOCKWISE else TurnDirection.CLOCKWISE, n)]
+            // Want to RECEIVE the smallest hand, and PASS our big hand to the rival with the fewest cards!
+            val receiveBenefit = (12 - receiveFrom.hand.size.coerceAtMost(12)).toDouble() * 1.4
+            val giveBenefit = if (bot.hand.size > giveTo.hand.size) {
+                (bot.hand.size - giveTo.hand.size).toDouble() * 1.1
+            } else {
+                0.0
+            }
+            return receiveBenefit + giveBenefit
+        }
+        val cw = score(TurnDirection.CLOCKWISE)
+        val ccw = score(TurnDirection.COUNTER_CLOCKWISE)
+        return when {
+            cw > ccw -> TurnDirection.CLOCKWISE
+            ccw > cw -> TurnDirection.COUNTER_CLOCKWISE
+            else -> if (random.nextBoolean()) TurnDirection.CLOCKWISE else TurnDirection.COUNTER_CLOCKWISE
+        }
+    }
+
     private fun bestColorInHand(
         bot: Player,
         state: EnCasaGameState,
         random: Random,
-        excludeCurrentActive: Boolean = false
+        excludeCurrentActive: Boolean = false,
+        allowedOverride: List<CardColor>? = null
     ): CardColor {
-        val banned = ArcanaGameEngine.bannedColor(state)
-        val base = if (excludeCurrentActive) {
-            ArcanaGameEngine.allowedColorsForColorWheel(state.activeColor)
-        } else {
-            CardColor.PLAYABLE_COLORS
+        val banned = ArcanaGameEngine.bannedColorForPlayer(state, bot.id)
+        val base = when {
+            allowedOverride != null -> allowedOverride
+            excludeCurrentActive -> ArcanaGameEngine.allowedColorsForColorWheel(state.activeColor)
+            else -> CardColor.PLAYABLE_COLORS
         }
         val candidates = base.filter { it != banned }.ifEmpty { base }
         val unlocked = bot.hand.filterNot { state.isCardLocked(it.id) }

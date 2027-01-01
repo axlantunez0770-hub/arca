@@ -8,9 +8,17 @@ import com.example.arcana.data.*
  */
 object ArcanaPaceController {
 
-    private const val LEARNING_EXTRA_BOT_MS = 450L
+    private const val LEARNING_EXTRA_BOT_MS = 280L
     private const val LEARNING_EXTRA_HUD_MS = 1800L
-    private const val LEARNING_EXTRA_READ_MS = 550L
+    private const val LEARNING_EXTRA_READ_MS = 320L
+
+    const val BOT_THINK_MIN_MS = 720L
+    const val BOT_THINK_MAX_MS = 2150L
+    const val BOT_POST_MIN_MS = 280L
+    const val BOT_POST_MAX_MS = 1450L
+    const val BOT_ROULETTE_SUSPENSE_MIN_MS = 650L
+    const val BOT_ROULETTE_SUSPENSE_MAX_MS = 1350L
+    const val QUIEN_DA_MAS_REVEAL_MIN_MS = 3000L
 
     fun scaledDuration(
         baseMs: Long,
@@ -24,18 +32,85 @@ object ArcanaPaceController {
         return ((baseMs * reducedFactor) / speed).toLong().coerceIn(minMs, maxMs)
     }
 
+    /**
+     * Tiempo de pensamiento unificado y equilibrado para bots tanto en modo En Casa como Online.
+     * Evita tanto respuestas instantáneas/robóticas en local como demoras largas en Online.
+     */
     fun botThinkDelayMs(difficulty: BotDifficulty, settings: GameSettings): Long {
         val base = settings.botDelayFor(difficulty)
         val learningExtra = if (settings.learningModeEnabled) LEARNING_EXTRA_BOT_MS else 0L
         val speed = settings.animationSpeedMultiplier.coerceIn(0.6f, 1.8f)
-        val adjusted = ((base + learningExtra) / (if (speed > 1f) (1f + (speed - 1f) * 0.55f) else 1f)).toLong()
-        return adjusted.coerceIn(450L, 5500L)
+        val speedFactor = if (speed > 1f) 1f + (speed - 1f) * 0.55f else 1f
+        val adjusted = ((base + learningExtra) / speedFactor).toLong()
+        return adjusted.coerceIn(BOT_THINK_MIN_MS, BOT_THINK_MAX_MS)
     }
 
+    fun botRouletteSuspenseMs(difficulty: BotDifficulty, settings: GameSettings): Long =
+        botThinkDelayMs(difficulty, settings).coerceIn(BOT_ROULETTE_SUSPENSE_MIN_MS, BOT_ROULETTE_SUSPENSE_MAX_MS)
+
+    fun botStepPauseMs(kind: ArcanaBotEngine.BotStepKind, settings: GameSettings): Long = when (kind) {
+        ArcanaBotEngine.BotStepKind.DRAW,
+        ArcanaBotEngine.BotStepKind.BEGGAR_DRAW ->
+            scaledDuration(settings.drawCardMs, settings, minMs = 280L, maxMs = 950L) + 120L
+        ArcanaBotEngine.BotStepKind.BEGGAR_RECEIVE ->
+            scaledDuration(settings.drawCardMs + 150L, settings, minMs = 520L, maxMs = 1350L) + 140L
+        ArcanaBotEngine.BotStepKind.PLAY,
+        ArcanaBotEngine.BotStepKind.PASS ->
+            scaledDuration(260L, settings, minMs = 180L, maxMs = 460L)
+    }
+
+    fun ojoScoutBeatMs(settings: GameSettings): Long =
+        scaledDuration(650L, settings, minMs = 320L, maxMs = 900L)
+
     fun botPostActionPauseMs(settings: GameSettings, isImportantEvent: Boolean): Long {
-        val base = if (isImportantEvent) settings.eventReadPauseMs else (settings.eventReadPauseMs * 0.45f).toLong()
+        val base = if (isImportantEvent) (settings.eventReadPauseMs * 0.65f).toLong() else (settings.eventReadPauseMs * 0.36f).toLong()
         val learningExtra = if (settings.learningModeEnabled && isImportantEvent) LEARNING_EXTRA_READ_MS else 0L
-        return (base + learningExtra).coerceIn(220L, 4500L)
+        return (base + learningExtra).coerceIn(BOT_POST_MIN_MS, BOT_POST_MAX_MS)
+    }
+
+    /**
+     * Reloj compartido de la carrera ¡UNO! (`EL_ULTIMO`) para que En Casa y Online
+     * evalúen plazos desde el inicio común de la carrera sin apilar retrasos por bot.
+     */
+    class UnoRaceClock(
+        val procId: String,
+        val startMs: Long = System.currentTimeMillis()
+    ) {
+        private val targetOffsets = mutableMapOf<String, Long>()
+        private var lastRespondedCount: Int = -1
+
+        fun nextBotDeadline(
+            state: EnCasaGameState,
+            nowMs: Long = System.currentTimeMillis(),
+            evaluateDelay: (EnCasaGameState, Player) -> Long = { s, b ->
+                ArcanaBotEngine.evaluateUnoReactionDelayMs(s, b)
+            }
+        ): Pair<Player, Long>? {
+            val proc = state.pendingProcedure ?: return null
+            if (proc.id != procId || proc.type != PendingProcedureType.EL_ULTIMO || !proc.unoRaceActive || proc.revealReady) {
+                return null
+            }
+            val eligible = proc.unoEligiblePlayerIds.ifEmpty {
+                state.players.filter { it.id != proc.activatorPlayerId && !ArcanaGameEngine.hasDome(state, it.id) }.map { it.id }
+            }
+            val remainingBots = state.players.filter {
+                it.type == PlayerType.BOT && it.id in eligible && it.id !in proc.unoResponseOrder
+            }
+            if (remainingBots.isEmpty()) return null
+
+            val respondedChanged = proc.unoResponseOrder.size != lastRespondedCount
+            lastRespondedCount = proc.unoResponseOrder.size
+            for (bot in remainingBots) {
+                val existing = targetOffsets[bot.id]
+                if (existing == null || respondedChanged) {
+                    val evaluated = evaluateDelay(state, bot)
+                    targetOffsets[bot.id] = if (existing == null) evaluated else minOf(existing, evaluated)
+                }
+            }
+            val nextBot = remainingBots.minByOrNull { targetOffsets[it.id] ?: Long.MAX_VALUE } ?: return null
+            val targetAtMs = startMs + (targetOffsets[nextBot.id] ?: 780L)
+            return nextBot to (targetAtMs - nowMs).coerceAtLeast(0L)
+        }
     }
 
     fun eventHudDurationMs(settings: GameSettings): Long {

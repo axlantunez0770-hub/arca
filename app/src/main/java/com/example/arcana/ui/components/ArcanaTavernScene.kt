@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import com.example.arcana.data.GraphicsQuality
 import com.example.arcana.data.TurnDirection
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.AntiqueGoldBright
@@ -49,8 +50,19 @@ fun ArcanaTavernBackdrop(
     isWideScreen: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val quality = LocalGraphicsQuality.current
     // Reusable scratch Path for lightweight animated flame tongues (zero per-frame allocations)
     val flamePath = remember { Path() }
+    val emberSeeds = remember {
+        listOf(
+            Triple(0.84f, 0.14f, 0.0f),
+            Triple(0.88f, 0.22f, 1.3f),
+            Triple(0.80f, 0.18f, 2.7f),
+            Triple(0.11f, 0.78f, 0.8f),
+            Triple(0.07f, 0.68f, 2.1f),
+            Triple(0.92f, 0.62f, 3.6f)
+        )
+    }
 
     Box(
         modifier = modifier
@@ -236,16 +248,18 @@ fun ArcanaTavernBackdrop(
                     // 1. Static tavern interior
                     drawRect(brush = roomBgBrush)
                     drawRect(brush = wallBrush, size = Size(w, wallBottom))
-                    val rowH = (wallBottom / 4f).coerceAtLeast(18f)
-                    val bricks = if (isWideScreen) 12 else 7
-                    val brickW = w / bricks
-                    for (row in 0..4) {
-                        val y = row * rowH
-                        drawLine(Color(0x28080505), Offset(0f, y), Offset(w, y), 2f)
-                        val stagger = if (row % 2 == 0) 0f else brickW * 0.5f
-                        for (b in 0..bricks) {
-                            val bx = b * brickW + stagger
-                            drawLine(Color(0x20080505), Offset(bx, y), Offset(bx, (y + rowH).coerceAtMost(wallBottom)), 1.6f)
+                    if (quality != GraphicsQuality.BAJA) {
+                        val rowH = (wallBottom / 4f).coerceAtLeast(18f)
+                        val bricks = if (isWideScreen) 12 else 7
+                        val brickW = w / bricks
+                        for (row in 0..4) {
+                            val y = row * rowH
+                            drawLine(Color(0x28080505), Offset(0f, y), Offset(w, y), 2f)
+                            val stagger = if (row % 2 == 0) 0f else brickW * 0.5f
+                            for (b in 0..bricks) {
+                                val bx = b * brickW + stagger
+                                drawLine(Color(0x20080505), Offset(bx, y), Offset(bx, (y + rowH).coerceAtMost(wallBottom)), 1.6f)
+                            }
                         }
                     }
 
@@ -414,41 +428,68 @@ fun ArcanaTavernBackdrop(
                 val fby = fireTop + fireH * 0.90f
                 val fScale = 0.88f + 0.16f * flamePulse
 
-                drawCircle(
-                    color = Color(0xFFFF7A26).copy(alpha = 0.11f + 0.06f * flamePulse),
-                    center = Offset(fpX + fpW * 0.5f, fpY + fpH * 0.72f),
-                    radius = w * 0.24f
-                )
+                if (quality.showAdvancedGlows) {
+                    drawCircle(
+                        color = Color(0xFFFF7A26).copy(alpha = 0.11f + 0.06f * flamePulse),
+                        center = Offset(fpX + fpW * 0.5f, fpY + fpH * 0.72f),
+                        radius = w * 0.24f
+                    )
+                }
                 drawFlameTongueReused(flamePath, Offset(fcx - fireW * 0.16f, fby - 4f), fireW * 0.24f, fireH * 0.44f * fScale, Color(0xFFE64815))
                 drawFlameTongueReused(flamePath, Offset(fcx + fireW * 0.16f, fby - 4f), fireW * 0.22f, fireH * 0.40f * fScale, Color(0xFFE64815))
                 drawFlameTongueReused(flamePath, Offset(fcx, fby - 4f), fireW * 0.32f, fireH * 0.60f * fScale, Color(0xFFFF8C24))
                 drawFlameTongueReused(flamePath, Offset(fcx, fby - 2f), fireW * 0.18f, fireH * 0.36f * fScale, Color(0xFFFFE57F))
 
                 // Candle flames & soft warm halos (no per-frame Brush allocation!)
-                drawTinyCandleFlame(flamePath, Offset(w * 0.045f, h * 0.22f), if (isWideScreen) 1.05f else 0.72f, flamePulse)
-                drawTinyCandleFlame(flamePath, Offset(w * 0.955f, h * 0.34f), if (isWideScreen) 1.15f else 0.78f, 1f - flamePulse * 0.35f)
-                drawTinyCandleFlame(flamePath, Offset(w * 0.05f, h * 0.88f), if (isWideScreen) 1.25f else 0.85f, flamePulse)
+                drawTinyCandleFlame(flamePath, Offset(w * 0.045f, h * 0.22f), if (isWideScreen) 1.05f else 0.72f, flamePulse, quality.showAdvancedGlows)
+                drawTinyCandleFlame(flamePath, Offset(w * 0.955f, h * 0.34f), if (isWideScreen) 1.15f else 0.78f, 1f - flamePulse * 0.35f, quality.showAdvancedGlows)
+                drawTinyCandleFlame(flamePath, Offset(w * 0.05f, h * 0.88f), if (isWideScreen) 1.25f else 0.85f, flamePulse, quality.showAdvancedGlows)
                 if (isWideScreen) {
-                    drawTinyCandleFlame(flamePath, Offset(w * 0.085f, h * 0.91f), 0.95f, 0.7f + flamePulse * 0.3f)
+                    drawTinyCandleFlame(flamePath, Offset(w * 0.085f, h * 0.91f), 0.95f, 0.7f + flamePulse * 0.3f, quality.showAdvancedGlows)
+                }
+
+                // Ambient embers scaled by GraphicsQuality (0 on Baja/Media, subtle in Alta, full in Ultra)
+                if (quality.showAmbientEmbers) {
+                    val emberCount = if (quality == GraphicsQuality.ULTRA) emberSeeds.size else 3
+                    for (i in 0 until emberCount) {
+                        val (exFrac, eyFrac, phase) = emberSeeds[i]
+                        val drift = sin((flamePulse * 2f * PI + phase).toDouble()).toFloat()
+                        val ex = w * exFrac + drift * 10f
+                        val ey = h * eyFrac - flamePulse * 18f
+                        val alpha = (0.28f + 0.30f * ((drift + 1f) * 0.5f)).coerceIn(0f, 0.65f)
+                        drawCircle(
+                            color = Color(0xFFFFC15E).copy(alpha = alpha),
+                            radius = if (quality == GraphicsQuality.ULTRA) 2.8f else 2.1f,
+                            center = Offset(ex, ey)
+                        )
+                    }
                 }
             }
     )
 }
 
-private fun DrawScope.drawTinyCandleFlame(scratch: Path, base: Offset, scale: Float, pulse: Float) {
+private fun DrawScope.drawTinyCandleFlame(
+    scratch: Path,
+    base: Offset,
+    scale: Float,
+    pulse: Float,
+    drawHalos: Boolean
+) {
     val cw = 11f * scale
     val ch = 26f * scale
     val flameCenter = Offset(base.x, base.y - ch - 10f * scale)
-    drawCircle(
-        color = Color(0xFFFFB24A).copy(alpha = 0.13f + 0.07f * pulse),
-        center = flameCenter,
-        radius = 48f * scale
-    )
-    drawCircle(
-        color = Color(0xFFFFE082).copy(alpha = 0.18f + 0.08f * pulse),
-        center = flameCenter,
-        radius = 22f * scale
-    )
+    if (drawHalos) {
+        drawCircle(
+            color = Color(0xFFFFB24A).copy(alpha = 0.13f + 0.07f * pulse),
+            center = flameCenter,
+            radius = 48f * scale
+        )
+        drawCircle(
+            color = Color(0xFFFFE082).copy(alpha = 0.18f + 0.08f * pulse),
+            center = flameCenter,
+            radius = 22f * scale
+        )
+    }
     val fH = (16f + 4f * pulse) * scale
     drawFlameTongueReused(scratch, Offset(base.x, base.y - ch - 1f), cw * 0.8f, fH, Color(0xFFFFA73B))
     drawFlameTongueReused(scratch, Offset(base.x, base.y - ch), cw * 0.42f, fH * 0.58f, Color(0xFFFFF8D6))

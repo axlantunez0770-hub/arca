@@ -262,7 +262,11 @@ fun InstantSkillNotificationBanner(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    TavernMiniAvatar(relSeatIndex = notif.activatorRelSeatIndex, size = 18.dp)
+                    TavernMiniAvatar(
+                        relSeatIndex = notif.activatorRelSeatIndex,
+                        size = 18.dp,
+                        characterId = notif.activatorCharacterId
+                    )
                     Text(
                         text = notif.activatorName.take(10),
                         color = ParchmentText,
@@ -277,7 +281,11 @@ fun InstantSkillNotificationBanner(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
-                        TavernMiniAvatar(relSeatIndex = notif.targetRelSeatIndex, size = 18.dp)
+                        TavernMiniAvatar(
+                            relSeatIndex = notif.targetRelSeatIndex,
+                            size = 18.dp,
+                            characterId = notif.targetCharacterId
+                        )
                         Text(
                             text = notif.targetName.take(10),
                             color = AntiqueGoldBright,
@@ -427,10 +435,10 @@ private fun ActiveEffectMagicChip(
         ArcanaSkillEmblem(skillId = skillId, size = 24.dp)
         when {
             eff.type == ActiveEffectType.VINCULO_DE_SANGRE && sourcePlayer != null && targetPlayer != null -> {
-                TavernMiniAvatar(relSeatIndex = sourceRel, size = 19.dp)
+                TavernMiniAvatar(relSeatIndex = sourceRel, size = 19.dp, characterId = sourcePlayer.characterId)
                 Text(sourcePlayer.name.take(7), color = ParchmentText, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text("→", color = ArcaneCrimson, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                TavernMiniAvatar(relSeatIndex = targetRel, size = 19.dp)
+                TavernMiniAvatar(relSeatIndex = targetRel, size = 19.dp, characterId = targetPlayer.characterId)
                 Text(targetPlayer.name.take(7), color = Color(0xFFFFD0D8), fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
             }
             eff.type == ActiveEffectType.COLOR_PROHIBIDO && eff.colorParam != null -> {
@@ -454,11 +462,11 @@ private fun ActiveEffectMagicChip(
                 Text("Daltonismo", color = AntiqueGoldBright, fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
             }
             targetPlayer != null -> {
-                TavernMiniAvatar(relSeatIndex = targetRel, size = 19.dp)
+                TavernMiniAvatar(relSeatIndex = targetRel, size = 19.dp, characterId = targetPlayer.characterId)
                 Text(targetPlayer.name.take(9), color = ParchmentText, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             sourcePlayer != null -> {
-                TavernMiniAvatar(relSeatIndex = sourceRel, size = 19.dp)
+                TavernMiniAvatar(relSeatIndex = sourceRel, size = 19.dp, characterId = sourcePlayer.characterId)
                 Text(sourcePlayer.name.take(9), color = ParchmentText, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             else -> {
@@ -570,7 +578,7 @@ fun EffectStatusChips(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            TavernMiniAvatar(relSeatIndex = sourceRel, size = 22.dp)
+                            TavernMiniAvatar(relSeatIndex = sourceRel, size = 22.dp, characterId = sourcePlayer.characterId)
                             Text(
                                 text = sourcePlayer.name.take(8),
                                 color = ParchmentText,
@@ -589,7 +597,7 @@ fun EffectStatusChips(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            TavernMiniAvatar(relSeatIndex = targetRel, size = 22.dp)
+                            TavernMiniAvatar(relSeatIndex = targetRel, size = 22.dp, characterId = targetPlayer.characterId)
                             Text(
                                 text = targetPlayer.name.take(8),
                                 color = Color(0xFFFFD0D8),
@@ -620,7 +628,7 @@ fun EffectStatusChips(
 
                     // Targeted single-player effect: avatar + name
                     targetPlayer != null -> {
-                        TavernMiniAvatar(relSeatIndex = targetRel, size = 22.dp)
+                        TavernMiniAvatar(relSeatIndex = targetRel, size = 22.dp, characterId = targetPlayer.characterId)
                         Text(
                             text = targetPlayer.name.take(10),
                             color = ParchmentText,
@@ -632,7 +640,7 @@ fun EffectStatusChips(
 
                     // Global / caster-originated effect
                     sourcePlayer != null -> {
-                        TavernMiniAvatar(relSeatIndex = sourceRel, size = 22.dp)
+                        TavernMiniAvatar(relSeatIndex = sourceRel, size = 22.dp, characterId = sourcePlayer.characterId)
                         Text(
                             text = sourcePlayer.name.take(10),
                             color = ParchmentText,
@@ -1122,6 +1130,8 @@ fun AudioSettingsDialog(
 fun Selected16Dialog(
     skills: List<SkillSlot>,
     selectedSlots: List<Int>,
+    title: String = "MIS 16 HABILIDADES",
+    onInspectSkill: ((SkillSlot) -> Unit)? = null,
     onRemoveSlot: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -1131,7 +1141,7 @@ fun Selected16Dialog(
         containerColor = ObsidianElevated,
         title = {
             Text(
-                "MIS 16 HABILIDADES (${selected.size}/16)",
+                "$title (${selected.size}/16)",
                 style = MaterialTheme.typography.titleLarge,
                 color = AntiqueGoldBright
             )
@@ -1139,22 +1149,36 @@ fun Selected16Dialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 400.dp)
                     .verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (selected.isEmpty()) {
-                    Text("Aún no has seleccionado habilidades.", color = MutedAsh, fontSize = 12.sp)
+                    Text("Aún no hay habilidades seleccionadas.", color = MutedAsh, fontSize = 12.sp)
+                } else if (onInspectSkill != null) {
+                    Text(
+                        "Toca cualquier habilidad para ver su descripción y reglas.",
+                        color = MutedAsh,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
                 }
                 selected.forEachIndexed { idx, s ->
                     val theme = skillVisualTheme(s.skillId)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(ObsidianSurface)
                             .border(1.dp, theme.primary.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .then(
+                                if (onInspectSkill != null) {
+                                    Modifier.clickable { onInspectSkill(s) }
+                                } else Modifier
+                            )
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .testTag("selected_skill_row_${s.slotNumber}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -1176,7 +1200,12 @@ fun Selected16Dialog(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(s.name, color = ParchmentText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            Text(s.confirmedColor?.label ?: "Especial Arcano", color = MutedAsh, fontSize = 10.sp)
+                            Text(
+                                text = s.confirmedColor?.label ?: if (s.durationLabel.isNotBlank()) s.durationLabel else "Especial Arcano",
+                                color = MutedAsh,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
                         }
                         if (onRemoveSlot != null) {
                             IconButton(
@@ -1190,6 +1219,13 @@ fun Selected16Dialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
+                        } else if (onInspectSkill != null) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = "Ver ${s.name}",
+                                tint = ArcaneShield,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }

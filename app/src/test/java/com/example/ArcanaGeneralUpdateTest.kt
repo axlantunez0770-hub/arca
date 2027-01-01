@@ -281,7 +281,9 @@ class ArcanaGeneralUpdateTest {
         val next = prev.copy(pendingProcedure = null)
         val shared = com.example.arcana.engine.SkillPresentationBuilder.buildSharedEvent(prev, next, eventId = 3L)
         assertNotNull(shared)
-        assertEquals("ROTACIÓN DE MAZOS", shared!!.headlineText)
+        assertEquals(SkillId.ROTACION_DE_MAZOS, shared!!.skillId)
+        assertFalse(shared.headlineText.equals("ROTACIÓN DE MAZOS", ignoreCase = true))
+        assertTrue(shared.headlineText.contains("gira todas las manos", ignoreCase = true))
         assertFalse(shared.headlineText.contains("MEZCLA PERFECTA", ignoreCase = true))
     }
 

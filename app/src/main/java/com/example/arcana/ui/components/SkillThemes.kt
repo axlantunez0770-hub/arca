@@ -52,6 +52,7 @@ fun skillVisualTheme(skillId: SkillId?): SkillVisualTheme = when (skillId) {
     SkillId.CADENAS_PERPETUAS -> SkillVisualTheme(Color(0xFFB5A996), Color(0xFF322C26), "Grilletes de Hierro")
     SkillId.EQUILIBRIO_PERFECTO -> SkillVisualTheme(Color(0xFFE0BA63), Color(0xFF45361A), "Balanza del Destino")
     SkillId.EPIDEMIA -> SkillVisualTheme(Color(0xFFC47A2B), Color(0xFF38160F), "Plaga del Grimorio")
+    SkillId.SACRIFICIO -> SkillVisualTheme(Color(0xFFD6324B), Color(0xFF2B0912), "Altar del Sacrificio")
     null -> SkillVisualTheme(AntiqueGold, ObsidianCardBorder, "Arcano")
 }
 
@@ -618,6 +619,45 @@ fun SkillThematicAnimation(
                 drawCircle(Color(0xFF28120B), r * 0.24f, c)
                 drawCircle(theme.primary, r * 0.24f * pulse, c, style = Stroke(strokeMed))
                 drawCircle(ArcaneCrimson, r * 0.09f * pulse, c)
+            }
+
+            // 24. Sacrificio: cáliz carmesí, reloj de arena roto y llamas rúnicas ascendentes
+            SkillId.SACRIFICIO -> {
+                val ringR = r * 0.78f
+                drawCircle(
+                    color = theme.primary.copy(alpha = 0.50f * pulse),
+                    radius = ringR,
+                    center = c,
+                    style = Stroke(strokeThin * 1.3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f)))
+                )
+                // Reloj de arena de sacrificio (turnos entregados)
+                val hw = r * 0.34f
+                val hh = r * 0.46f
+                val hourglass = Path().apply {
+                    moveTo(c.x - hw, c.y - hh)
+                    lineTo(c.x + hw, c.y - hh)
+                    lineTo(c.x + r * 0.06f, c.y)
+                    lineTo(c.x + hw, c.y + hh)
+                    lineTo(c.x - hw, c.y + hh)
+                    lineTo(c.x - r * 0.06f, c.y)
+                    close()
+                }
+                drawPath(hourglass, Color(0xFF280810))
+                drawPath(hourglass, AntiqueGoldBright.copy(alpha = 0.90f), style = Stroke(strokeMed))
+                // Hilo carmesí cayendo
+                drawLine(theme.primary, Offset(c.x, c.y - hh * 0.55f), Offset(c.x, c.y + hh * 0.72f), strokeThin * 1.3f)
+                // Chispas ascendentes de condena
+                for (i in 0 until 6) {
+                    val phase = (t + i / 6f) % 1f
+                    val a = i * (PI / 3)
+                    val sx = c.x + cos(a).toFloat() * r * (0.45f + 0.15f * phase)
+                    val sy = c.y + sin(a).toFloat() * r * 0.35f - phase * r * 0.38f
+                    drawCircle(
+                        color = (if (i % 2 == 0) theme.primary else AntiqueGoldBright).copy(alpha = (1f - phase) * 0.85f),
+                        radius = r * 0.065f,
+                        center = Offset(sx, sy)
+                    )
+                }
             }
 
             null -> {

@@ -299,7 +299,7 @@ object ToolMatchEngine {
                 skillName = skill.name,
                 activatorPlayerId = activatorPlayerId,
                 currentResponderId = activatorPlayerId,
-                bulletChamber = kotlin.random.Random.nextInt(8),
+                bulletChamber = kotlin.random.Random.nextInt(ArcanaGameEngine.DEFAULT_ROULETTE_CHAMBERS),
                 currentChamber = 0,
                 chainPenalty = 3,
                 statusMessage = skill.effectSummary
@@ -460,6 +460,33 @@ object ToolMatchEngine {
                     lastResultBanner = "Epidemia activa durante 10 turnos unitarios."
                 )
             }
+            PendingProcedureType.SACRIFICIO -> {
+                val turns = (penaltyAmount ?: 1).coerceIn(1, 3)
+                val cardsPerRival = turns * 2
+                val n = working.players.size
+                val actIdx = working.players.indexOfFirst { it.id == activator.id }.takeIf { it >= 0 } ?: working.currentPlayerIndex
+                val orderedRivals = buildList {
+                    var cursor = (actIdx + working.direction.step() + n) % n
+                    repeat((n - 1).coerceAtLeast(0)) {
+                        val p = working.players[cursor]
+                        if (p.id != activator.id) add(p)
+                        cursor = (cursor + working.direction.step() + n) % n
+                    }
+                }
+                orderedRivals.forEach { rival ->
+                    working = logCardsDrawn(working, rival.id, cardsPerRival, "Castigo Sacrificio ($turns turno(s))")
+                }
+                working = working.copy(
+                    history = working.history + HistoryEntry(
+                        id = nextId("th"),
+                        turnNumber = working.turnNumber,
+                        category = "SACRIFICIO",
+                        actorName = activator.name,
+                        message = "${activator.name} sacrificó $turns de sus próximos turnos (no protegido por Domo): cada rival debía robar $cardsPerRival carta(s)."
+                    ),
+                    lastResultBanner = "Sacrificio: ${activator.name} pierde $turns próximo(s) turno(s) · rivales roban $cardsPerRival."
+                )
+            }
             PendingProcedureType.EL_ULTIMO -> if (target != null) {
                 working = logCardsDrawn(working, target.id, 5, "Castigo El Último")
             }
@@ -518,10 +545,15 @@ object ToolMatchEngine {
 
         val summary = buildString {
             append("${proc.skillName} resuelta")
-            if (target != null) append(" · Objetivo: ${target.name}")
-            if (color != null) append(" · Color: ${color.label}")
-            if (direction != null) append(" · Dirección: ${direction.label}")
-            if (penaltyAmount != null) append(" · Castigo: +$penaltyAmount")
+            if (proc.type == PendingProcedureType.SACRIFICIO) {
+                val t = (penaltyAmount ?: 1).coerceIn(1, 3)
+                append(" · ${activator.name} sacrificó $t turno(s) · Rivales: +${t * 2} c/u")
+            } else {
+                if (target != null) append(" · Objetivo: ${target.name}")
+                if (color != null) append(" · Color: ${color.label}")
+                if (direction != null) append(" · Dirección: ${direction.label}")
+                if (penaltyAmount != null) append(" · Castigo: +$penaltyAmount")
+            }
             if (note.isNotBlank()) append(" · $note")
         }
 

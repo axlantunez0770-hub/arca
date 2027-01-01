@@ -81,6 +81,7 @@ object TableEventTitles {
             SkillId.DALTONISMO_GLOBAL -> TableEventTitleState(id, "DALTONISMO GLOBAL", subtitle, TableTitleStyle.CURSE, 1750L)
             SkillId.CADENAS_PERPETUAS -> TableEventTitleState(id, "CADENAS PERPETUAS", subtitle, TableTitleStyle.CHAINS, 1650L)
             SkillId.EPIDEMIA -> TableEventTitleState(id, "EPIDEMIA", subtitle, TableTitleStyle.CURSE, 1700L)
+            SkillId.SACRIFICIO -> TableEventTitleState(id, "SACRIFICIO", subtitle ?: "Pacto de turnos", TableTitleStyle.DANGER, 1750L)
             SkillId.MALDICION_DEL_MENDIGO -> TableEventTitleState(id, "MALDICIÓN DEL MENDIGO", subtitle, TableTitleStyle.CURSE, 1650L)
             SkillId.MALA_FORTUNA -> TableEventTitleState(id, "MALA FORTUNA", subtitle, TableTitleStyle.CURSE, 1600L)
             SkillId.OJO_DE_SENU -> TableEventTitleState(id, "OJO DE SENU", subtitle, TableTitleStyle.PERFECT_SHUFFLE, 1600L)
@@ -97,13 +98,29 @@ object TableEventTitles {
     }
 
     fun forVisualEvent(eventType: VisualEventType, colorParam: CardColor? = null, id: Long): TableEventTitleState? = when (eventType) {
-        VisualEventType.DECK_ROTATION -> TableEventTitleState(id, "ROTACIÓN DE MAZOS", "Intercambio de manos", TableTitleStyle.PERFECT_SHUFFLE, 1900L)
+        VisualEventType.DECK_ROTATION -> TableEventTitleState(id, "ROTACIÓN DE MAZOS", "Manos giran", TableTitleStyle.PERFECT_SHUFFLE, 1900L)
         VisualEventType.REVERSE_DIR -> TableEventTitleState(id, "CAMBIO DE SENTIDO", null, TableTitleStyle.REVERSE, 1300L)
         VisualEventType.COLOR_CHANGE -> TableEventTitleState(id, "CAMBIO DE COLOR", colorParam?.label?.uppercase(), TableTitleStyle.COLOR_CHANGE, 1350L)
         VisualEventType.SKIP_TURN -> TableEventTitleState(id, "PIERDE TURNO", null, TableTitleStyle.DANGER, 1150L)
-        VisualEventType.ROULETTE_SHOT -> TableEventTitleState(id, "RULETA RUSA", "¡Disparo!", TableTitleStyle.DANGER, 1450L)
+        VisualEventType.ROULETTE_SHOT -> null // Handled exclusively by RuletaRusaCinematicOverlay
         VisualEventType.DECK_RECYCLED -> TableEventTitleState(id, "REPARTO DE CARTAS", "Mazo reciclado", TableTitleStyle.DEAL, 1400L)
         else -> null
+    }
+
+    /** Elimina el nombre de la habilidad si aparece repetido al inicio o como subtítulo completo. */
+    fun cleanSubtitle(title: String, subtitle: String?): String? {
+        val raw = subtitle?.trim().orEmpty()
+        if (raw.isBlank()) return null
+        val t = title.trim()
+        val stripped = when {
+            raw.equals(t, ignoreCase = true) -> ""
+            raw.startsWith("$t:", ignoreCase = true) -> raw.drop(t.length + 1).trim()
+            raw.startsWith("$t ·", ignoreCase = true) -> raw.drop(t.length + 2).trim()
+            raw.startsWith("$t -", ignoreCase = true) -> raw.drop(t.length + 2).trim()
+            raw.startsWith("$t —", ignoreCase = true) -> raw.drop(t.length + 2).trim()
+            else -> raw
+        }
+        return stripped.takeIf { it.isNotBlank() && !it.equals(t, ignoreCase = true) }
     }
 
     fun forActiveEffect(effectType: ActiveEffectType, id: Long, colorParam: CardColor? = null): TableEventTitleState? = when (effectType) {
@@ -221,9 +238,13 @@ fun TableEventTitleOverlay(
                         }
                 ) {
                     val titleSize = when {
-                        shown.title.length >= 20 -> 12.sp
-                        shown.title.length >= 14 -> 13.5.sp
+                        shown.title.length >= 24 -> 10.5.sp
+                        shown.title.length >= 20 -> 11.5.sp
+                        shown.title.length >= 15 -> 13.sp
                         else -> 14.5.sp
+                    }
+                    val cleanSub = remember(shown.title, shown.subtitle) {
+                        TableEventTitles.cleanSubtitle(shown.title, shown.subtitle)
                     }
                     Column(
                         modifier = Modifier
@@ -243,24 +264,24 @@ fun TableEventTitleOverlay(
                             text = shown.title,
                             color = style.secondary,
                             fontSize = titleSize,
-                            lineHeight = titleSize * 1.18f,
+                            lineHeight = titleSize * 1.16f,
                             fontWeight = FontWeight.Black,
-                            letterSpacing = 1.1.sp,
+                            letterSpacing = if (shown.title.length >= 18) 0.7.sp else 1.1.sp,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
-                        if (!shown.subtitle.isNullOrBlank()) {
+                        if (cleanSub != null) {
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = shown.subtitle.uppercase(),
+                                text = cleanSub.uppercase(),
                                 color = style.accent,
                                 fontSize = 9.5.sp,
                                 lineHeight = 11.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.9.sp,
+                                letterSpacing = 0.8.sp,
                                 textAlign = TextAlign.Center,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                         }

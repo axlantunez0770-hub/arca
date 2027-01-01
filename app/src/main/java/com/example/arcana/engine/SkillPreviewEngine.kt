@@ -190,7 +190,9 @@ object SkillPreviewEngine {
             targetName = if (executed.affectedIds.size == 1) afterState.players.find { it.id == executed.affectedIds.first() }?.name else null,
             targetRelSeatIndex = if (executed.affectedIds.size == 1) 1 else null,
             colorParam = colorHint,
-            durationMs = scaled(2600L)
+            durationMs = scaled(2600L),
+            activatorCharacterId = afterState.players.find { it.id == actId }?.characterId,
+            targetCharacterId = if (executed.affectedIds.size == 1) afterState.players.find { it.id == executed.affectedIds.first() }?.characterId else null
         )
         val titleState = if (skillId in setOf(
                 SkillId.ROTACION_DE_MAZOS,
@@ -219,7 +221,8 @@ object SkillPreviewEngine {
                 inspectedCards = listOf(foundCard),
                 revealedCount = 1,
                 matchedCardId = foundCard.id,
-                phase = ColorSearchPhase.FOUND
+                phase = ColorSearchPhase.FOUND,
+                targetCharacterId = afterState.players.find { it.id == tgtId }?.characterId
             )
         } else null
 
@@ -679,13 +682,13 @@ object SkillPreviewEngine {
                     affectedIds = setOf(tgtId, thirdId, fourthId),
                     chosenColor = CardColor.AZUL,
                     headline = "RULETA RUSA",
-                    panelCaption = "Tambor de 8 espacios: 7 vacíos y 1 bala oculta. $actName no participa y elige a $tgtName para empezar.",
+                    panelCaption = "Tambor de 6 espacios: 5 vacíos y 1 bala oculta. $actName no participa y elige a $tgtName para empezar.",
                     panelLines = listOf("Activador fuera: $actName", "Empieza: $tgtName", "La bala está oculta hasta el disparo"),
                     developmentCaption = "$tgtName apunta hacia $thirdName. Silencio total antes de accionar el gatillo.",
                     developmentLines = listOf("Si te disparas vacío, sigues tú.", "Si disparas a otro vacío, pasa el turno."),
                     showPanelInDevelopment = false,
-                    affectedCaption = "Si sale vacío: alivio y sigue la ronda. Si sale la bala: el alcanzado roba 6 cartas y termina.",
-                    resultBadge = "8 espacios · bala = robar 6"
+                    affectedCaption = "Si sale vacío: alivio y sigue la ronda. Si sale la bala: el alcanzado roba 8 cartas y termina.",
+                    resultBadge = "6 espacios · bala = robar 8"
                 )
             }
             SkillId.EL_ULTIMO -> {
@@ -893,6 +896,29 @@ object SkillPreviewEngine {
                     showPanelInDevelopment = true,
                     affectedCaption = "La mesa queda bajo el efecto de Epidemia.",
                     resultBadge = "Efectos contagiosos (10 turnos)"
+                )
+            }
+            SkillId.SACRIFICIO -> {
+                val resolved = ArcanaGameEngine.resolveSacrificio(initiated, sacrificedTurns = 2, random = rng)
+                ExecutionResult(
+                    duringState = initiated,
+                    afterState = resolved,
+                    affectedIds = setOf(actId, tgtId, thirdId, fourthId),
+                    headline = "SACRIFICIO",
+                    panelCaption = "El activador elige sacrificar 1, 2 o 3 próximos turnos (no cartas).",
+                    panelLines = listOf(
+                        "1 turno → cada rival roba 2 cartas",
+                        "2 turnos → cada rival roba 4 cartas",
+                        "3 turnos → cada rival roba 6 cartas"
+                    ),
+                    developmentCaption = "$actName sacrificó 2 turnos: cada rival roba 4 cartas en orden real de mesa.",
+                    developmentLines = listOf(
+                        "El turno de activación no cuenta y Domo no protege tu propio coste.",
+                        "Cada rival con Domo bloquea únicamente su propio robo."
+                    ),
+                    showPanelInDevelopment = true,
+                    affectedCaption = "Rivales reciben sus cartas completas uno a uno antes de pasar al siguiente.",
+                    resultBadge = "2 turnos · +4 cartas/rival"
                 )
             }
         }

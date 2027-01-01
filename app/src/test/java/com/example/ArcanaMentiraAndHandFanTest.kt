@@ -91,10 +91,10 @@ class ArcanaMentiraAndHandFanTest {
         state = ArcanaGameEngine.submitMentiraSelectCard(state, "c_blue")
         state = ArcanaGameEngine.submitMentiraDeclareColor(state, CardColor.AZUL)
 
-        // Retador acepta la verdad (azul declarado == azul real) -> acierta, desafiado roba +8
+        // Retador acepta la verdad (azul declarado == azul real) -> acierta, desafiado roba +10
         state = ArcanaGameEngine.resolveLaUltimaMentira(state, activatorBelievesTruth = true)
         assertTrue(state.pendingProcedure?.revealReady == true)
-        assertEquals(p2Before + 8, state.players.first { it.id == "p2" }.hand.size)
+        assertEquals(p2Before + 10, state.players.first { it.id == "p2" }.hand.size)
         assertEquals(p1Before, state.players.first { it.id == "p1" }.hand.size)
         assertEquals(listOf("c_blue"), state.pendingProcedure?.chosenCardIds)
     }
@@ -131,10 +131,10 @@ class ArcanaMentiraAndHandFanTest {
         // Miente declarando ROJO cuando la carta real es AZUL
         state = ArcanaGameEngine.submitMentiraDeclareColor(state, CardColor.ROJO)
 
-        // Retador acusa de mentira -> acierta, desafiado roba +8
+        // Retador acusa de mentira -> acierta, desafiado roba +10
         state = ArcanaGameEngine.resolveLaUltimaMentira(state, activatorBelievesTruth = false)
         assertTrue(state.pendingProcedure?.revealReady == true)
-        assertEquals(p2Before + 8, state.players.first { it.id == "p2" }.hand.size)
+        assertEquals(p2Before + 10, state.players.first { it.id == "p2" }.hand.size)
         assertEquals(p1Before, state.players.first { it.id == "p1" }.hand.size)
     }
 
@@ -161,7 +161,7 @@ class ArcanaMentiraAndHandFanTest {
     fun redRequestedRedSelected_truthVsLieResolvedFromActualCard() {
         val red = card("c_red", CardColor.ROJO, 9)
 
-        // Caso A: Declara ROJO (verdad) y retador acepta -> objetivo +8
+        // Caso A: Declara ROJO (verdad) y retador acepta -> objetivo +10
         var truthState = setupMentiraState(listOf(red))
         val tP2Before = truthState.players[1].hand.size
         truthState = ArcanaGameEngine.initiateSkillProcedure(truthState, "p1", SkillId.LA_ULTIMA_MENTIRA)
@@ -169,9 +169,9 @@ class ArcanaMentiraAndHandFanTest {
         truthState = ArcanaGameEngine.submitMentiraSelectCard(truthState, "c_red")
         truthState = ArcanaGameEngine.submitMentiraDeclareColor(truthState, CardColor.ROJO)
         truthState = ArcanaGameEngine.resolveLaUltimaMentira(truthState, activatorBelievesTruth = true)
-        assertEquals(tP2Before + 8, truthState.players.first { it.id == "p2" }.hand.size)
+        assertEquals(tP2Before + 10, truthState.players.first { it.id == "p2" }.hand.size)
 
-        // Caso B: Tiene ROJA real, pero miente declarando AZUL y retador acusa -> objetivo +8
+        // Caso B: Tiene ROJA real, pero miente declarando AZUL y retador acusa -> objetivo +10
         var lieState = setupMentiraState(listOf(red))
         val lP2Before = lieState.players[1].hand.size
         lieState = ArcanaGameEngine.initiateSkillProcedure(lieState, "p1", SkillId.LA_ULTIMA_MENTIRA)
@@ -179,7 +179,7 @@ class ArcanaMentiraAndHandFanTest {
         lieState = ArcanaGameEngine.submitMentiraSelectCard(lieState, "c_red")
         lieState = ArcanaGameEngine.submitMentiraDeclareColor(lieState, CardColor.AZUL)
         lieState = ArcanaGameEngine.resolveLaUltimaMentira(lieState, activatorBelievesTruth = false)
-        assertEquals(lP2Before + 8, lieState.players.first { it.id == "p2" }.hand.size)
+        assertEquals(lP2Before + 10, lieState.players.first { it.id == "p2" }.hand.size)
     }
 
     @Test
@@ -218,7 +218,7 @@ class ArcanaMentiraAndHandFanTest {
         val p2Before = state.players[1].hand.size
         val resolved = ArcanaGameEngine.resolveLaUltimaMentira(state, activatorBelievesTruth = true)
         assertTrue(resolved.pendingProcedure?.revealReady == true)
-        assertEquals(p2Before + 8, resolved.players.first { it.id == "p2" }.hand.size)
+        assertEquals(p2Before + 10, resolved.players.first { it.id == "p2" }.hand.size)
     }
 
     @Test
@@ -242,11 +242,11 @@ class ArcanaMentiraAndHandFanTest {
         assertEquals(2, afterSelect.step)
         assertNotNull(afterSelect.drawnMentiraCardId)
 
-        // Paso 2: Bot objetivo declara color libremente
+        // Paso 2: Bot objetivo responde binariamente («Sí, saqué la que me pediste» / «No, saqué otra»)
         state = ArcanaBotEngine.resolveBotProcedureStep(state, Random(13))
         val afterDeclare = state.pendingProcedure!!
         assertEquals(3, afterDeclare.step)
-        assertNotNull(afterDeclare.claimedColor)
+        assertNotNull(afterDeclare.claimedHasColor)
 
         // Paso 3: Bot activador acepta o acusa -> revealReady = true
         state = ArcanaBotEngine.resolveBotProcedureStep(state, Random(14))

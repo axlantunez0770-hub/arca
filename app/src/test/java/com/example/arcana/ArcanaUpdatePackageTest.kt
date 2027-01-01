@@ -9,14 +9,21 @@ import kotlin.random.Random
 class ArcanaUpdatePackageTest {
 
     @Test
-    fun charactersCatalogHasExactly21UniqueOriginalEntries() {
+    fun charactersCatalogHasExactly28UniqueEntriesAcross7Dimensions() {
         val all = ArcanaCharacters.ALL
-        assertEquals("Catalog must contain exactly 21 characters", 21, all.size)
-        assertEquals("All character IDs must be unique", 21, all.map { it.id }.toSet().size)
-        assertEquals("All default names must be unique", 21, all.map { it.defaultName }.toSet().size)
-        assertEquals("All render indices must cover 0..20 uniquely", (0..20).toSet(), all.map { it.renderIndex }.toSet())
+        assertEquals("Catalog must contain exactly 28 characters", 28, all.size)
+        assertEquals("Catalog must cover exactly 7 dimensions", 7, CharacterDimension.entries.size)
+        CharacterDimension.entries.forEach { dim ->
+            assertEquals("Dimension ${dim.name} must have 4 characters", 4, ArcanaCharacters.byDimension(dim).size)
+        }
+        assertEquals("All character IDs must be unique", 28, all.map { it.id }.toSet().size)
+        assertEquals("All default names must be unique", 28, all.map { it.defaultName }.toSet().size)
+        assertEquals("All render indices must cover 0..27 uniquely", (0..27).toSet(), all.map { it.renderIndex }.toSet())
         all.forEach { ch ->
+            assertTrue("Title required for ${ch.id}", ch.title.isNotBlank())
             assertTrue("Description required for ${ch.id}", ch.description.isNotBlank())
+            assertTrue("Lore history required for ${ch.id}", ch.loreHistory.isNotBlank())
+            assertTrue("Curious fact required for ${ch.id}", ch.curiousFact.isNotBlank())
         }
     }
 

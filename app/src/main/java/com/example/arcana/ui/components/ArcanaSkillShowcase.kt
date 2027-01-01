@@ -123,6 +123,29 @@ fun SkillPresentationOverlay(
                         delay((durationMs * 0.14f).toLong())
                         skillAudio.playBajoCeroFreeze(eventKey = "${key}_ice")
                     }
+                    SkillId.COLOR_PROHIBIDO -> {
+                        val key = "forb_${presentation.id}"
+                        val targetColor = presentation.colorParam ?: CardColor.NEGRO
+                        skillAudio.playForbiddenStart(eventKey = "${key}_1")
+                        delay((durationMs * 0.06f).toLong())
+                        skillAudio.playForbiddenInvoke(eventKey = "${key}_2")
+                        delay((durationMs * 0.08f).toLong())
+                        skillAudio.playForbiddenRunes(eventKey = "${key}_3")
+                        delay((durationMs * 0.09f).toLong())
+                        skillAudio.playForbiddenCharge(eventKey = "${key}_4")
+                        delay((durationMs * 0.09f).toLong())
+                        skillAudio.playForbiddenManifestColor(targetColor, eventKey = "${key}_5")
+                        delay((durationMs * 0.09f).toLong())
+                        skillAudio.playForbiddenSealGlyph(eventKey = "${key}_6")
+                        delay((durationMs * 0.10f).toLong())
+                        skillAudio.playForbiddenWavePropagate(eventKey = "${key}_7")
+                        delay((durationMs * 0.11f).toLong())
+                        skillAudio.playForbiddenSealApply(eventKey = "${key}_8")
+                        delay((durationMs * 0.20f).toLong())
+                        skillAudio.playForbiddenResolve(eventKey = "${key}_9")
+                        delay((durationMs * 0.10f).toLong())
+                        skillAudio.playForbiddenFade(eventKey = "${key}_10")
+                    }
                     else -> {
                         skillAudio.playGenericSkillPresentation(
                             presentation.skillId,
@@ -186,15 +209,7 @@ fun SkillPresentationOverlay(
             )
         }
         presentation.skillId == SkillId.COLOR_PROHIBIDO && presentation.colorParam != null -> {
-            ColorProhibidoShowcaseOverlay(
-                presentation = presentation,
-                progressProvider = { progress.value },
-                reducedMotion = reducedMotion,
-                modifier = modifier
-            )
-        }
-        presentation.skillId == SkillId.DIVIDE_Y_VENCERAS -> {
-            DivideYVencerasShowcaseOverlay(
+            ColorProhibidoCinematicOverlay(
                 presentation = presentation,
                 progressProvider = { progress.value },
                 reducedMotion = reducedMotion,
@@ -422,7 +437,8 @@ private fun ColorSearchLupaCinematicOverlay(
                 TavernMiniAvatar(
                     relSeatIndex = presentation.activatorRelSeatIndex,
                     size = 46.dp,
-                    highlighted = true
+                    highlighted = true,
+                    characterId = presentation.activatorCharacterId
                 )
                 Surface(
                     color = Color(0xEE180F1E),
@@ -452,320 +468,6 @@ private fun ColorSearchLupaCinematicOverlay(
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * Presentación dedicada para «Color Prohibido»:
- * Muestra EXACTAMENTE 4 cartas distintas (Rojo, Azul, Amarillo, Verde).
- * Al bloquearse, solo la carta del color real determinado por el motor (`presentation.colorParam`)
- * se transforma en gris/bloqueada con un sello de prohibición; las otras 3 permanecen vívidas.
- */
-@Composable
-private fun ColorProhibidoShowcaseOverlay(
-    presentation: SkillPresentationState,
-    progressProvider: () -> Float,
-    reducedMotion: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val forbidden = presentation.colorParam ?: return
-    val forbiddenAccent = cardColorAccent(forbidden)
-    val colors = CardColor.PLAYABLE_COLORS // Exactly Rojo, Azul, Amarillo, Verde
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                val p = progressProvider()
-                val fadeIn = (p / 0.12f).coerceIn(0f, 1f)
-                val fadeOut = ((1f - p) / 0.14f).coerceIn(0f, 1f)
-                alpha = fadeIn * fadeOut
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        val p = progressProvider()
-        val lockProgress = ((p - 0.30f) / 0.28f).coerceIn(0f, 1f)
-        val sparkBurst = ((p - 0.42f) / 0.45f).coerceIn(0f, 1f)
-
-        // Radiant warm arcane stage spotlight (no dreary dark gray wash!)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width * 0.5f, size.height * 0.5f)
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        forbiddenAccent.copy(alpha = 0.26f),
-                        AntiqueGold.copy(alpha = 0.14f),
-                        Color(0x66120B1C)
-                    ),
-                    center = center,
-                    radius = maxOf(size.width, size.height) * 0.64f
-                )
-            )
-            // Expanding golden shock ring when the chosen color seals
-            if (sparkBurst > 0f && !reducedMotion) {
-                val ringR = 70f + sparkBurst * minOf(size.width, size.height) * 0.36f
-                drawCircle(
-                    color = AntiqueGoldBright.copy(alpha = (1f - sparkBurst) * 0.72f),
-                    radius = ringR,
-                    center = center,
-                    style = Stroke(width = 4.5f * (1f - sparkBurst) + 1.2f)
-                )
-                for (i in 0 until 12) {
-                    val ang = (i / 12f) * (2f * PI.toFloat())
-                    val dist = 50f + sparkBurst * 165f
-                    drawCircle(
-                        color = if (i % 2 == 0) AntiqueGoldBright.copy(alpha = 1f - sparkBurst) else forbiddenAccent.copy(alpha = 1f - sparkBurst),
-                        radius = (5.5f - sparkBurst * 3f).coerceAtLeast(1.8f),
-                        center = Offset(center.x + cos(ang) * dist, center.y + sin(ang) * dist)
-                    )
-                }
-            }
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier.padding(horizontal = 20.dp)
-        ) {
-            Surface(
-                color = Color(0xF2241530),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.8.dp, AntiqueGoldBright),
-                shadowElevation = 10.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ArcanaSkillEmblem(skillId = SkillId.COLOR_PROHIBIDO, size = 30.dp)
-                    Text(
-                        text = "COLOR PROHIBIDO · ${forbidden.label.uppercase()}",
-                        color = AntiqueGoldBright,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.sp
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                colors.forEachIndexed { idx, col ->
-                    val isForbidden = col == forbidden
-                    val vivid = cardColorAccent(col)
-                    val fanRot = (idx - 1.5f) * (if (isForbidden) 0f else 4f) * lockProgress
-                    val lift = if (isForbidden && !reducedMotion) -14f * lockProgress else 6f * lockProgress
-                    val scale = if (isForbidden) 1.0f + 0.14f * sin(lockProgress * PI).toFloat() else 0.94f
-                    val cardAlpha = (p * 4.5f - idx * 0.12f).coerceIn(0f, 1f) * if (isForbidden) (1f - lockProgress * 0.12f) else 1f
-
-                    Surface(
-                        color = vivid,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(
-                            width = if (isForbidden) 3.dp else 2.2.dp,
-                            color = if (isForbidden) AntiqueGoldBright else Color.White.copy(alpha = 0.92f)
-                        ),
-                        modifier = Modifier
-                            .size(width = 72.dp, height = 104.dp)
-                            .graphicsLayer {
-                                translationY = lift
-                                rotationZ = fanRot
-                                scaleX = scale
-                                scaleY = scale
-                                alpha = cardAlpha
-                                shadowElevation = if (isForbidden) 22f else 10f
-                            }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            // Subtle radiant shine on allowed cards
-                            if (!isForbidden) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
-                                            center = Offset(size.width * 0.35f, size.height * 0.28f),
-                                            radius = size.width * 0.85f
-                                        )
-                                    )
-                                }
-                            } else if (lockProgress > 0.15f) {
-                                // Luminous diagonal golden-white arcane seal bars over the forbidden color
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val a = ((lockProgress - 0.15f) / 0.55f).coerceIn(0f, 1f)
-                                    drawRect(Color(0x55180A1E).copy(alpha = a * 0.55f))
-                                    val pad = 12f
-                                    drawLine(
-                                        color = AntiqueGoldBright.copy(alpha = a),
-                                        start = Offset(pad, pad),
-                                        end = Offset(size.width - pad, size.height - pad),
-                                        strokeWidth = 7f,
-                                        cap = StrokeCap.Round
-                                    )
-                                    drawLine(
-                                        color = AntiqueGoldBright.copy(alpha = a),
-                                        start = Offset(size.width - pad, pad),
-                                        end = Offset(pad, size.height - pad),
-                                        strokeWidth = 7f,
-                                        cap = StrokeCap.Round
-                                    )
-                                    drawCircle(
-                                        color = Color.White.copy(alpha = a * 0.9f),
-                                        radius = 22f,
-                                        center = Offset(size.width / 2f, size.height / 2f),
-                                        style = Stroke(width = 3.2f)
-                                    )
-                                }
-                            }
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = col.label.uppercase(),
-                                    color = Color.White,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                                if (isForbidden && lockProgress > 0.3f) {
-                                    Surface(
-                                        color = Color(0xE62E0B1A),
-                                        shape = RoundedCornerShape(6.dp),
-                                        border = BorderStroke(1.dp, AntiqueGoldBright)
-                                    ) {
-                                        Text(
-                                            text = "SELLADO",
-                                            color = AntiqueGoldBright,
-                                            fontSize = 7.5.sp,
-                                            fontWeight = FontWeight.Black,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Surface(
-                color = Color(0xDC1C1126),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, forbiddenAccent.copy(alpha = 0.7f))
-            ) {
-                Text(
-                    text = "${presentation.activatorName} selló el color ${forbidden.label}",
-                    color = ParchmentText,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
-            }
-        }
-    }
-}
-
-/**
- * Presentación compartida de «Divide y Vencerás» para TODOS los jugadores (En Casa y Online):
- * 4 cartas boca abajo aparecen; la mitad se quiebra en ceniza y brasas descendiendo.
- */
-@Composable
-private fun DivideYVencerasShowcaseOverlay(
-    presentation: SkillPresentationState,
-    progressProvider: () -> Float,
-    reducedMotion: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                val p = progressProvider()
-                val fadeIn = (p / 0.14f).coerceIn(0f, 1f)
-                val fadeOut = ((1f - p) / 0.16f).coerceIn(0f, 1f)
-                alpha = fadeIn * fadeOut
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        val p = progressProvider()
-        val burnT = ((p - 0.34f) / 0.56f).coerceIn(0f, 1f)
-        Box(modifier = Modifier.fillMaxSize().background(Color(0x94070408)))
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Surface(
-                color = Color(0xEE180F1E),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.5.dp, AntiqueGoldBright)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ArcanaSkillEmblem(skillId = SkillId.DIVIDE_Y_VENCERAS, size = 28.dp)
-                    Text(
-                        text = "DIVIDE Y VENCERÁS · ${presentation.activatorName}",
-                        color = AntiqueGoldBright,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                for (i in 0 until 4) {
-                    val turnsToAsh = i % 2 == 1
-                    Box {
-                        ArcanaCardBack(
-                            width = 54.dp,
-                            height = 78.dp,
-                            modifier = Modifier.graphicsLayer {
-                                if (turnsToAsh) {
-                                    alpha = (1f - burnT * 0.92f).coerceIn(0f, 1f)
-                                    translationY = if (reducedMotion) 0f else burnT * 38f
-                                    rotationZ = if (reducedMotion) 0f else burnT * 10f
-                                    scaleX = 1f - burnT * 0.2f
-                                    scaleY = 1f - burnT * 0.2f
-                                } else {
-                                    alpha = 1f
-                                    translationY = if (reducedMotion) 0f else -burnT * 8f
-                                }
-                            }
-                        )
-                        if (turnsToAsh && burnT > 0.05f) {
-                            Canvas(modifier = Modifier.matchParentSize()) {
-                                drawRect(
-                                    color = Color(0xFFFF7A2F).copy(alpha = (1f - burnT) * 0.55f)
-                                )
-                                for (k in 0 until 6) {
-                                    val ex = size.width * ((k * 0.19f + 0.08f) % 1f)
-                                    val ey = size.height * (0.2f + burnT * 0.9f) + (k % 3) * 14f
-                                    drawCircle(
-                                        color = if (k % 2 == 0) Color(0xFFFFA94D) else Color(0xFF9A9290),
-                                        radius = 4f * (1f - burnT * 0.5f),
-                                        center = Offset(ex, ey)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Text(
-                text = presentation.headlineText.ifBlank { "${presentation.activatorName} reduce su mano a la mitad" },
-                color = ParchmentText,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center
-            )
         }
     }
 }
@@ -1056,7 +758,8 @@ private fun BloodBondCinematicOverlay(
                         TavernMiniAvatar(
                             relSeatIndex = presentation.activatorRelSeatIndex,
                             size = 104.dp,
-                            highlighted = true
+                            highlighted = true,
+                            characterId = presentation.activatorCharacterId
                         )
                     }
                     Surface(
@@ -1123,7 +826,8 @@ private fun BloodBondCinematicOverlay(
                         TavernMiniAvatar(
                             relSeatIndex = presentation.targetRelSeatIndex ?: 1,
                             size = 104.dp,
-                            highlighted = true
+                            highlighted = true,
+                            characterId = presentation.targetCharacterId
                         )
                     }
                     Surface(
@@ -1425,7 +1129,8 @@ private fun BajoCeroFreezeOverlay(
                         TavernMiniAvatar(
                             relSeatIndex = presentation.activatorRelSeatIndex,
                             size = 104.dp,
-                            highlighted = true
+                            highlighted = true,
+                            characterId = presentation.activatorCharacterId
                         )
                     }
                     Surface(
@@ -1489,7 +1194,8 @@ private fun BajoCeroFreezeOverlay(
                         TavernMiniAvatar(
                             relSeatIndex = presentation.targetRelSeatIndex ?: 1,
                             size = 104.dp,
-                            highlighted = true
+                            highlighted = true,
+                            characterId = presentation.targetCharacterId
                         )
                         // Translucent layered frost glaze & cracks over target portrait after direct hit
                         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1654,7 +1360,8 @@ private fun GenericSkillCinematicOverlay(
                     TavernMiniAvatar(
                         relSeatIndex = presentation.activatorRelSeatIndex,
                         size = 70.dp,
-                        highlighted = true
+                        highlighted = true,
+                        characterId = presentation.activatorCharacterId
                     )
                     Text(
                         text = presentation.activatorName,
@@ -1676,7 +1383,8 @@ private fun GenericSkillCinematicOverlay(
                         TavernMiniAvatar(
                             relSeatIndex = presentation.targetRelSeatIndex,
                             size = 70.dp,
-                            highlighted = true
+                            highlighted = true,
+                            characterId = presentation.targetCharacterId
                         )
                         Text(
                             text = presentation.targetName,
@@ -1700,20 +1408,41 @@ private fun GenericSkillCinematicOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    val cleanedHeadline = remember(presentation.skillName, presentation.headlineText) {
+                        TableEventTitles.cleanSubtitle(presentation.skillName, presentation.headlineText).orEmpty()
+                    }
+                    val titleFontSize = when {
+                        presentation.skillName.length >= 22 -> 10.sp
+                        presentation.skillName.length >= 16 -> 11.sp
+                        else -> 12.sp
+                    }
                     Text(
                         text = presentation.skillName.uppercase(),
                         color = accent,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        text = presentation.headlineText,
-                        color = ParchmentText,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = titleFontSize,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = if (presentation.skillName.length >= 18) 0.7.sp else 1.1.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center
                     )
+                    if (cleanedHeadline.isNotBlank()) {
+                        Text(
+                            text = cleanedHeadline,
+                            color = ParchmentText,
+                            fontSize = 12.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.graphicsLayer {
+                                val t = ((progressProvider() - 0.10f) / 0.18f).coerceIn(0f, 1f)
+                                alpha = t
+                                translationY = (1f - t) * 8f
+                            }
+                        )
+                    }
                 }
             }
         }

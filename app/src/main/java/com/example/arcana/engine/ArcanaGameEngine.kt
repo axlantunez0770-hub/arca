@@ -12,9 +12,15 @@ import kotlin.random.Random
 object ArcanaGameEngine {
 
     const val BAJO_CERO_TURNS = 4
+    private const val MAX_HISTORY_ENTRIES = 180
+    private const val MAX_DRAW_DELIVERIES = 24
 
     private var eventSeq = 0
+    private var drawDeliverySeq = 0L
     private fun nextId(prefix: String): String = "${prefix}_${System.currentTimeMillis()}_${++eventSeq}"
+    private fun appendHistoryBounded(existing: List<HistoryEntry>, entry: HistoryEntry): List<HistoryEntry> =
+        if (existing.size >= MAX_HISTORY_ENTRIES) existing.drop(existing.size - MAX_HISTORY_ENTRIES + 1) + entry
+        else existing + entry
 
     // ---------------- SETUP ----------------
 
@@ -91,8 +97,41 @@ object ArcanaGameEngine {
         return if (ov != null && ov > 0) ov else defaultTurns
     }
 
+    private fun overrideFor(state: EnCasaGameState, skillId: SkillId): SkillOverride? =
+        state.skillOverrides[skillId.slotNumber]
+
+    private fun customInt(
+        state: EnCasaGameState,
+        skillId: SkillId,
+        defaultValue: Int,
+        min: Int,
+        max: Int,
+        selector: (SkillOverride) -> Int?
+    ): Int = overrideFor(state, skillId)?.let(selector)?.coerceIn(min, max) ?: defaultValue
+
+    private fun customBool(
+        state: EnCasaGameState,
+        skillId: SkillId,
+        defaultValue: Boolean,
+        selector: (SkillOverride) -> Boolean?
+    ): Boolean = overrideFor(state, skillId)?.let(selector) ?: defaultValue
+
+    fun bannedColorEffect(state: EnCasaGameState): ActiveEffect? =
+        state.activeEffects.firstOrNull { it.type == ActiveEffectType.COLOR_PROHIBIDO && it.remainingTurns > 0 }
+
     fun bannedColor(state: EnCasaGameState): CardColor? =
-        state.activeEffects.firstOrNull { it.type == ActiveEffectType.COLOR_PROHIBIDO && it.remainingTurns > 0 }?.colorParam
+        bannedColorEffect(state)?.colorParam
+
+    /**
+     * Color prohibido aplicable a un jugador específico:
+     * el jugador que lanzó Color Prohibido (sourcePlayerId) puede romper su propia regla
+     * y jugar o encadenar cartas de ese color.
+     */
+    fun bannedColorForPlayer(state: EnCasaGameState, playerId: String?): CardColor? {
+        val eff = bannedColorEffect(state) ?: return null
+        if (playerId != null && eff.sourcePlayerId == playerId) return null
+        return eff.colorParam
+    }
 
     fun isDaltonismoActive(state: EnCasaGameState): Boolean =
         state.activeEffects.any { it.type == ActiveEffectType.DALTONISMO_GLOBAL && it.remainingTurns > 0 }
@@ -147,10 +186,65 @@ object ArcanaGameEngine {
         return ordered
     }
 
-    fun canPlayCard(state: EnCasaGameState, card: ArcanaCard, topCard: ArcanaCard? = state.topDiscard, colorOverride: CardColor = state.activeColor): Boolean {
+    /**
+     * Ordena un conjunto de destinatarios siguiendo estrictamente el orden y dirección reales de la mesa.
+     * - Si se indica `startAtPlayerId`, ese jugador va primero (si pertenece a `targetIds`).
+     * - Si se indica `startAfterPlayerId`, el recorrido comienza en el asiento inmediatamente posterior.
+     * - Nunca altera duplicados ni incluye IDs ajenos a `targetIds`.
+     */
+    fun orderPlayerIdsByTurn(
+        state: EnCasaGameState,
+        targetIds: Collection<String>,
+        startAfterPlayerId: String? = null,
+        startAtPlayerId: String? = null,
+        direction: TurnDirection = state.direction
+    ): List<String> {
+        if (targetIds.isEmpty() || state.players.isEmpty()) return emptyList()
+        val targetSet = targetIds.toSet()
+        val n = state.players.size
+        val startIdx = when {
+            startAtPlayerId != null -> state.players.indexOfFirst { it.id == startAtPlayerId }.takeIf { it >= 0 }
+            startAfterPlayerId != null -> state.players.indexOfFirst { it.id == startAfterPlayerId }
+                .takeIf { it >= 0 }
+                ?.let { nextIndex(it, direction, n) }
+            else -> nextIndex(state.currentPlayerIndex, direction, n)
+        } ?: state.currentPlayerIndex.coerceIn(0, n - 1)
+        val result = mutableListOf<String>()
+        var cursor = startIdx
+        repeat(n) {
+            val pid = state.players[cursor].id
+            if (pid in targetSet && pid !in result) result += pid
+            cursor = nextIndex(cursor, direction, n)
+        }
+        return result
+    }
+
+    private fun buildEpidemiaStepIds(
+        primaryVictimId: String,
+        orderedVictimIds: List<String>,
+        casterId: String,
+        ownerId: String
+    ): List<String> = buildList {
+        if (primaryVictimId.isNotBlank() && primaryVictimId != casterId && primaryVictimId != ownerId) {
+            add(primaryVictimId)
+        }
+        orderedVictimIds.forEach { vid ->
+            if (vid.isNotBlank() && vid != casterId && vid != ownerId && vid !in this) {
+                add(vid)
+            }
+        }
+    }
+
+    fun canPlayCard(
+        state: EnCasaGameState,
+        card: ArcanaCard,
+        topCard: ArcanaCard? = state.topDiscard,
+        colorOverride: CardColor = state.activeColor,
+        playerId: String? = state.currentPlayer?.id
+    ): Boolean {
         if (state.phase == GamePhase.FINISHED || state.phase == GamePhase.PROCEDURE_PAUSED) return false
         if (state.isCardLocked(card.id)) return false
-        val banned = bannedColor(state)
+        val banned = bannedColorForPlayer(state, playerId)
         if (banned != null && card.color == banned) return false
 
         // Daltonismo Global allows ignoring color completely
@@ -183,7 +277,7 @@ object ArcanaGameEngine {
             return false to "No puedes usar cartas bloqueadas por Cadenas Perpetuas."
         }
         if (selectedCards.size == 1) {
-            return if (canPlayCard(state, selectedCards.first())) true to null
+            return if (canPlayCard(state, selectedCards.first(), playerId = player.id)) true to null
             else false to "Carta no válida sobre ${state.activeColor.label} / ${state.topDiscard?.displayTitle()}."
         }
         // Multiple cards: ONLY consecutive numeric cards WITH THE EXACT SAME NUMBER!
@@ -199,20 +293,20 @@ object ArcanaGameEngine {
         if (selectedCards.size >= player.hand.size) {
             return false to "Tu última carta debe jugarse individualmente."
         }
-        // Every card in the chain must respect Color Prohibido
-        val banned = bannedColor(state)
+        // Every card in the chain must respect Color Prohibido (except the caster who imposed it!)
+        val banned = bannedColorForPlayer(state, player.id)
         if (banned != null && selectedCards.any { it.color == banned }) {
             return false to "No puedes jugar cartas de color prohibido (${banned.label})."
         }
         // Order-independent validation: at least ONE card in the equal-number set must be legally playable on the table
-        if (selectedCards.none { canPlayCard(state, it) }) {
+        if (selectedCards.none { canPlayCard(state, it, playerId = player.id) }) {
             return false to "Ninguna de las cartas seleccionadas es válida sobre ${state.activeColor.label} / ${state.topDiscard?.displayTitle()}."
         }
         return true to null
     }
 
     fun hasAnyLegalPlay(state: EnCasaGameState, player: Player): Boolean =
-        player.hand.any { canPlayCard(state, it) }
+        player.hand.any { canPlayCard(state, it, playerId = player.id) }
 
     // ---------------- DECK & DRAW WITH CONSERVATION ----------------
 
@@ -321,12 +415,15 @@ object ArcanaGameEngine {
             val origName = state.players.find { it.id == playerId }?.name ?: "Jugador"
             val redirectedState = state.copy(
                 lastEffectBanner = "Mala Fortuna desvió el castigo +2 de $origName hacia $mfName.",
-                history = state.history + HistoryEntry(
-                    id = nextId("h"),
-                    turnNumber = state.turnNumber,
-                    category = "MALA FORTUNA",
-                    actorName = mfName,
-                    message = "Por Mala Fortuna, $mfName absorbió el castigo +2 destinado a $origName ($reason)."
+                history = appendHistoryBounded(
+                    state.history,
+                    HistoryEntry(
+                        id = nextId("h"),
+                        turnNumber = state.turnNumber,
+                        category = "MALA FORTUNA",
+                        actorName = mfName,
+                        message = "Por Mala Fortuna, $mfName absorbió el castigo +2 destinado a $origName ($reason)."
+                    )
                 )
             )
             return drawCardsForPlayer(
@@ -348,16 +445,19 @@ object ArcanaGameEngine {
             var blockedState = state.copy(
                 playerStats = PlayerTraitEngine.bumpStat(state, playerId) { it.copy(penaltiesBlocked = it.penaltiesBlocked + 1) },
                 lastEffectBanner = "Domo Impenetrable protegió a $targetName y bloqueó un robo de $count carta(s).",
-                history = state.history + HistoryEntry(
-                    id = nextId("h"),
-                    turnNumber = state.turnNumber,
-                    category = "DOMO",
-                    actorName = targetName,
-                    message = "Domo Impenetrable bloqueó el robo de $count carta(s) ($reason).",
-                    targetNames = listOf(targetName),
-                    result = "Bloqueado",
-                    consequence = "Evitó robar $count carta(s)",
-                    eventKind = HistoryEventKind.SKILL_ACTIVATED
+                history = appendHistoryBounded(
+                    state.history,
+                    HistoryEntry(
+                        id = nextId("h"),
+                        turnNumber = state.turnNumber,
+                        category = "DOMO",
+                        actorName = targetName,
+                        message = "Domo Impenetrable bloqueó el robo de $count carta(s) ($reason).",
+                        targetNames = listOf(targetName),
+                        result = "Bloqueado",
+                        consequence = "Evitó robar $count carta(s)",
+                        eventKind = HistoryEventKind.SKILL_ACTIVATED
+                    )
                 )
             )
             // If this blocked +2 triggered Epidemia, rebound off the primary Domo and still propagate to the rest in table order.
@@ -371,6 +471,7 @@ object ArcanaGameEngine {
                     val allBlockedIds = (listOf(playerId) + otherBlockedIds).distinct()
                     val hitPlayers = others.filterNot { it.id in allBlockedIds }
                     val names = others.joinToString(", ") { it.name }
+                    val otherIds = others.map { it.id }
                     val chainEvent = EpidemiaChainEvent(
                         id = blockedState.lastActionEventId * 100L + blockedState.history.size + 1L,
                         ownerId = ep.sourcePlayerId,
@@ -379,22 +480,26 @@ object ArcanaGameEngine {
                         casterName = casterName,
                         kind = "+2",
                         primaryVictimId = playerId,
-                        orderedVictimIds = others.map { it.id },
-                        blockedVictimIds = allBlockedIds
+                        orderedVictimIds = otherIds,
+                        blockedVictimIds = allBlockedIds,
+                        orderedStepIds = buildEpidemiaStepIds(playerId, otherIds, casterId, ep.sourcePlayerId)
                     )
                     blockedState = blockedState.copy(
                         lastEpidemiaChain = chainEvent,
                         lastEffectBanner = "Domo bloqueó +2 en $targetName y Epidemia propagó el rebote hacia $names ($ownerName inmune).",
-                        history = blockedState.history + HistoryEntry(
-                            id = nextId("h"),
-                            turnNumber = blockedState.turnNumber,
-                            category = "EPIDEMIA",
-                            actorName = ownerName,
-                            message = "Epidemia rebotó en Domo de $targetName y propagó +2 hacia $names ($ownerName inmune).",
-                            targetNames = others.map { it.name },
-                            result = if (hitPlayers.isNotEmpty()) "${hitPlayers.size} impactado(s)" else "Bloqueado por Domo",
-                            consequence = "$ownerName inmune",
-                            eventKind = HistoryEventKind.PENALTY
+                        history = appendHistoryBounded(
+                            blockedState.history,
+                            HistoryEntry(
+                                id = nextId("h"),
+                                turnNumber = blockedState.turnNumber,
+                                category = "EPIDEMIA",
+                                actorName = ownerName,
+                                message = "Epidemia rebotó en Domo de $targetName y propagó +2 hacia $names ($ownerName inmune).",
+                                targetNames = others.map { it.name },
+                                result = if (hitPlayers.isNotEmpty()) "${hitPlayers.size} impactado(s)" else "Bloqueado por Domo",
+                                consequence = "$ownerName inmune",
+                                eventKind = HistoryEventKind.PENALTY
+                            )
                         )
                     )
                     for (other in others) {
@@ -437,19 +542,33 @@ object ArcanaGameEngine {
         updatedPlayers[playerIdx] = updatedPlayers[playerIdx].copy(
             hand = updatedPlayers[playerIdx].hand + drawn
         )
+        val deliveryOrder = DrawDeliveryOrder(
+            sequenceId = ++drawDeliverySeq,
+            actionEventId = workingState.lastActionEventId,
+            playerId = updatedPlayers[playerIdx].id,
+            playerName = updatedPlayers[playerIdx].name,
+            cardIds = drawn.map { it.id },
+            count = actualCount,
+            reason = reason,
+            isPenalty = category == EffectCategory.CASTIGO || category == EffectCategory.NEGATIVO
+        )
         var working = workingState.copy(
             players = updatedPlayers,
             drawPile = remainingPile,
-            history = workingState.history + HistoryEntry(
-                id = nextId("h"),
-                turnNumber = workingState.turnNumber,
-                category = if (category == EffectCategory.CASTIGO) "CASTIGO" else "ROBO",
-                actorName = updatedPlayers[playerIdx].name,
-                message = "${updatedPlayers[playerIdx].name} robó $actualCount carta(s) por: $reason.",
-                targetNames = listOf(updatedPlayers[playerIdx].name),
-                result = "+$actualCount carta(s)",
-                consequence = reason,
-                eventKind = if (category == EffectCategory.CASTIGO) HistoryEventKind.PENALTY else HistoryEventKind.DRAW
+            lastDrawDeliveries = (workingState.lastDrawDeliveries + deliveryOrder).takeLast(MAX_DRAW_DELIVERIES),
+            history = appendHistoryBounded(
+                workingState.history,
+                HistoryEntry(
+                    id = nextId("h"),
+                    turnNumber = workingState.turnNumber,
+                    category = if (category == EffectCategory.CASTIGO) "CASTIGO" else "ROBO",
+                    actorName = updatedPlayers[playerIdx].name,
+                    message = "${updatedPlayers[playerIdx].name} robó $actualCount carta(s) por: $reason.",
+                    targetNames = listOf(updatedPlayers[playerIdx].name),
+                    result = "+$actualCount carta(s)",
+                    consequence = reason,
+                    eventKind = if (category == EffectCategory.CASTIGO) HistoryEventKind.PENALTY else HistoryEventKind.DRAW
+                )
             )
         )
         working = working.copy(
@@ -486,6 +605,7 @@ object ArcanaGameEngine {
                     val blockedIds = others.filter { hasDome(working, it.id) }.map { it.id }
                     val hitPlayers = others.filterNot { it.id in blockedIds }
                     val names = others.joinToString(", ") { it.name }
+                    val otherIds = others.map { it.id }
                     val chainEvent = EpidemiaChainEvent(
                         id = working.lastActionEventId * 100L + working.history.size + 1L,
                         ownerId = epidemia.sourcePlayerId,
@@ -494,22 +614,26 @@ object ArcanaGameEngine {
                         casterName = casterName,
                         kind = "+2",
                         primaryVictimId = playerId,
-                        orderedVictimIds = others.map { it.id },
-                        blockedVictimIds = blockedIds
+                        orderedVictimIds = otherIds,
+                        blockedVictimIds = blockedIds,
+                        orderedStepIds = buildEpidemiaStepIds(playerId, otherIds, casterId, epidemia.sourcePlayerId)
                     )
                     working = working.copy(
                         lastEpidemiaChain = chainEvent,
                         lastEffectBanner = "Epidemia propagó el castigo +2 hacia $names ($ownerName es inmune).",
-                        history = working.history + HistoryEntry(
-                            id = nextId("h"),
-                            turnNumber = working.turnNumber,
-                            category = "EPIDEMIA",
-                            actorName = ownerName,
-                            message = "Epidemia propagó +2 en cadena hacia $names ($ownerName inmune).",
-                            targetNames = others.map { it.name },
-                            result = if (hitPlayers.isNotEmpty()) "${hitPlayers.size} impactado(s)" else "Bloqueado por Domo",
-                            consequence = "$ownerName inmune",
-                            eventKind = HistoryEventKind.PENALTY
+                        history = appendHistoryBounded(
+                            working.history,
+                            HistoryEntry(
+                                id = nextId("h"),
+                                turnNumber = working.turnNumber,
+                                category = "EPIDEMIA",
+                                actorName = ownerName,
+                                message = "Epidemia propagó +2 en cadena hacia $names ($ownerName inmune).",
+                                targetNames = others.map { it.name },
+                                result = if (hitPlayers.isNotEmpty()) "${hitPlayers.size} impactado(s)" else "Bloqueado por Domo",
+                                consequence = "$ownerName inmune",
+                                eventKind = HistoryEventKind.PENALTY
+                            )
                         )
                     )
                     for (other in others) {
@@ -531,24 +655,29 @@ object ArcanaGameEngine {
             }
         }
 
-        // One-way Blood Bond check (activator -> linked)
+        // Blood Bond check: one-way by default (activator -> linked), or bidirectional if allowReverseEffect is enabled!
         if (triggerBloodBond && working.phase != GamePhase.FINISHED) {
+            val allowReverse = customBool(working, SkillId.VINCULO_DE_SANGRE, false) { it.allowReverseEffect }
             val bonds = working.activeEffects.filter {
                 it.type == ActiveEffectType.VINCULO_DE_SANGRE &&
-                    it.sourcePlayerId == playerId &&
                     it.remainingTurns > 0 &&
                     it.targetPlayerId != null &&
-                    it.targetPlayerId != playerId
+                    (it.sourcePlayerId == playerId || (allowReverse && it.targetPlayerId == playerId))
             }
             for (bond in bonds) {
                 if (working.phase == GamePhase.FINISHED) break
-                val linkedId = bond.targetPlayerId ?: continue
+                val linkedId = if (bond.sourcePlayerId == playerId) {
+                    bond.targetPlayerId
+                } else {
+                    bond.sourcePlayerId
+                } ?: continue
+                if (linkedId == playerId) continue
                 working = drawCardsForPlayer(
                     state = working,
                     playerId = linkedId,
                     count = actualCount,
                     category = EffectCategory.NEGATIVO,
-                    reason = "Vínculo de Sangre",
+                    reason = if (bond.sourcePlayerId == playerId) "Vínculo de Sangre" else "Vínculo de Sangre (inverso)",
                     triggerBloodBond = false,
                     random = random,
                     redirectApplied = true,
@@ -561,18 +690,30 @@ object ArcanaGameEngine {
     }
 
     /**
-     * Comprueba los donantes elegibles para Maldición del Mendigo (incluye jugadores con 1 sola carta desbloqueada).
+     * Comprueba los donantes elegibles para Maldición del Mendigo:
+     * cada donante debe conservar SIEMPRE al menos 1 carta (no puede quedar en 0) y tener al menos 1 carta desbloqueada.
      */
     fun beggarEligibleDonors(state: EnCasaGameState, beggarId: String): List<Player> =
-        state.players.filter { p -> p.id != beggarId && p.hand.any { !state.isCardLocked(it.id) } }
+        state.players.filter { p ->
+            p.id != beggarId &&
+                p.hand.size > 1 &&
+                p.hand.any { !state.isCardLocked(it.id) }
+        }
+
+    /** Máximo de cartas que pueden robarse a un donante concreto respetando que conserve >= 1 carta y el cupo de 4 robos del turno. */
+    fun maxBeggarStealFromDonor(state: EnCasaGameState, donor: Player): Int {
+        val remainingTurn = (DeckFactory.MAX_NORMAL_DRAW - state.drawsThisTurn).coerceAtLeast(0)
+        val donorKeepOneCap = (donor.hand.size - 1).coerceAtLeast(0)
+        val unlockedCount = donor.hand.count { !state.isCardLocked(it.id) }
+        return minOf(remainingTurn, donorKeepOneCap, unlockedCount)
+    }
 
     /**
-     * Verdadero cuando todos los rivales restantes tienen exactamente 1 carta (o no hay donantes desbloqueados)
-     * y el afectado por Maldición del Mendigo aún puede recibir cartas sin superar el límite de 4.
+     * Verdadero cuando todos los rivales restantes tienen 1 carta o menos (o no hay donantes con >1 carta desbloqueada)
+     * y el mendigo aún no alcanza el máximo de 4 robos en este turno.
      */
     fun canBeggarDrawFromDeck(state: EnCasaGameState, beggarId: String): Boolean {
-        val beggar = state.players.find { it.id == beggarId } ?: return false
-        if (beggar.hand.size >= DeckFactory.MAX_NORMAL_DRAW) return false
+        if (state.players.none { it.id == beggarId }) return false
         if (state.drawsThisTurn >= DeckFactory.MAX_NORMAL_DRAW) return false
         val others = state.players.filter { it.id != beggarId }
         val allOthersSingleOrEmpty = others.isNotEmpty() && others.all { it.hand.size <= 1 }
@@ -580,36 +721,44 @@ object ArcanaGameEngine {
     }
 
     /**
-     * Robo directo desde el mazo bajo Maldición del Mendigo (solo cuando todos los demás tienen 1 carta o no hay donantes),
-     * respetando estrictamente el límite máximo de 4 cartas en la mano y 4 robos por turno.
+     * Verdadero si el jugador bajo Maldición del Mendigo todavía puede robar al menos 1 carta (de un donante o del mazo).
+     */
+    fun beggarCanStillAct(state: EnCasaGameState, beggarId: String): Boolean {
+        if (state.drawsThisTurn >= DeckFactory.MAX_NORMAL_DRAW) return false
+        if (beggarEligibleDonors(state, beggarId).isNotEmpty()) return true
+        return canBeggarDrawFromDeck(state, beggarId) && (state.drawPile.isNotEmpty() || state.discardPile.size > 1)
+    }
+
+    /**
+     * Robo directo desde el mazo bajo Maldición del Mendigo (solo cuando todos los demás tienen <=1 carta o no hay donantes elegibles),
+     * respetando el límite de 4 robos por turno (sin limitar por tamaño total de la mano).
      */
     fun beggarDrawFromDeck(state: EnCasaGameState, amount: Int = 1): EnCasaGameState {
         val player = state.currentPlayer ?: return state
         if (state.phase != GamePhase.PLAYING) return state
         if (!hasBeggarCurse(state, player.id)) return normalDraw(state, amount)
-        val remainingHandRoom = (DeckFactory.MAX_NORMAL_DRAW - player.hand.size).coerceAtLeast(0)
         val remainingTurnDraws = (DeckFactory.MAX_NORMAL_DRAW - state.drawsThisTurn).coerceAtLeast(0)
-        if (remainingHandRoom <= 0 || remainingTurnDraws <= 0) {
+        if (remainingTurnDraws <= 0) {
             return state.copy(
                 beggarTransferPending = false,
                 drawsThisTurn = DeckFactory.MAX_NORMAL_DRAW,
                 hasDrawnThisTurn = true,
-                lastEffectBanner = "${player.name} alcanzó el límite máximo de 4 cartas por Maldición del Mendigo."
+                lastEffectBanner = "${player.name} alcanzó el máximo de 4 robos en este turno."
             )
         }
         if (!canBeggarDrawFromDeck(state, player.id)) {
             return state.copy(
                 beggarTransferPending = true,
-                lastEffectBanner = "${player.name} tiene Maldición del Mendigo: debe pedir carta a otro jugador."
+                lastEffectBanner = "${player.name} tiene Maldición del Mendigo: debe robar cartas de otros jugadores."
             )
         }
-        val toDraw = minOf(amount.coerceAtLeast(1), remainingHandRoom, remainingTurnDraws)
+        val toDraw = minOf(amount.coerceAtLeast(1), remainingTurnDraws)
         val after = drawCardsForPlayer(
             state = state,
             playerId = player.id,
             count = toDraw,
             category = EffectCategory.NEUTRAL,
-            reason = "Robo Mendigo (${player.hand.size + toDraw}/4)"
+            reason = "Robo Mendigo (${state.drawsThisTurn + toDraw}/4)"
         )
         if (after.phase == GamePhase.FINISHED) return after
         val nextDraws = (state.drawsThisTurn + toDraw).coerceAtMost(DeckFactory.MAX_NORMAL_DRAW)
@@ -617,7 +766,7 @@ object ArcanaGameEngine {
             beggarTransferPending = false,
             drawsThisTurn = nextDraws,
             hasDrawnThisTurn = true,
-            lastEffectBanner = "${player.name} robó $toDraw carta(s) del mazo (límite máx. 4 cartas)."
+            lastEffectBanner = "${player.name} robó $toDraw carta(s) del mazo ($nextDraws/4)."
         )
     }
 
@@ -632,20 +781,12 @@ object ArcanaGameEngine {
             return state.copy(lastEffectBanner = "Límite de robo normal alcanzado (4 cartas por turno).")
         }
         if (hasBeggarCurse(state, player.id)) {
-            if (player.hand.size >= DeckFactory.MAX_NORMAL_DRAW) {
-                return state.copy(
-                    beggarTransferPending = false,
-                    drawsThisTurn = DeckFactory.MAX_NORMAL_DRAW,
-                    hasDrawnThisTurn = true,
-                    lastEffectBanner = "${player.name} ya tiene ${player.hand.size} cartas: no puede recibir más por Maldición del Mendigo."
-                )
-            }
             if (canBeggarDrawFromDeck(state, player.id)) {
                 return beggarDrawFromDeck(state, amount)
             }
             return state.copy(
                 beggarTransferPending = true,
-                lastEffectBanner = "${player.name} tiene Maldición del Mendigo: debe pedir carta a otro jugador (máx. 4 cartas)."
+                lastEffectBanner = "${player.name} tiene Maldición del Mendigo: elige a un jugador para robar (${state.drawsThisTurn}/4)."
             )
         }
         val toDraw = minOf(amount, remainingAllowed)
@@ -664,46 +805,63 @@ object ArcanaGameEngine {
     }
 
     /**
-     * Transferencia manual de 1 carta de un donante hacia el jugador bajo Maldición del Mendigo.
-     * Permite donar incluso si el donante tiene 1 sola carta, y nunca supera el máximo de 4 cartas en la mano del mendigo.
+     * Transferencia múltiple de cartas boca abajo de un donante hacia el jugador bajo Maldición del Mendigo.
+     * - Nunca deja al donante con menos de 1 carta.
+     * - Nunca permite robar cartas bloqueadas.
+     * - Permite repartir los 4 robos del turno entre distintos jugadores (p. ej., 1 de A, luego 2 de B, luego 1 de C).
+     * - Cierra la bandera pendiente para reproducir la animación de vuelo y volver a la mesa.
      */
-    fun beggarReceiveCard(state: EnCasaGameState, donorPlayerId: String, cardId: String): EnCasaGameState {
+    fun beggarReceiveCards(state: EnCasaGameState, donorPlayerId: String, cardIds: List<String>): EnCasaGameState {
         val beggar = state.currentPlayer ?: return state
+        if (state.phase != GamePhase.PLAYING) return state
         val donorIdx = state.players.indexOfFirst { it.id == donorPlayerId }
         val beggarIdx = state.players.indexOfFirst { it.id == beggar.id }
         if (donorIdx < 0 || beggarIdx < 0 || donorIdx == beggarIdx) return state
-        if (beggar.hand.size >= DeckFactory.MAX_NORMAL_DRAW || state.drawsThisTurn >= DeckFactory.MAX_NORMAL_DRAW) {
+        val remainingTurn = (DeckFactory.MAX_NORMAL_DRAW - state.drawsThisTurn).coerceAtLeast(0)
+        if (remainingTurn <= 0) {
             return state.copy(
                 beggarTransferPending = false,
                 drawsThisTurn = DeckFactory.MAX_NORMAL_DRAW,
                 hasDrawnThisTurn = true,
-                lastEffectBanner = "${beggar.name} ya alcanzó el máximo de 4 cartas por Maldición del Mendigo."
+                lastEffectBanner = "${beggar.name} ya alcanzó el máximo de 4 robos en este turno."
             )
         }
-        val card = state.players[donorIdx].hand.firstOrNull { it.id == cardId && !state.isCardLocked(it.id) } ?: return state
+        val donor = state.players[donorIdx]
+        val maxFromDonor = maxBeggarStealFromDonor(state, donor)
+        if (maxFromDonor <= 0) return state
+        val requestedDistinct = cardIds.distinct()
+        val stolenCards = requestedDistinct
+            .mapNotNull { cid -> donor.hand.firstOrNull { it.id == cid && !state.isCardLocked(it.id) } }
+            .take(maxFromDonor)
+        if (stolenCards.isEmpty()) return state
 
+        val stolenIds = stolenCards.map { it.id }.toSet()
         val updated = state.players.toMutableList()
-        updated[donorIdx] = updated[donorIdx].copy(hand = updated[donorIdx].hand.filterNot { it.id == cardId })
-        updated[beggarIdx] = updated[beggarIdx].copy(hand = updated[beggarIdx].hand + card)
+        updated[donorIdx] = donor.copy(hand = donor.hand.filterNot { it.id in stolenIds })
+        updated[beggarIdx] = beggar.copy(hand = beggar.hand + stolenCards)
         val donorAfter = updated[donorIdx]
-        val beggarAfter = updated[beggarIdx]
-        val reachedCap = beggarAfter.hand.size >= DeckFactory.MAX_NORMAL_DRAW
-        val next = state.copy(
+        val nextDraws = (state.drawsThisTurn + stolenCards.size).coerceAtMost(DeckFactory.MAX_NORMAL_DRAW)
+        return state.copy(
             players = updated,
             beggarTransferPending = false,
-            drawsThisTurn = if (reachedCap) DeckFactory.MAX_NORMAL_DRAW else (state.drawsThisTurn + 1),
+            drawsThisTurn = nextDraws,
             hasDrawnThisTurn = true,
-            lastEffectBanner = "${donorAfter.name} entregó una carta a ${beggar.name} por Maldición del Mendigo (${beggarAfter.hand.size}/4).",
+            lastEffectBanner = "${beggar.name} robó ${stolenCards.size} carta(s) a ${donorAfter.name} por Maldición del Mendigo ($nextDraws/4).",
             history = state.history + HistoryEntry(
                 id = nextId("h"),
                 turnNumber = state.turnNumber,
                 category = "MENDIGO",
-                actorName = donorAfter.name,
-                message = "${donorAfter.name} entregó 1 carta a ${beggar.name} para cumplir Maldición del Mendigo (${beggarAfter.hand.size}/4)."
+                actorName = beggar.name,
+                message = "${beggar.name} robó ${stolenCards.size} carta(s) a ${donorAfter.name} ($nextDraws/4). A ${donorAfter.name} le quedan ${donorAfter.hand.size}."
             )
         )
-        return if (donorAfter.hand.isEmpty()) checkVictoryOrAdvance(next, donorAfter.id) else next
     }
+
+    /**
+     * Transferencia de 1 carta de un donante hacia el mendigo (delegando a [beggarReceiveCards] para compatibilidad Online).
+     */
+    fun beggarReceiveCard(state: EnCasaGameState, donorPlayerId: String, cardId: String): EnCasaGameState =
+        beggarReceiveCards(state, donorPlayerId, listOf(cardId))
 
     // ---------------- PLAY CARDS ----------------
 
@@ -725,8 +883,8 @@ object ArcanaGameEngine {
         updatedPlayers[playerIdx] = player.copy(hand = remainingHand)
 
         // Atomic order normalization: when chaining equal numbers, place a legally playable card first
-        val orderedCards = if (selectedCards.size > 1 && !canPlayCard(state, selectedCards.first())) {
-            val starterIdx = selectedCards.indexOfFirst { canPlayCard(state, it) }
+        val orderedCards = if (selectedCards.size > 1 && !canPlayCard(state, selectedCards.first(), playerId = player.id)) {
+            val starterIdx = selectedCards.indexOfFirst { canPlayCard(state, it, playerId = player.id) }
             if (starterIdx > 0) {
                 buildList {
                     add(selectedCards[starterIdx])
@@ -759,23 +917,62 @@ object ArcanaGameEngine {
                     )
                 )
             },
-            history = state.history + HistoryEntry(
-                id = nextId("h"),
-                turnNumber = state.turnNumber,
-                category = if (lastCard.kind == CardKind.SPECIAL) "HABILIDAD" else "JUGADA",
-                actorName = player.name,
-                message = "Jugó: ${orderedCards.joinToString(" → ") { it.shortLabel() }}.",
-                result = "${orderedCards.size} carta(s)",
-                eventKind = if (lastCard.kind == CardKind.SPECIAL) HistoryEventKind.SKILL_ACTIVATED else HistoryEventKind.CARD_PLAYED
+            history = appendHistoryBounded(
+                state.history,
+                HistoryEntry(
+                    id = nextId("h"),
+                    turnNumber = state.turnNumber,
+                    category = if (lastCard.kind == CardKind.SPECIAL) "HABILIDAD" else "JUGADA",
+                    actorName = player.name,
+                    message = "Jugó: ${orderedCards.joinToString(" → ") { it.shortLabel() }}.",
+                    result = "${orderedCards.size} carta(s)",
+                    eventKind = if (lastCard.kind == CardKind.SPECIAL) HistoryEventKind.SKILL_ACTIVATED else HistoryEventKind.CARD_PLAYED
+                )
             )
         )
+
+        // Regla oficial Color Prohibido: si quien lanzó la prohibición juega una carta de ese color,
+        // se permite la jugada y la regla se rompe inmediatamente para toda la mesa.
+        val selfBannedEff = working.activeEffects.firstOrNull {
+            it.type == ActiveEffectType.COLOR_PROHIBIDO &&
+                it.remainingTurns > 0 &&
+                it.sourcePlayerId == player.id &&
+                it.colorParam != null
+        }
+        val brokeOwnBan = selfBannedEff != null && orderedCards.any { it.color == selfBannedEff.colorParam }
+        val brokenBanColor = if (brokeOwnBan) selfBannedEff!!.colorParam!! else null
+        if (brokeOwnBan && brokenBanColor != null) {
+            val brokenMsg = "${player.name} rompió su propio Color Prohibido (${brokenBanColor.label}). ¡La prohibición termina para todos!"
+            working = working.copy(
+                activeEffects = working.activeEffects.filterNot { it.id == selfBannedEff!!.id },
+                lastEffectBanner = brokenMsg,
+                recentlyExpired = working.recentlyExpired + ExpiredEffectEvent(
+                    id = nextId("exp"),
+                    label = "Color Prohibido (${brokenBanColor.label})",
+                    targetName = player.name
+                ),
+                history = appendHistoryBounded(
+                    working.history,
+                    HistoryEntry(
+                        id = nextId("h"),
+                        turnNumber = working.turnNumber,
+                        category = "REGLA ROTA",
+                        actorName = player.name,
+                        message = brokenMsg,
+                        result = "Fin de prohibición",
+                        eventKind = HistoryEventKind.EFFECT_ENDED
+                    )
+                )
+            )
+        }
 
         // Check action cards
         if (lastCard.kind == CardKind.REVERSE) {
             val newDir = working.direction.reversed()
+            val banSuffix = if (brokenBanColor != null) " · Color Prohibido (${brokenBanColor.label}) roto" else ""
             working = working.copy(
                 direction = newDir,
-                lastEffectBanner = "Reversa · Dirección ahora: ${newDir.label}",
+                lastEffectBanner = "Reversa · Dirección ahora: ${newDir.label}$banSuffix",
                 history = working.history + HistoryEntry(
                     id = nextId("h"),
                     turnNumber = working.turnNumber,
@@ -787,14 +984,22 @@ object ArcanaGameEngine {
             // In 2-player game Reverse acts like skip
             if (working.players.size == 2) {
                 val (afterSkip, immediateSkip) = applySkipWithMalaFortuna(working, player.id, random)
-                return checkVictoryOrAdvance(afterSkip, player.id, skipAlreadyApplied = immediateSkip)
+                val skipRevState = if (brokenBanColor != null && afterSkip.lastEffectBanner?.contains("roto", ignoreCase = true) != true) {
+                    afterSkip.copy(lastEffectBanner = "${afterSkip.lastEffectBanner ?: "Reversa"}$banSuffix")
+                } else afterSkip
+                return checkVictoryOrAdvance(skipRevState, player.id, skipAlreadyApplied = immediateSkip)
             }
             return checkVictoryOrAdvance(working, player.id)
         }
 
         if (lastCard.kind == CardKind.SKIP) {
             val (afterSkip, immediateSkip) = applySkipWithMalaFortuna(working, player.id, random)
-            return checkVictoryOrAdvance(afterSkip, player.id, skipAlreadyApplied = immediateSkip)
+            val skipState = if (brokenBanColor != null) {
+                afterSkip.copy(
+                    lastEffectBanner = "${afterSkip.lastEffectBanner ?: "Pierde Turno"} · Color Prohibido (${brokenBanColor.label}) roto"
+                )
+            } else afterSkip
+            return checkVictoryOrAdvance(skipState, player.id, skipAlreadyApplied = immediateSkip)
         }
 
         // Check special skill card (+2 applies to next player / Mala Fortuna target, never caster!)
@@ -840,6 +1045,10 @@ object ArcanaGameEngine {
                 val immediateWin = checkVictoryOrAdvance(working, player.id, random = random)
                 if (immediateWin.phase == GamePhase.FINISHED) return immediateWin
             }
+            // Marca que tras concluir el efecto de cualquier carta negra +2 debe abrirse la rueda de color
+            if (lastCard.isBlackColorChangePlusTwo) {
+                working = working.copy(pendingColorWheelForActivatorId = player.id)
+            }
             val skillId = SkillId.fromSlot(lastCard.skillSlotNumber)
             if (skillId != null) {
                 return initiateSkillProcedure(working, player.id, skillId, random)
@@ -874,14 +1083,18 @@ object ArcanaGameEngine {
             if (hasDome(working, mfTargetId)) {
                 working = working.copy(
                     lastEffectBanner = "Domo Impenetrable protegió a $targetName de Mala Fortuna (Pierde Turno).",
-                    history = working.history + HistoryEntry(
-                        id = nextId("h"),
-                        turnNumber = working.turnNumber,
-                        category = "DOMO",
-                        actorName = targetName,
-                        message = "Domo Impenetrable bloqueó el salto redirigido por Mala Fortuna."
+                    history = appendHistoryBounded(
+                        working.history,
+                        HistoryEntry(
+                            id = nextId("h"),
+                            turnNumber = working.turnNumber,
+                            category = "DOMO",
+                            actorName = targetName,
+                            message = "Domo Impenetrable bloqueó el salto redirigido por Mala Fortuna."
+                        )
                     )
                 )
+                primaryVictimId = mfTargetId
             } else {
                 val currentSkips = working.pendingForcedSkips[mfTargetId] ?: 0
                 val newTotalSkips = currentSkips + 1
@@ -959,6 +1172,7 @@ object ArcanaGameEngine {
                 }
                 val ownerName = working.players.find { it.id == epidemia.sourcePlayerId }?.name ?: "Portador"
                 val casterName = working.players.find { it.id == actorId }?.name ?: "Jugador"
+                val victimIds = victims.map { it.id }
                 val chainEvent = EpidemiaChainEvent(
                     id = working.lastActionEventId * 100L + working.history.size + 2L,
                     ownerId = epidemia.sourcePlayerId,
@@ -967,8 +1181,9 @@ object ArcanaGameEngine {
                     casterName = casterName,
                     kind = "Pierde Turno",
                     primaryVictimId = primaryIdForChain,
-                    orderedVictimIds = victims.map { it.id },
-                    blockedVictimIds = blockedIds.distinct()
+                    orderedVictimIds = victimIds,
+                    blockedVictimIds = blockedIds.distinct(),
+                    orderedStepIds = buildEpidemiaStepIds(primaryIdForChain, victimIds, actorId, epidemia.sourcePlayerId)
                 )
                 val joined = if (hitNames.isNotEmpty()) hitNames.joinToString(", ") else victims.joinToString(", ") { it.name }
                 working = working.copy(
@@ -981,20 +1196,23 @@ object ArcanaGameEngine {
                     } else {
                         "Epidemia intentó propagar Pierde Turno, pero Domo bloqueó el impacto ($ownerName inmune)."
                     },
-                    history = working.history + HistoryEntry(
-                        id = nextId("h"),
-                        turnNumber = working.turnNumber,
-                        category = "EPIDEMIA",
-                        actorName = ownerName,
-                        message = if (hitNames.isNotEmpty()) {
-                            "Epidemia propagó Pierde Turno en cadena hacia $joined ($ownerName inmune)."
-                        } else {
-                            "Epidemia no afectó a nadie: Domo bloqueó Pierde Turno ($ownerName inmune)."
-                        },
-                        targetNames = victims.map { it.name },
-                        result = if (hitNames.isNotEmpty()) "${hitNames.size} impactado(s)" else "Bloqueado",
-                        consequence = "$ownerName inmune",
-                        eventKind = HistoryEventKind.TURN_SKIPPED
+                    history = appendHistoryBounded(
+                        working.history,
+                        HistoryEntry(
+                            id = nextId("h"),
+                            turnNumber = working.turnNumber,
+                            category = "EPIDEMIA",
+                            actorName = ownerName,
+                            message = if (hitNames.isNotEmpty()) {
+                                "Epidemia propagó Pierde Turno en cadena hacia $joined ($ownerName inmune)."
+                            } else {
+                                "Epidemia no afectó a nadie: Domo bloqueó Pierde Turno ($ownerName inmune)."
+                            },
+                            targetNames = victims.map { it.name },
+                            result = if (hitNames.isNotEmpty()) "${hitNames.size} impactado(s)" else "Bloqueado",
+                            consequence = "$ownerName inmune",
+                            eventKind = HistoryEventKind.TURN_SKIPPED
+                        )
                     )
                 )
             }
@@ -1123,6 +1341,7 @@ object ArcanaGameEngine {
             return afterPenalty.copy(
                 phase = GamePhase.PROCEDURE_PAUSED,
                 pendingProcedure = wheelProc,
+                pendingColorWheelForActivatorId = null,
                 lastEffectBanner = "Juicio Final: ${rival.name} recibe 4 cartas. Elige el color."
             )
         }
@@ -1132,6 +1351,7 @@ object ArcanaGameEngine {
         val proc = when (skillId) {
             SkillId.RULETA_RUSA -> {
                 val eligibleRoulette = state.players.filter { it.id != activatorId }.map { it.id }
+                val chamberCount = rouletteChamberCount(state)
                 PendingProcedure(
                     id = nextId("proc"),
                     type = procType,
@@ -1139,7 +1359,7 @@ object ArcanaGameEngine {
                     skillName = skill.name,
                     activatorPlayerId = activatorId,
                     currentResponderId = activatorId,
-                    bulletChamber = random.nextInt(8),
+                    bulletChamber = random.nextInt(chamberCount),
                     currentChamber = 0,
                     rouletteParticipantIds = eligibleRoulette,
                     step = 0, // step 0 = activator picks starter (excluding self!), step 1 = firing in turn order
@@ -1327,6 +1547,21 @@ object ArcanaGameEngine {
                 step = 0, // step 0 = choose direction, step 1 = chain decisions
                 statusMessage = "Elige la dirección de Golpe en Cadena (inicia en +3, +2 por cada pase)."
             )
+            SkillId.SACRIFICIO -> PendingProcedure(
+                id = nextId("proc"),
+                type = procType,
+                skillSlotNumber = skill.slotNumber,
+                skillName = skill.name,
+                activatorPlayerId = activatorId,
+                currentResponderId = activatorId,
+                pendingPlayerIds = orderPlayerIdsByTurn(
+                    state = state,
+                    targetIds = state.players.filter { it.id != activatorId }.map { it.id },
+                    startAfterPlayerId = activatorId
+                ),
+                step = 0,
+                statusMessage = "Elige cuántos turnos sacrificar (1 → 2 cartas, 2 → 4 cartas, 3 → 6 cartas por rival)."
+            )
             else -> PendingProcedure(
                 id = nextId("proc"),
                 type = procType,
@@ -1418,10 +1653,47 @@ object ArcanaGameEngine {
     // ---- Procedure Actions ----
 
     /**
-     * Colores permitidos al ejecutar Cambio de Color (excluye NEGRO y el color activo actual).
+     * Constantes oficiales y utilidades seguras para Ruleta Rusa y La Última Mentira.
+     * Evitan bucles infinitos aunque el jugador edite el número de recámaras en ajustes.
      */
-    fun allowedColorsForColorWheel(currentActiveColor: CardColor): List<CardColor> =
-        CardColor.PLAYABLE_COLORS.filter { it != currentActiveColor }
+    const val DEFAULT_ROULETTE_CHAMBERS = 6
+    const val DEFAULT_ROULETTE_PENALTY = 8
+    const val DEFAULT_MENTIRA_PENALTY = 10
+
+    fun rouletteChamberCount(state: EnCasaGameState): Int =
+        customInt(state, SkillId.RULETA_RUSA, DEFAULT_ROULETTE_CHAMBERS, 4, 12) { it.chamberCount }
+
+    fun roulettePenaltyCards(state: EnCasaGameState): Int =
+        customInt(state, SkillId.RULETA_RUSA, DEFAULT_ROULETTE_PENALTY, 1, 12) { it.penaltyCards }
+
+    fun effectiveBulletChamber(proc: PendingProcedure, chamberCount: Int): Int {
+        val safeCount = chamberCount.coerceAtLeast(1)
+        return when {
+            proc.bulletChamber in 0 until safeCount -> proc.bulletChamber
+            proc.bulletChamber >= safeCount -> ((proc.bulletChamber % safeCount) + safeCount) % safeCount
+            else -> safeCount - 1
+        }
+    }
+
+    fun isRouletteHit(proc: PendingProcedure, state: EnCasaGameState): Boolean {
+        val chamberCount = rouletteChamberCount(state)
+        val safeBullet = effectiveBulletChamber(proc, chamberCount)
+        val clampedCurrent = proc.currentChamber.coerceIn(0, chamberCount - 1)
+        return clampedCurrent == safeBullet || clampedCurrent >= chamberCount - 1
+    }
+
+    /**
+     * Colores permitidos al ejecutar Cambio de Color:
+     * - Tras Color Prohibido (`excludedOverride != null`): excluye NEGRO y el color recién prohibido.
+     * - En cualquier otra carta negra: excluye NEGRO y el color activo actual.
+     */
+    fun allowedColorsForColorWheel(
+        currentActiveColor: CardColor,
+        excludedOverride: CardColor? = null
+    ): List<CardColor> {
+        val excluded = excludedOverride?.takeIf { it != CardColor.NEGRO } ?: currentActiveColor
+        return CardColor.PLAYABLE_COLORS.filter { it != excluded }
+    }
 
     fun resolveColorWheel(state: EnCasaGameState, color: CardColor): EnCasaGameState {
         val proc = state.pendingProcedure ?: return state
@@ -1429,15 +1701,20 @@ object ArcanaGameEngine {
         if (color == CardColor.NEGRO || color !in CardColor.PLAYABLE_COLORS) {
             return state.copy(lastEffectBanner = "Selecciona un color válido distinto de Negro.")
         }
-        if (color == state.activeColor) {
-            return state.copy(
-                lastEffectBanner = "No puedes elegir el mismo color actual (${state.activeColor.label}). Elige otro color."
-            )
+        val excluded = proc.excludedColorOverride?.takeIf { it != CardColor.NEGRO } ?: state.activeColor
+        if (color == excluded) {
+            val msg = if (proc.excludedColorOverride != null) {
+                "No puedes elegir el color prohibido (${excluded.label}). Elige uno de los otros 3 colores."
+            } else {
+                "No puedes elegir el mismo color actual (${excluded.label}). Elige otro color."
+            }
+            return state.copy(lastEffectBanner = msg)
         }
         val actor = state.players.find { it.id == proc.activatorPlayerId }?.name ?: "Jugador"
         val after = state.copy(
             activeColor = color,
             pendingProcedure = null,
+            pendingColorWheelForActivatorId = null,
             phase = GamePhase.PLAYING,
             lastEffectBanner = "Color activo cambiado a ${color.label}.",
             history = state.history + HistoryEntry(
@@ -1474,6 +1751,7 @@ object ArcanaGameEngine {
             )
         } else {
             val bondTurns = customDuration(state, SkillId.VINCULO_DE_SANGRE, 10)
+            val allowReverse = customBool(state, SkillId.VINCULO_DE_SANGRE, false) { it.allowReverseEffect }
             val eff = ActiveEffect(
                 id = nextId("eff"),
                 type = ActiveEffectType.VINCULO_DE_SANGRE,
@@ -1484,19 +1762,19 @@ object ArcanaGameEngine {
                 startsOnNextPlayer = true,
                 pendingStartTick = true,
                 durationMode = DurationMode.SEQUENTIAL,
-                note = "${activator.name} → ${target.name}"
+                note = if (allowReverse) "${activator.name} ↔ ${target.name}" else "${activator.name} → ${target.name}"
             )
             state.copy(
                 activeEffects = state.activeEffects + eff,
                 pendingProcedure = null,
                 phase = GamePhase.PLAYING,
-                lastEffectBanner = "${activator.name} vinculó por sangre a ${target.name} durante $bondTurns turnos secuenciales.",
+                lastEffectBanner = "${activator.name} vinculó por sangre a ${target.name} durante $bondTurns turnos secuenciales${if (allowReverse) " (bidireccional)" else ""}.",
                 history = state.history + HistoryEntry(
                     id = nextId("h"),
                     turnNumber = state.turnNumber,
                     category = "EFECTO",
                     actorName = activator.name,
-                    message = "${activator.name} vinculó por sangre a ${target.name} durante $bondTurns turnos secuenciales (unidireccional)."
+                    message = "${activator.name} vinculó por sangre a ${target.name} durante $bondTurns turnos secuenciales (${if (allowReverse) "bidireccional" else "unidireccional"})."
                 )
             )
         }
@@ -1576,14 +1854,16 @@ object ArcanaGameEngine {
         val proc = state.pendingProcedure ?: return state
         if (proc.type != PendingProcedureType.ROTACION_DE_MAZOS) return state
         val count = state.players.size
+        val stepCount = customInt(state, SkillId.ROTACION_DE_MAZOS, 1, 1, 3) { it.maxTargets }.coerceAtMost((count - 1).coerceAtLeast(1))
+        val effectiveDir = if (customBool(state, SkillId.ROTACION_DE_MAZOS, true) { it.allowReverseEffect }) direction else TurnDirection.CLOCKWISE
         // Simultaneous snapshot swap — locked cards stay anchored with their original owners!
         val unlockedHands = state.players.map { p -> p.hand.filterNot { state.isCardLocked(it.id) } }
         val lockedByPlayer = state.players.map { p -> p.hand.filter { state.isCardLocked(it.id) } }
         val rotated = state.players.mapIndexed { idx, player ->
-            val sourceIdx = if (direction == TurnDirection.CLOCKWISE) {
-                (idx - 1 + count) % count
+            val sourceIdx = if (effectiveDir == TurnDirection.CLOCKWISE) {
+                (idx - stepCount + count * 4) % count
             } else {
-                (idx + 1) % count
+                (idx + stepCount) % count
             }
             player.copy(hand = unlockedHands[sourceIdx] + lockedByPlayer[idx])
         }
@@ -1619,7 +1899,10 @@ object ArcanaGameEngine {
         if (idx < 0) return state
         val player = state.players[idx]
         val unlockedHand = player.hand.filterNot { state.isCardLocked(it.id) }
-        val required = minOf(floor(player.hand.size / 2.0).toInt(), unlockedHand.size)
+        val divisor = customInt(state, SkillId.DIVIDE_Y_VENCERAS, 2, 2, 4) { it.penaltyCards }.toDouble()
+        val roundUp = customBool(state, SkillId.DIVIDE_Y_VENCERAS, false) { it.allowOptionToggle }
+        val rawReturn = if (roundUp) kotlin.math.ceil(player.hand.size / divisor).toInt() else floor(player.hand.size / divisor).toInt()
+        val required = minOf(rawReturn, unlockedHand.size)
         if (cardIdsToReturn.distinct().size != cardIdsToReturn.size) return state
         if (cardIdsToReturn.size != required) return state
         if (cardIdsToReturn.any { state.isCardLocked(it) }) return state
@@ -1690,7 +1973,8 @@ object ArcanaGameEngine {
         val actIdx = state.players.indexOfFirst { it.id == proc.activatorPlayerId }
         val tgtIdx = state.players.indexOfFirst { it.id == proc.targetPlayerId }
         if (actIdx < 0 || tgtIdx < 0 || actIdx == tgtIdx) return state
-        if (stealCardIds.size > 2 || stealCardIds.size != giveCardIds.size) return state
+        val maxSwap = customInt(state, SkillId.OJO_DE_SENU, 2, 1, 5) { it.maxTargets }
+        if (stealCardIds.size > maxSwap || stealCardIds.size != giveCardIds.size) return state
         if (stealCardIds.toSet().size != stealCardIds.size || giveCardIds.toSet().size != giveCardIds.size) return state
         if (stealCardIds.any { it in giveCardIds }) return state
 
@@ -1839,7 +2123,14 @@ object ArcanaGameEngine {
         var working = state
         val savedIds = mutableListOf<String>()
         val penalizedIds = mutableListOf<String>()
-        for (pid in proc.pendingPlayerIds) {
+        // Level 1: order affected players strictly by real table turn order & direction from activator.
+        val orderedMalaSeleccionIds = orderPlayerIdsByTurn(
+            state = state,
+            targetIds = proc.pendingPlayerIds,
+            startAfterPlayerId = proc.activatorPlayerId
+        )
+        // Level 2: deliver ALL penalty cards to player 1, then ALL to player 2, etc.
+        for (pid in orderedMalaSeleccionIds) {
             val player = working.players.find { it.id == pid } ?: continue
             val pickedId = updatedChoices[pid]
             val card = player.hand.firstOrNull { it.id == pickedId && it.color != null && it.color != CardColor.NEGRO }
@@ -1848,10 +2139,11 @@ object ArcanaGameEngine {
             } else {
                 penalizedIds.add(pid)
                 val why = if (pickedId == "NONE" || card == null) "sin color válido" else card.shortLabel()
+                val malaPenalty = customInt(state, SkillId.MALA_SELECCION, 4, 1, 10) { it.penaltyCards }
                 working = drawCardsForPlayer(
                     state = working,
                     playerId = pid,
-                    count = 4,
+                    count = malaPenalty,
                     category = EffectCategory.CASTIGO,
                     reason = "Mala Selección ($why vs ${chosenColor.label})"
                 )
@@ -1913,6 +2205,7 @@ object ArcanaGameEngine {
         // Rule: If NO player has valid options, match ends!
         if (after.players.none { hasAnyLegalPlay(after, it) }) {
             after = after.copy(
+                pendingColorWheelForActivatorId = null,
                 phase = GamePhase.FINISHED,
                 finishReason = "Ningún jugador tiene cartas válidas por Color Prohibido (${color.label}).",
                 history = after.history + HistoryEntry(
@@ -1925,7 +2218,23 @@ object ArcanaGameEngine {
             )
             return after
         }
-        return checkVictoryOrAdvance(after, proc.activatorPlayerId)
+        // Color Prohibido siempre termina en un cambio de color obligatorio excluyendo el color prohibido.
+        val wheelProc = PendingProcedure(
+            id = nextId("proc"),
+            type = PendingProcedureType.CHOOSE_COLOR_WHEEL,
+            skillSlotNumber = SkillId.COLOR_PROHIBIDO.slotNumber,
+            skillName = "Color Prohibido · Cambio de Color",
+            activatorPlayerId = proc.activatorPlayerId,
+            currentResponderId = proc.activatorPlayerId,
+            excludedColorOverride = color,
+            statusMessage = "Prohibiste ${color.label}. Elige el color que sigue entre los otros 3."
+        )
+        return after.copy(
+            phase = GamePhase.PROCEDURE_PAUSED,
+            pendingProcedure = wheelProc,
+            pendingColorWheelForActivatorId = null,
+            lastEffectBanner = "$actor prohibió ${color.label} ($banTurns turnos). Elige el nuevo color activo (otro de los 3)."
+        )
     }
 
     fun resolveMezclaImperfecta(
@@ -2069,13 +2378,18 @@ object ArcanaGameEngine {
         }
         val starterName = state.players.find { it.id == starter }?.name ?: "Jugador"
         val names = orderedIds.mapNotNull { id -> state.players.find { it.id == id }?.name }.joinToString(", ")
+        val chamberCount = rouletteChamberCount(state)
+        val safeBullet = effectiveBulletChamber(proc, chamberCount)
+        val safeCurrent = proc.currentChamber.coerceIn(0, chamberCount - 1)
         return state.copy(
             pendingProcedure = proc.copy(
+                bulletChamber = safeBullet,
+                currentChamber = safeCurrent,
                 rouletteParticipantIds = orderedIds,
                 rouletteShooterId = starter,
                 currentResponderId = starter,
                 step = 1,
-                statusMessage = "Cámara ${proc.currentChamber + 1}/8 · Turno de $starterName.",
+                statusMessage = "Cámara ${safeCurrent + 1}/$chamberCount · Turno de $starterName.",
                 actionLog = (proc.actionLog + "INICIA: ${starterName.uppercase()} · ORDEN: ${names.uppercase()}").takeLast(12)
             )
         )
@@ -2102,32 +2416,38 @@ object ArcanaGameEngine {
         val shooter = state.players.find { it.id == shooterId } ?: return state
         val effectiveTargetId = if (targetPlayerId in participants) targetPlayerId else shooterId
         val target = state.players.find { it.id == effectiveTargetId } ?: return state
-        val isHit = proc.currentChamber == proc.bulletChamber
+        val chamberCount = rouletteChamberCount(state)
+        val shotPenalty = roulettePenaltyCards(state)
+        val safeBullet = effectiveBulletChamber(proc, chamberCount)
+        val clampedCurrent = proc.currentChamber.coerceIn(0, chamberCount - 1)
+        val isHit = clampedCurrent == safeBullet || clampedCurrent >= chamberCount - 1
 
         if (isHit) {
             val working = drawCardsForPlayer(
                 state = state,
                 playerId = effectiveTargetId,
-                count = 6,
+                count = shotPenalty,
                 category = EffectCategory.CASTIGO,
                 reason = "Ruleta Rusa (impacto)"
             )
             if (working.phase == GamePhase.FINISHED) return working
             return working.copy(
                 pendingProcedure = proc.copy(
+                    bulletChamber = safeBullet,
+                    currentChamber = clampedCurrent,
                     revealReady = true,
                     step = 2,
                     penalizedPlayerIds = listOf(effectiveTargetId),
-                    revealSummary = "¡IMPACTO! Cámara ${proc.currentChamber + 1}/8 · ${target.name} roba 6 cartas.",
+                    revealSummary = "¡IMPACTO! Cámara ${clampedCurrent + 1}/$chamberCount · ${target.name} roba $shotPenalty cartas.",
                     statusMessage = "La ruleta terminó.",
-                    actionLog = (proc.actionLog + "¡IMPACTO EN ${target.name.uppercase()}! (+6)").takeLast(12)
+                    actionLog = (proc.actionLog + "¡IMPACTO EN ${target.name.uppercase()}! (+$shotPenalty)").takeLast(12)
                 ),
-                lastEffectBanner = "¡Ruleta Rusa! ${target.name} (+6 cartas)."
+                lastEffectBanner = "¡Ruleta Rusa! ${target.name} (+$shotPenalty cartas)."
             )
         }
 
         // Empty chamber: advance strictly in table turn order among participants (no duplicates, never activator!)
-        val nextChamber = (proc.currentChamber + 1).coerceAtMost(7)
+        val nextChamber = (clampedCurrent + 1).coerceAtMost((chamberCount - 1).coerceAtLeast(0))
         val idxInGroup = participants.indexOf(shooterId).coerceAtLeast(0)
         val nextShooterId = if (participants.size == 1) {
             participants.first()
@@ -2135,14 +2455,15 @@ object ArcanaGameEngine {
             participants[(idxInGroup + 1) % participants.size]
         }
         val nextName = state.players.find { it.id == nextShooterId }?.name ?: "Jugador"
-        val msg = "Click (${proc.currentChamber + 1}/8) vacío. Sigue $nextName."
+        val msg = "Click (${clampedCurrent + 1}/$chamberCount) vacío. Sigue $nextName."
         return state.copy(
             pendingProcedure = proc.copy(
+                bulletChamber = safeBullet,
                 currentChamber = nextChamber,
                 rouletteShooterId = nextShooterId,
                 currentResponderId = nextShooterId,
                 statusMessage = msg,
-                actionLog = (proc.actionLog + "CÁMARA ${proc.currentChamber + 1}: VACÍA → ${nextName.uppercase()}").takeLast(12)
+                actionLog = (proc.actionLog + "CÁMARA ${clampedCurrent + 1}: VACÍA → ${nextName.uppercase()}").takeLast(12)
             ),
             history = state.history + HistoryEntry(
                 id = nextId("h"),
@@ -2203,10 +2524,11 @@ object ArcanaGameEngine {
         val lastPlayerId = updatedOrder.last()
         val lastName = state.players.find { it.id == lastPlayerId }?.name ?: "Jugador"
         val winnerName = state.players.find { it.id == winnerId }?.name ?: "Jugador"
+        val unoPenalty = customInt(state, SkillId.EL_ULTIMO, 5, 1, 12) { it.penaltyCards }
         val afterDraw = drawCardsForPlayer(
             state = state,
             playerId = lastPlayerId,
-            count = 5,
+            count = unoPenalty,
             category = EffectCategory.CASTIGO,
             reason = "El Último (último en pulsar ¡UNO!)"
         )
@@ -2216,9 +2538,9 @@ object ArcanaGameEngine {
             "${idx + 1}. $n"
         }.joinToString(" · ")
         val summary = if (eligible.size == 1) {
-            "El Último: $lastName recibe +5 cartas automáticamente."
+            "El Último: $lastName recibe +$unoPenalty cartas automáticamente."
         } else {
-            "El Último: 1.º $winnerName · Último: $lastName (+5 cartas)"
+            "El Último: 1.º $winnerName · Último: $lastName (+$unoPenalty cartas)"
         }
         val cleared = afterDraw.copy(
             pendingProcedure = null,
@@ -2326,12 +2648,13 @@ object ArcanaGameEngine {
         // ALL participants submitted -> Simultaneous reveal & sum calculation (activator subtracts 1!)
         val playerCards = mutableMapOf<String, List<ArcanaCard>>()
         val scores = mutableMapOf<String, Int>()
+        val activatorDeduction = customInt(state, SkillId.QUIEN_DA_MAS, 1, 0, 5) { it.penaltyCards }
         for (p in state.players) {
             val ids = updatedChoices[p.id]?.split(",")?.filter { it.isNotBlank() }.orEmpty()
             val cards = ids.mapNotNull { id -> p.hand.firstOrNull { it.id == id && it.kind == CardKind.NUMERIC } }
             playerCards[p.id] = cards
             val rawSum = cards.sumOf { it.number ?: 0 }
-            val adjusted = if (p.id == proc.activatorPlayerId) rawSum - 1 else rawSum
+            val adjusted = if (p.id == proc.activatorPlayerId) rawSum - activatorDeduction else rawSum
             scores[p.id] = adjusted
         }
 
@@ -2488,23 +2811,39 @@ object ArcanaGameEngine {
         )
     }
 
-    /** Compatibilidad para llamadas heredadas: delega en submitMentiraDeclareColor. */
+    /** Declaración oficial: «Sí, saqué la que me pediste» o «No, saqué otra». */
     fun submitMentiraClaim(state: EnCasaGameState, claimedHas: Boolean): EnCasaGameState {
         val proc = state.pendingProcedure ?: return state
         if (proc.type != PendingProcedureType.LA_ULTIMA_MENTIRA || proc.revealReady) return state
+        val target = state.players.find { it.id == proc.targetPlayerId } ?: return state
+        val activatorName = state.players.find { it.id == proc.activatorPlayerId }?.name ?: "Activador"
         val requested = proc.selectedColor ?: CardColor.ROJO
-        val declared = if (claimedHas) requested else CardColor.PLAYABLE_COLORS.first { it != requested }
         val atDeclare = if (proc.step == 1) {
-            val fallbackCard = state.players.find { it.id == proc.targetPlayerId }?.hand?.firstOrNull { !state.isCardLocked(it.id) }
+            val fallbackCard = target.hand.firstOrNull { !state.isCardLocked(it.id) }
             if (fallbackCard != null) submitMentiraSelectCard(state, fallbackCard.id) else state.copy(pendingProcedure = proc.copy(step = 2))
         } else state
-        return submitMentiraDeclareColor(atDeclare, declared)
+        val readyProc = atDeclare.pendingProcedure ?: return state
+        if (readyProc.step != 2 || readyProc.revealReady) return state
+        val claimPhrase = if (claimedHas) "Sí, saqué la que me pediste" else "No, saqué otra"
+        return atDeclare.copy(
+            pendingProcedure = readyProc.copy(
+                claimedColor = if (claimedHas) requested else null,
+                claimedHasColor = claimedHas,
+                currentResponderId = readyProc.activatorPlayerId,
+                step = 3,
+                statusMessage = "${target.name} declaró: «$claimPhrase». ¿$activatorName acepta o acusa de mentira?",
+                actionLog = (readyProc.actionLog +
+                    "${target.name.uppercase()} DECLARÓ: «${claimPhrase.uppercase()}»" +
+                    "${activatorName.uppercase()} DEBE ACEPTAR O ACUSAR").takeLast(12)
+            ),
+            lastEffectBanner = "La Última Mentira: ${target.name} dijo «$claimPhrase»."
+        )
     }
 
     /**
      * Fases 5 y 6: El retador elige Aceptar (true) o Acusar de mentira (false).
-     * La resolución se determina SIEMPRE comparando la carta real seleccionada en secreto
-     * contra el color declarado y el color solicitado originalmente.
+     * La resolución compara la carta real seleccionada en secreto contra la declaración
+     * binaria («Sí, saqué la que me pediste» / «No, saqué otra») o el color declarado heredado.
      * Consecuencias oficiales conservadas: acierto -> desafiado roba +8; fallo -> retador roba +2.
      */
     fun resolveLaUltimaMentira(state: EnCasaGameState, activatorBelievesTruth: Boolean): EnCasaGameState {
@@ -2517,10 +2856,10 @@ object ArcanaGameEngine {
         val actualColor: CardColor? = selectedCard?.let { it.color ?: CardColor.NEGRO }
         val declaredColor = proc.claimedColor ?: if (proc.claimedHasColor == true) requestedColor else null
 
-        val targetToldTruth = if (selectedCard != null && declaredColor != null) {
-            declaredColor == actualColor
-        } else {
-            proc.claimedHasColor == false
+        val targetToldTruth = when {
+            selectedCard != null && proc.claimedColor != null -> proc.claimedColor == actualColor
+            selectedCard != null && proc.claimedHasColor != null -> (actualColor == requestedColor) == proc.claimedHasColor
+            else -> proc.claimedHasColor == false
         }
         val activatorCorrect = (activatorBelievesTruth == targetToldTruth)
         val decisionText = if (activatorBelievesTruth) "Aceptó la declaración" else "Acusó de mentira"
@@ -2532,17 +2871,19 @@ object ArcanaGameEngine {
         }
         val cardDesc = selectedCard?.shortLabel() ?: "ninguna carta"
 
+        val hitPenalty = customInt(state, SkillId.LA_ULTIMA_MENTIRA, DEFAULT_MENTIRA_PENALTY, 1, 15) { it.penaltyCards }
+        val missPenalty = customInt(state, SkillId.LA_ULTIMA_MENTIRA, 2, 1, 10) { it.secondaryPenaltyCards }
         val (punishedId, penaltyCount, msg) = if (activatorCorrect) {
             Triple(
                 target.id,
-                8,
-                "$verdictText ${target.name} roba 8 cartas."
+                hitPenalty,
+                "$verdictText ${target.name} roba $hitPenalty cartas."
             )
         } else {
             Triple(
                 proc.activatorPlayerId,
-                2,
-                "$verdictText $activatorName roba 2 cartas."
+                missPenalty,
+                "$verdictText $activatorName roba $missPenalty cartas."
             )
         }
 
@@ -2553,14 +2894,19 @@ object ArcanaGameEngine {
             category = EffectCategory.CASTIGO,
             reason = "La Última Mentira"
         )
-        val declaredDesc = declaredColor?.label ?: "sin declaración"
+        val declaredDesc = when {
+            proc.claimedHasColor == true -> "«Sí, saqué la que me pediste»"
+            proc.claimedHasColor == false -> "«No, saqué otra»"
+            declaredColor != null -> declaredColor.label
+            else -> "sin declaración"
+        }
         val actualDesc = actualColor?.label ?: "sin carta"
         return working.copy(
             pendingProcedure = proc.copy(
                 revealReady = true,
                 step = 4,
                 chosenCardIds = listOfNotNull(selectedCard?.id),
-                revealSummary = "Color solicitado: ${requestedColor.label}\nColor declarado: $declaredDesc\nCarta real seleccionada: $cardDesc ($actualDesc)\nDecisión: $decisionText\n\n$msg",
+                revealSummary = "Color solicitado: ${requestedColor.label}\nDeclaración: $declaredDesc\nCarta real seleccionada: $cardDesc ($actualDesc)\nDecisión: $decisionText\n\n$msg",
                 actionLog = (proc.actionLog +
                     "${activatorName.uppercase()}: ${decisionText.uppercase()}" +
                     "REVELACIÓN: $cardDesc" +
@@ -2616,24 +2962,36 @@ object ArcanaGameEngine {
         val bBetray = updatedChoices[bId] == "DELATAR"
 
         var working = state
+        val orderedPairIds = orderPlayerIdsByTurn(
+            state = state,
+            targetIds = listOf(aId, bId),
+            startAfterPlayerId = proc.activatorPlayerId
+        ).ifEmpty { listOf(aId, bId) }
+        val bothSilentCards = customInt(state, SkillId.JUICIO_FINAL, 1, 0, 6) { it.penaltyCards }
+        val betrayedCards = customInt(state, SkillId.JUICIO_FINAL, 4, 1, 12) { it.secondaryPenaltyCards }
+        val bothBetrayCards = customInt(state, SkillId.JUICIO_FINAL, 6, 1, 15) { it.tertiaryPenaltyCards }
         val summary = when {
             !aBetray && !bBetray -> {
-                working = drawCardsForPlayer(working, aId, 1, EffectCategory.CASTIGO, "Juicio Final")
-                working = drawCardsForPlayer(working, bId, 1, EffectCategory.CASTIGO, "Juicio Final")
-                "Ninguno delató: $aName y $bName reciben 1 carta cada uno."
+                for (pid in orderedPairIds) {
+                    if (bothSilentCards > 0) {
+                        working = drawCardsForPlayer(working, pid, bothSilentCards, EffectCategory.CASTIGO, "Juicio Final")
+                    }
+                }
+                "Ninguno delató: $aName y $bName reciben $bothSilentCards carta(s) cada uno."
             }
             aBetray && bBetray -> {
-                working = drawCardsForPlayer(working, aId, 6, EffectCategory.CASTIGO, "Juicio Final")
-                working = drawCardsForPlayer(working, bId, 6, EffectCategory.CASTIGO, "Juicio Final")
-                "Ambos delataron: $aName y $bName reciben 6 cartas cada uno."
+                for (pid in orderedPairIds) {
+                    working = drawCardsForPlayer(working, pid, bothBetrayCards, EffectCategory.CASTIGO, "Juicio Final")
+                }
+                "Ambos delataron: $aName y $bName reciben $bothBetrayCards cartas cada uno."
             }
             aBetray -> {
-                working = drawCardsForPlayer(working, bId, 4, EffectCategory.CASTIGO, "Juicio Final")
-                "$aName delató a $bName: $bName recibe 4 cartas."
+                working = drawCardsForPlayer(working, bId, betrayedCards, EffectCategory.CASTIGO, "Juicio Final")
+                "$aName delató a $bName: $bName recibe $betrayedCards cartas."
             }
             else -> {
-                working = drawCardsForPlayer(working, aId, 4, EffectCategory.CASTIGO, "Juicio Final")
-                "$bName delató a $aName: $aName recibe 4 cartas."
+                working = drawCardsForPlayer(working, aId, betrayedCards, EffectCategory.CASTIGO, "Juicio Final")
+                "$bName delató a $aName: $aName recibe $betrayedCards cartas."
             }
         }
         return working.copy(
@@ -2691,14 +3049,16 @@ object ArcanaGameEngine {
         if (actIdx < 0) return state
         val firstIdx = nextIndex(actIdx, direction, state.players.size)
         val first = state.players[firstIdx]
+        val startPenalty = customInt(state, SkillId.GOLPE_EN_CADENA, 3, 1, 8) { it.penaltyCards }
+        val stepAdd = customInt(state, SkillId.GOLPE_EN_CADENA, 2, 1, 6) { it.secondaryPenaltyCards }
         return state.copy(
             pendingProcedure = proc.copy(
                 selectedDirection = direction,
                 chainCurrentIndex = firstIdx,
                 currentResponderId = first.id,
-                chainPenalty = 3,
+                chainPenalty = startPenalty,
                 step = 1,
-                statusMessage = "${first.name}: ¿Aceptar +3 cartas o pasar (+2)?"
+                statusMessage = "${first.name}: ¿Aceptar +$startPenalty cartas o pasar (+$stepAdd)?"
             )
         )
     }
@@ -2707,8 +3067,10 @@ object ArcanaGameEngine {
         val proc = state.pendingProcedure ?: return state
         if (proc.type != PendingProcedureType.GOLPE_EN_CADENA || proc.step != 1 || proc.revealReady) return state
         val current = state.players.getOrNull(proc.chainCurrentIndex) ?: return state
+        val stepAdd = customInt(state, SkillId.GOLPE_EN_CADENA, 2, 1, 6) { it.secondaryPenaltyCards }
+        val onlyAcceptor = customBool(state, SkillId.GOLPE_EN_CADENA, false) { it.allowOptionToggle }
         if (acceptPenalty) {
-            val allAffected = proc.chainPassedPlayerIds + current.id
+            val allAffected = if (onlyAcceptor) listOf(current.id) else proc.chainPassedPlayerIds + current.id
             var working = state
             for (pid in allAffected) {
                 working = drawCardsForPlayer(
@@ -2724,7 +3086,7 @@ object ArcanaGameEngine {
                 pendingProcedure = proc.copy(
                     revealReady = true,
                     step = 2,
-                    revealSummary = "${current.name} aceptó ${proc.chainPenalty} cartas. Todos los involucrados reciben ${proc.chainPenalty}: $names."
+                    revealSummary = "${current.name} aceptó ${proc.chainPenalty} cartas. Afectados (${proc.chainPenalty}): $names."
                 ),
                 lastEffectBanner = "Golpe en Cadena: $names reciben ${proc.chainPenalty} cartas."
             )
@@ -2759,14 +3121,14 @@ object ArcanaGameEngine {
             val dir = proc.selectedDirection ?: state.direction
             val nextIdx = nextIndex(proc.chainCurrentIndex, dir, state.players.size)
             val nextPlayer = state.players[nextIdx]
-            val nextPenalty = proc.chainPenalty + 2
+            val nextPenalty = proc.chainPenalty + stepAdd
             return state.copy(
                 pendingProcedure = proc.copy(
                     chainPassedPlayerIds = passed,
                     chainCurrentIndex = nextIdx,
                     currentResponderId = nextPlayer.id,
                     chainPenalty = nextPenalty,
-                    statusMessage = "${current.name} pasó. ${nextPlayer.name}: ¿Aceptar +$nextPenalty o pasar (+${nextPenalty + 2})?"
+                    statusMessage = "${current.name} pasó. ${nextPlayer.name}: ¿Aceptar +$nextPenalty o pasar (+${nextPenalty + stepAdd})?"
                 )
             )
         }
@@ -2797,7 +3159,8 @@ object ArcanaGameEngine {
             "${state.players.find { it.id == pid }?.name ?: pid}: $c voto(s)"
         }
 
-        val totalReward = 3 * state.players.size
+        val perPlayerReward = customInt(state, SkillId.EL_MAS_AMADO, 3, 1, 8) { it.penaltyCards }
+        val totalReward = perPlayerReward * state.players.size
 
         return when (leaders.size) {
             1 -> {
@@ -2832,8 +3195,13 @@ object ArcanaGameEngine {
                 )
             }
             2 -> {
-                val idA = leaders[0]
-                val idB = leaders[1]
+                val orderedTieIds = orderPlayerIdsByTurn(
+                    state = state,
+                    targetIds = leaders,
+                    startAfterPlayerId = proc.activatorPlayerId
+                ).ifEmpty { leaders }
+                val idA = orderedTieIds[0]
+                val idB = orderedTieIds[1]
                 val nameA = state.players.find { it.id == idA }?.name ?: "A"
                 val nameB = state.players.find { it.id == idB }?.name ?: "B"
                 val half = totalReward / 2
@@ -2967,7 +3335,8 @@ object ArcanaGameEngine {
             )
         }
         val unlocked = target.hand.filterNot { state.isCardLocked(it.id) }
-        val lockCount = minOf(3, unlocked.size)
+        val maxLocks = customInt(state, SkillId.CADENAS_PERPETUAS, 3, 1, 6) { it.maxTargets }
+        val lockCount = minOf(maxLocks, unlocked.size)
         if (lockCount == 0) {
             return checkVictoryOrAdvance(
                 state.copy(
@@ -3097,6 +3466,124 @@ object ArcanaGameEngine {
         )
     }
 
+    fun resolveSacrificio(
+        state: EnCasaGameState,
+        sacrificedTurns: Int,
+        random: Random = Random.Default
+    ): EnCasaGameState {
+        val proc = state.pendingProcedure ?: return state
+        if (proc.type != PendingProcedureType.SACRIFICIO || proc.revealReady || proc.step != 0) return state
+        val maxTurns = customInt(state, SkillId.SACRIFICIO, 3, 1, 5) { it.maxTargets }
+        val cardsPerTurn = customInt(state, SkillId.SACRIFICIO, 2, 1, 5) { it.penaltyCards }
+        val turns = sacrificedTurns.coerceIn(1, maxTurns)
+        if (turns != sacrificedTurns) return state
+
+        val activatorId = proc.activatorPlayerId
+        val activatorName = state.players.find { it.id == activatorId }?.name ?: "Jugador"
+        val cardsPerRival = turns * cardsPerTurn
+
+        // Strict real table order & direction starting immediately after activator
+        val orderedRivalIds = orderPlayerIdsByTurn(
+            state = state,
+            targetIds = state.players.filter { it.id != activatorId }.map { it.id },
+            startAfterPlayerId = activatorId
+        )
+
+        var working = state
+        val outcomeLines = mutableListOf<String>()
+        val rivalTargetNames = mutableListOf<String>()
+        val logEntries = proc.actionLog.toMutableList()
+        logEntries += "${activatorName.uppercase()} SACRIFICA $turns TURNO(S) → +$cardsPerRival CARTA(S) POR RIVAL"
+
+        for (rivalId in orderedRivalIds) {
+            val rival = working.players.find { it.id == rivalId } ?: continue
+            rivalTargetNames += rival.name
+            if (working.phase == GamePhase.FINISHED) {
+                outcomeLines += "${rival.name}: 0/$cardsPerRival (mazo agotado)"
+                logEntries += "${rival.name.uppercase()}: 0/$cardsPerRival (MAZO AGOTADO)"
+                continue
+            }
+            val hadDome = hasDome(working, rivalId)
+            val handBefore = rival.hand.size
+            // Reuse official sequential draw engine; disable Blood Bond/Mala Fortuna/Epidemia recursion
+            // because Sacrificio is a standalone multi-target penalty (not a +2 card or chained draw).
+            working = drawCardsForPlayer(
+                state = working,
+                playerId = rivalId,
+                count = cardsPerRival,
+                category = EffectCategory.CASTIGO,
+                reason = "Sacrificio ($turns turno(s))",
+                triggerBloodBond = false,
+                random = random,
+                redirectApplied = true,
+                finishOnEmptyDeck = true,
+                epidemiaPropagated = true
+            )
+            val handAfter = working.players.find { it.id == rivalId }?.hand?.size ?: handBefore
+            val actualDrawn = (handAfter - handBefore).coerceAtLeast(0)
+            val line = when {
+                hadDome -> "${rival.name}: 0/$cardsPerRival (Domo)"
+                actualDrawn < cardsPerRival -> "${rival.name}: $actualDrawn/$cardsPerRival (mazo agotado)"
+                else -> "${rival.name}: $actualDrawn/$cardsPerRival"
+            }
+            outcomeLines += line
+            logEntries += line.uppercase()
+        }
+
+        // Activator's voluntary sacrifice cost: NEVER blocked by activator's own Domo.
+        // Activation turn does not count; skips accumulate and are consumed 1-by-1 in advanceSkippingFrozenPlayers.
+        val prevSkips = working.pendingForcedSkips[activatorId] ?: 0
+        val newTotalSkips = prevSkips + turns
+        val summary = buildString {
+            append("$activatorName sacrificó $turns próximo(s) turno(s)")
+            if (prevSkips > 0) append(" (total pendiente: $newTotalSkips)")
+            append(".\nCastigo: $cardsPerRival carta(s) por rival en orden de mesa.")
+            if (outcomeLines.isNotEmpty()) {
+                append("\n")
+                append(outcomeLines.joinToString(" · "))
+            }
+            if (hasDome(working, activatorId)) {
+                append("\n(Tu Domo no bloquea tu propio Sacrificio.)")
+            }
+        }
+        val historyEntry = HistoryEntry(
+            id = nextId("h"),
+            turnNumber = working.turnNumber,
+            category = "SACRIFICIO",
+            actorName = activatorName,
+            message = "$activatorName sacrificó $turns turno(s) → ${outcomeLines.joinToString(", ")}.",
+            targetNames = rivalTargetNames,
+            result = "$cardsPerRival/rival · $turns turno(s) perdido(s)",
+            consequence = if (hasDome(working, activatorId)) "Coste propio aplicado pese a Domo" else "Turnos consumidos 1 a 1",
+            eventKind = HistoryEventKind.SKILL_ACTIVATED
+        )
+
+        working = working.copy(
+            pendingForcedSkips = working.pendingForcedSkips + (activatorId to newTotalSkips),
+            pendingSkipReasons = working.pendingSkipReasons + (activatorId to "Sacrificio"),
+            playerStats = PlayerTraitEngine.bumpStat(working, activatorId) { st ->
+                st.copy(risksTaken = st.risksTaken + turns)
+            },
+            history = appendHistoryBounded(working.history, historyEntry),
+            lastEffectBanner = "Sacrificio: $activatorName pierde $turns turno(s) · Rivales roban hasta $cardsPerRival carta(s)."
+        )
+
+        // If the deck exhausted mid-resolution, preserve the finished state without leaving an orphaned modal.
+        if (working.phase == GamePhase.FINISHED) {
+            return working.copy(pendingProcedure = null, procedureRevealedForId = null)
+        }
+
+        return working.copy(
+            pendingProcedure = proc.copy(
+                sacrificedTurns = turns,
+                revealReady = true,
+                step = 1,
+                revealSummary = summary,
+                actionLog = logEntries.takeLast(12)
+            )
+        )
+    }
+
     fun acknowledgeProcedureReveal(state: EnCasaGameState): EnCasaGameState {
         val proc = state.pendingProcedure ?: return state
         val logEntry = HistoryEntry(
@@ -3110,6 +3597,7 @@ object ArcanaGameEngine {
         if (proc.triggerColorWheelAfter) {
             return state.copy(
                 history = state.history + logEntry,
+                pendingColorWheelForActivatorId = null,
                 pendingProcedure = PendingProcedure(
                     id = nextId("proc"),
                     type = PendingProcedureType.CHOOSE_COLOR_WHEEL,
@@ -3143,7 +3631,8 @@ object ArcanaGameEngine {
     fun passOrEndTurn(state: EnCasaGameState, forceSystemSkip: Boolean = false): EnCasaGameState {
         val player = state.currentPlayer ?: return state
         if (state.phase != GamePhase.PLAYING) return state
-        if (!forceSystemSkip && !state.canEndTurn) {
+        val cursedStuck = hasBeggarCurse(state, player.id) && !beggarCanStillAct(state, player.id)
+        if (!forceSystemSkip && !state.canEndTurn && !cursedStuck) {
             return state.copy(
                 lastEffectBanner = "Debes jugar al menos una carta válida o robar 4 cartas antes de terminar tu turno."
             )
@@ -3179,6 +3668,27 @@ object ArcanaGameEngine {
         // Hard guard: NEVER declare a winner while any skill procedure is still active!
         if (state.pendingProcedure != null || state.phase == GamePhase.PROCEDURE_PAUSED) {
             return state
+        }
+        // Si se jugó una carta negra +2 de cambio de color, abrir siempre la rueda de color tras concluir su efecto.
+        val wheelActivatorId = state.pendingColorWheelForActivatorId
+        if (wheelActivatorId != null) {
+            val actorName = state.players.find { it.id == wheelActivatorId }?.name ?: "Jugador"
+            val topCard = state.discardPile.lastOrNull()
+            val wheelProc = PendingProcedure(
+                id = nextId("proc"),
+                type = PendingProcedureType.CHOOSE_COLOR_WHEEL,
+                skillSlotNumber = topCard?.skillSlotNumber,
+                skillName = "${topCard?.skillName ?: "Carta Negra"} · Cambio de Color",
+                activatorPlayerId = wheelActivatorId,
+                currentResponderId = wheelActivatorId,
+                statusMessage = "Elige el nuevo color que continuará la partida."
+            )
+            return state.copy(
+                phase = GamePhase.PROCEDURE_PAUSED,
+                pendingProcedure = wheelProc,
+                pendingColorWheelForActivatorId = null,
+                lastEffectBanner = "$actorName debe elegir el nuevo color activo tras la carta negra."
+            )
         }
         val actor = state.players.find { it.id == actorId }?.takeIf { it.hand.isEmpty() }
             ?: state.players.firstOrNull { it.hand.isEmpty() }
@@ -3303,19 +3813,20 @@ object ArcanaGameEngine {
         )
 
         if (expiredNow.isNotEmpty()) {
+            val expiredEntries = expiredNow.map {
+                val unlockNote = if (it.label == "Cadenas Perpetuas" && unlockedCount > 0) {
+                    " ($unlockedCount carta(s) desbloqueadas y devueltas a su mano)."
+                } else "."
+                HistoryEntry(
+                    id = nextId("h"),
+                    turnNumber = working.turnNumber,
+                    category = "EXPIRA",
+                    actorName = it.targetName ?: "Mesa",
+                    message = "Expiró el efecto: ${it.label}$unlockNote"
+                )
+            }
             working = working.copy(
-                history = working.history + expiredNow.map {
-                    val unlockNote = if (it.label == "Cadenas Perpetuas" && unlockedCount > 0) {
-                        " ($unlockedCount carta(s) desbloqueadas y devueltas a su mano)."
-                    } else "."
-                    HistoryEntry(
-                        id = nextId("h"),
-                        turnNumber = working.turnNumber,
-                        category = "EXPIRA",
-                        actorName = it.targetName ?: "Mesa",
-                        message = "Expiró el efecto: ${it.label}$unlockNote"
-                    )
-                }
+                history = (working.history + expiredEntries).takeLast(MAX_HISTORY_ENTRIES)
             )
         }
 
@@ -3347,16 +3858,19 @@ object ArcanaGameEngine {
                     } else {
                         "${candidate.name} pierde su turno pendiente ($skipReason · último pendiente)."
                     },
-                    history = working.history + HistoryEntry(
-                        id = nextId("h"),
-                        turnNumber = working.turnNumber,
-                        category = skipReason.uppercase(),
-                        actorName = candidate.name,
-                        message = "Perdió su turno pendiente por $skipReason (restan $remainingSkips).",
-                        targetNames = listOf(candidate.name),
-                        result = "Turno perdido",
-                        consequence = if (remainingSkips > 0) "Le quedan $remainingSkips" else "Sin pendientes",
-                        eventKind = HistoryEventKind.TURN_SKIPPED
+                    history = appendHistoryBounded(
+                        working.history,
+                        HistoryEntry(
+                            id = nextId("h"),
+                            turnNumber = working.turnNumber,
+                            category = skipReason.uppercase(),
+                            actorName = candidate.name,
+                            message = "Perdió su turno pendiente por $skipReason (restan $remainingSkips).",
+                            targetNames = listOf(candidate.name),
+                            result = "Turno perdido",
+                            consequence = if (remainingSkips > 0) "Le quedan $remainingSkips" else "Sin pendientes",
+                            eventKind = HistoryEventKind.TURN_SKIPPED
+                        )
                     ),
                     currentPlayerIndex = nextIndex(working.currentPlayerIndex, working.direction, working.players.size)
                 )
@@ -3387,20 +3901,23 @@ object ArcanaGameEngine {
                 } else {
                     "${candidate.name} pierde su turno por Bajo Cero (restan $newRem)."
                 },
-                history = working.history + HistoryEntry(
-                    id = nextId("h"),
-                    turnNumber = working.turnNumber,
-                    category = "BAJO CERO",
-                    actorName = candidate.name,
-                    message = if (newRem <= 0) {
-                        "Perdió su 4.º turno por Bajo Cero y se descongeló."
-                    } else {
-                        "Perdió su turno por Bajo Cero. Restan $newRem."
-                    },
-                    targetNames = listOf(candidate.name),
-                    result = if (newRem <= 0) "Descongelado" else "Congelado",
-                    consequence = if (newRem <= 0) "Libre para su próximo turno" else "Restan $newRem turno(s) propios",
-                    eventKind = if (newRem <= 0) HistoryEventKind.UNFROZEN else HistoryEventKind.FROZEN
+                history = appendHistoryBounded(
+                    working.history,
+                    HistoryEntry(
+                        id = nextId("h"),
+                        turnNumber = working.turnNumber,
+                        category = "BAJO CERO",
+                        actorName = candidate.name,
+                        message = if (newRem <= 0) {
+                            "Perdió su 4.º turno por Bajo Cero y se descongeló."
+                        } else {
+                            "Perdió su turno por Bajo Cero. Restan $newRem."
+                        },
+                        targetNames = listOf(candidate.name),
+                        result = if (newRem <= 0) "Descongelado" else "Congelado",
+                        consequence = if (newRem <= 0) "Libre para su próximo turno" else "Restan $newRem turno(s) propios",
+                        eventKind = if (newRem <= 0) HistoryEventKind.UNFROZEN else HistoryEventKind.FROZEN
+                    )
                 ),
                 currentPlayerIndex = nextIndex(working.currentPlayerIndex, working.direction, working.players.size)
             )
@@ -3416,7 +3933,9 @@ object ArcanaGameEngine {
         val needsVeil = finalPlayer.type == PlayerType.HUMAN && working.players.count { it.type == PlayerType.HUMAN } > 1
         return working.copy(
             phase = if (needsVeil) GamePhase.AWAITING_PASS_DEVICE else GamePhase.PLAYING,
-            handRevealedForCurrentPlayer = !needsVeil
+            handRevealedForCurrentPlayer = !needsVeil,
+            history = if (working.history.size > MAX_HISTORY_ENTRIES) working.history.takeLast(MAX_HISTORY_ENTRIES) else working.history,
+            recentlyExpired = if (working.recentlyExpired.size > 8) working.recentlyExpired.takeLast(8) else working.recentlyExpired
         )
     }
 

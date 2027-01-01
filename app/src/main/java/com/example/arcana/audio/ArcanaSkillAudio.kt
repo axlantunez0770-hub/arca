@@ -615,6 +615,89 @@ class ArcanaSkillAudio(
         )
     }
 
+    /** Sonido mecánico metálico al amartillar el percutor antes de la pausa de silencio. */
+    fun playRouletteHammerCock(eventKey: String? = null) {
+        if (!canPlay("roulette_hammer", 320L, eventKey)) return
+        val vol = effectiveVolume(0.32f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(420.0, 260.0, 42, 0, harmonic = 0.38f, gain = 0.78f),
+                ToneSpec(1180.0, 740.0, 28, 86, harmonic = 0.42f, gain = 0.85f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Disparo en seco del gatillo sobre una recámara vacía. */
+    fun playRouletteTriggerClick(eventKey: String? = null) {
+        if (!canPlay("roulette_trigger", 280L, eventKey)) return
+        val vol = effectiveVolume(0.36f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(1520.0, 560.0, 24, 0, harmonic = 0.45f, gain = 0.92f),
+                ToneSpec(360.0, 190.0, 40, 20, harmonic = 0.28f, gain = 0.65f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Transición atmosférica discreta al pasar al siguiente participante. */
+    fun playRouletteTurnShift(eventKey: String? = null) {
+        if (!canPlay("roulette_shift", 260L, eventKey)) return
+        val vol = effectiveVolume(0.20f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(196.0, 146.83, 180, 0, harmonic = 0.14f, gain = 0.56f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Liberación del pestillo metálico al abrir el tambor lateral del revólver. */
+    fun playRouletteDrumOpen(eventKey: String? = null) {
+        if (!canPlay("roulette_drum_open", 280L, eventKey)) return
+        val vol = effectiveVolume(0.28f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(880.0, 520.0, 32, 0, harmonic = 0.35f, gain = 0.72f),
+                ToneSpec(320.0, 440.0, 75, 42, harmonic = 0.24f, gain = 0.55f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Cierre pesado y preciso del tambor dentro del armazón de acero. */
+    fun playRouletteDrumClose(eventKey: String? = null) {
+        if (!canPlay("roulette_drum_close", 280L, eventKey)) return
+        val vol = effectiveVolume(0.34f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(290.0, 130.0, 58, 0, harmonic = 0.44f, gain = 0.88f),
+                ToneSpec(1260.0, 680.0, 26, 22, harmonic = 0.36f, gain = 0.68f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Roce metálico sutil cuando el personaje toma el revólver de la mesa. */
+    fun playRoulettePickup(eventKey: String? = null) {
+        if (!canPlay("roulette_pickup", 260L, eventKey)) return
+        val vol = effectiveVolume(0.24f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(240.0, 310.0, 52, 0, harmonic = 0.22f, gain = 0.52f, softWave = true),
+                ToneSpec(640.0, 480.0, 28, 60, harmonic = 0.30f, gain = 0.46f)
+            ),
+            volume = vol
+        )
+    }
+
     fun playSkillPreviewTap(skillId: SkillId) {
         playGenericSkillPresentation(skillId, eventKey = null)
     }
@@ -765,10 +848,7 @@ class ArcanaSkillAudio(
                 ToneSpec(311.13, 261.63, 220, 0, harmonic = 0.34f, gain = 0.60f),
                 ToneSpec(233.08, 185.0, 280, 110, harmonic = 0.30f, gain = 0.50f, softWave = true)
             )
-            SkillId.COLOR_PROHIBIDO -> listOf(
-                ToneSpec(246.94, 246.94, 180, 0, harmonic = 0.38f, gain = 0.65f),
-                ToneSpec(185.0, 146.83, 300, 120, harmonic = 0.32f, gain = 0.58f)
-            )
+            SkillId.COLOR_PROHIBIDO -> emptyList() // Replaced by dedicated 10-cue forbidden sequence below
             SkillId.MEZCLA_IMPERFECTA -> listOf(
                 ToneSpec(392.0, 523.25, 130, 0, harmonic = 0.22f, gain = 0.54f),
                 ToneSpec(493.88, 349.23, 130, 75, harmonic = 0.22f, gain = 0.52f),
@@ -835,6 +915,11 @@ class ArcanaSkillAudio(
             SkillId.EPIDEMIA -> listOf(
                 ToneSpec(174.61, 155.56, 300, 0, harmonic = 0.38f, gain = 0.60f, softWave = true),
                 ToneSpec(233.08, 185.0, 340, 110, harmonic = 0.34f, gain = 0.52f, softWave = true)
+            )
+            SkillId.SACRIFICIO -> listOf(
+                ToneSpec(146.83, 110.0, 340, 0, harmonic = 0.42f, gain = 0.68f, softWave = true),
+                ToneSpec(220.0, 164.81, 300, 95, harmonic = 0.36f, gain = 0.62f, softWave = true),
+                ToneSpec(261.63, 196.0, 380, 185, harmonic = 0.30f, gain = 0.56f, softWave = true)
             )
         }
         playNotes(notes = notes, volume = vol)
@@ -1300,6 +1385,146 @@ class ArcanaSkillAudio(
         )
     }
 
+    // ---------------- IDENTIDAD SONORA DE FANTASÍA OSCURA ----------------
+
+    @Volatile
+    private var ambientTrack: AudioTrack? = null
+
+    /** Cancelación, deselección o error táctil: pulso grave descendente suave. */
+    fun playCancelCue(eventKey: String? = null) {
+        if (!canPlay("ui_cancel", 110L, eventKey)) return
+        val vol = effectiveVolume(0.36f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 246.94, freqEnd = 185.0, durationMs = 115, delayMs = 0, harmonic = 0.22f, gain = 0.62f, softWave = true),
+                ToneSpec(freqStart = 185.0, freqEnd = 138.59, durationMs = 140, delayMs = 55, harmonic = 0.16f, gain = 0.50f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Cambio de turno discreto: susurro arcano equilibrado, cálido y nunca estridente. */
+    fun playTurnPassCue(eventKey: String? = null) {
+        if (!canPlay("turn_pass", 260L, eventKey)) return
+        val vol = effectiveVolume(0.24f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 293.66, freqEnd = 349.23, durationMs = 150, delayMs = 0, harmonic = 0.18f, gain = 0.48f, softWave = true),
+                ToneSpec(freqStart = 440.0, freqEnd = 493.88, durationMs = 170, delayMs = 55, harmonic = 0.14f, gain = 0.34f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Derrota solemne: acorde menor descendente de fantasía oscura distinto a la victoria. */
+    fun playDefeatCue(eventKey: String? = null) {
+        if (!canPlay("match_defeat", 1200L, eventKey)) return
+        val vol = effectiveVolume(0.56f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 293.66, freqEnd = 277.18, durationMs = 380, delayMs = 0, harmonic = 0.30f, gain = 0.65f, softWave = true),
+                ToneSpec(freqStart = 220.0, freqEnd = 196.0, durationMs = 460, delayMs = 160, harmonic = 0.28f, gain = 0.60f, softWave = true),
+                ToneSpec(freqStart = 146.83, freqEnd = 110.0, durationMs = 680, delayMs = 320, harmonic = 0.34f, gain = 0.68f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Bloqueo de escudo/Domo: resonancia cristalina metálica diferenciada de la activación. */
+    fun playShieldBlockCue(eventKey: String? = null) {
+        if (!canPlay("shield_block", 220L, eventKey)) return
+        val vol = effectiveVolume(0.46f)
+        if (vol <= 0f) return
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 783.99, freqEnd = 1046.50, durationMs = 160, delayMs = 0, harmonic = 0.32f, gain = 0.62f),
+                ToneSpec(freqStart = 1318.51, freqEnd = 1174.66, durationMs = 290, delayMs = 28, harmonic = 0.22f, gain = 0.48f, softWave = true),
+                ToneSpec(freqStart = 392.0, freqEnd = 293.66, durationMs = 190, delayMs = 0, harmonic = 0.26f, gain = 0.40f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** Clic sutil de interfaz medieval (ajustes, pestañas y confirmación ligera). */
+    fun playUiTapCue(eventKey: String? = null) {
+        if (!canPlay("ui_tap", 90L, eventKey)) return
+        val vol = effectiveVolume(0.22f)
+        if (vol <= 0f) return
+        val jitter = 0.96 + (kotlin.random.Random.nextDouble() * 0.08)
+        playNotes(
+            notes = listOf(
+                ToneSpec(freqStart = 520.0 * jitter, freqEnd = 360.0 * jitter, durationMs = 55, delayMs = 0, harmonic = 0.14f, gain = 0.55f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /**
+     * Ambiente continuo de taberna oscura (dron grave armónico sin saltos de bucle),
+     * controlado estrictamente por `musicVolume` e independiente de `sfxVolume`.
+     */
+    fun startAmbient(volume: Float) {
+        val targetVol = volume.coerceIn(0f, 0.35f)
+        val existing = ambientTrack
+        if (existing != null) {
+            runCatching { existing.setVolume(targetVol) }
+            return
+        }
+        scope.launch {
+            runCatching {
+                val ambRate = 16000
+                val seconds = 4
+                val count = ambRate * seconds
+                val pcm = ShortArray(count) { i ->
+                    val t = i.toDouble() / ambRate.toDouble()
+                    val w1 = sin(2.0 * PI * 73.42 * t) * 0.46    // D2 drone
+                    val w2 = sin(2.0 * PI * 110.00 * t) * 0.28   // A2 fifth
+                    val w3 = sin(2.0 * PI * 146.83 * t) * 0.14   // D3 soft harmonic
+                    val swell = 0.72 + 0.28 * sin(2.0 * PI * (t / seconds.toDouble()))
+                    val sample = (w1 + w2 + w3) * swell * 0.45
+                    (sample * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(ambRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(pcm, 0, pcm.size)
+                track.setLoopPoints(0, pcm.size, -1)
+                track.setVolume(targetVol)
+                val previous = ambientTrack
+                if (previous != null) {
+                    runCatching { track.release() }
+                } else {
+                    ambientTrack = track
+                    track.play()
+                }
+            }
+        }
+    }
+
+    fun stopAmbient() {
+        val track = ambientTrack ?: return
+        ambientTrack = null
+        runCatching { track.stop() }
+        runCatching { track.release() }
+    }
+
     fun stopAll() {
         val snapshot = activeTracks.toList()
         activeTracks.clear()
@@ -1309,7 +1534,159 @@ class ArcanaSkillAudio(
         }
     }
 
+    // ---------------- COLOR PROHIBIDO (10 CUES DEDICADOS) ----------------
+
+    /** 1. Inicio de activación de Color Prohibido. */
+    fun playForbiddenStart(eventKey: String? = null) {
+        if (!canPlay("forb_start", 350L, eventKey)) return
+        val vol = effectiveVolume(0.38f)
+        if (vol <= 0f) return
+        playNotes(
+            listOf(
+                ToneSpec(130.81, 110.0, 260, 0, harmonic = 0.36f, gain = 0.65f, softWave = true),
+                ToneSpec(196.0, 164.81, 220, 45, harmonic = 0.24f, gain = 0.42f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 2. Invocación grave de magia prohibida. */
+    fun playForbiddenInvoke(eventKey: String? = null) {
+        if (!canPlay("forb_invoke", 350L, eventKey)) return
+        val vol = effectiveVolume(0.46f)
+        if (vol <= 0f) return
+        playNotes(
+            listOf(
+                ToneSpec(82.41, 73.42, 540, 0, harmonic = 0.44f, gain = 0.78f, softWave = true),
+                ToneSpec(123.47, 110.0, 480, 60, harmonic = 0.32f, gain = 0.50f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 3. Aparición cristalina de las runas del círculo mágico. */
+    fun playForbiddenRunes(eventKey: String? = null) {
+        if (!canPlay("forb_runes", 280L, eventKey)) return
+        val vol = effectiveVolume(0.34f)
+        if (vol <= 0f) return
+        playNotes(
+            listOf(
+                ToneSpec(587.33, 622.25, 160, 0, harmonic = 0.20f, gain = 0.48f),
+                ToneSpec(880.0, 932.33, 180, 95, harmonic = 0.16f, gain = 0.44f),
+                ToneSpec(1174.66, 1244.51, 210, 185, harmonic = 0.14f, gain = 0.40f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 4. Acumulación creciente de energía en el núcleo. */
+    fun playForbiddenCharge(eventKey: String? = null) {
+        if (!canPlay("forb_charge", 320L, eventKey)) return
+        val vol = effectiveVolume(0.40f)
+        if (vol <= 0f) return
+        playNotes(
+            listOf(
+                ToneSpec(146.83, 293.66, 360, 0, harmonic = 0.36f, gain = 0.62f, softWave = true),
+                ToneSpec(220.0, 440.0, 320, 45, harmonic = 0.28f, gain = 0.48f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 5. Manifestación del color real prohibido con timbre característico. */
+    fun playForbiddenManifestColor(color: CardColor, eventKey: String? = null) {
+        if (!canPlay("forb_color", 320L, eventKey)) return
+        val vol = effectiveVolume(0.44f)
+        if (vol <= 0f) return
+        val (f1, f2, harm) = when (color) {
+            CardColor.ROJO -> Triple(349.23, 261.63, 0.40f)
+            CardColor.AZUL -> Triple(493.88, 392.0, 0.20f)
+            CardColor.VERDE -> Triple(392.0, 329.63, 0.26f)
+            CardColor.AMARILLO -> Triple(587.33, 440.0, 0.22f)
+            CardColor.NEGRO -> Triple(220.0, 164.81, 0.38f)
+        }
+        playNotes(
+            listOf(
+                ToneSpec(f1, f2, 340, 0, harmonic = harm, gain = 0.72f),
+                ToneSpec(f1 * 1.5, f2 * 1.5, 290, 55, harmonic = harm * 0.65f, gain = 0.46f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 6. Activación del sello mágico de prohibición sobre el núcleo. */
+    fun playForbiddenSealGlyph(eventKey: String? = null) {
+        if (!canPlay("forb_glyph", 320L, eventKey)) return
+        val vol = effectiveVolume(0.50f)
+        if (vol <= 0f) return
+        playNotes(
+            listOf(
+                ToneSpec(110.0, 55.0, 260, 0, harmonic = 0.42f, gain = 0.90f, softWave = true),
+                ToneSpec(311.13, 246.94, 340, 25, harmonic = 0.34f, gain = 0.56f),
+                ToneSpec(622.25, 493.88, 280, 55, harmonic = 0.22f, gain = 0.38f)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 7. Propagación de la onda elíptica sobre la mesa. */
+    fun playForbiddenWavePropagate(eventKey: String? = null) {
+        if (!canPlay("forb_wave", 350L, eventKey)) return
+        val vol = effectiveVolume(0.36f)
+        if (vol <= 0f) return
+        playNotes(
+            listOf(
+                ToneSpec(196.0, 98.0, 420, 0, harmonic = 0.32f, gain = 0.66f, softWave = true),
+                ToneSpec(392.0, 220.0, 360, 75, harmonic = 0.24f, gain = 0.44f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 8. Aplicación del sello sobre las cartas afectadas. */
+    fun playForbiddenSealApply(eventKey: String? = null) {
+        if (!canPlay("forb_apply", 320L, eventKey)) return
+        val vol = effectiveVolume(0.34f)
+        if (vol <= 0f) return
+        playNotes(
+            listOf(
+                ToneSpec(466.16, 369.99, 190, 0, harmonic = 0.26f, gain = 0.56f),
+                ToneSpec(293.66, 233.08, 240, 70, harmonic = 0.28f, gain = 0.48f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 9. Impacto grave de resolución cuando el círculo se contrae y sella. */
+    fun playForbiddenResolve(eventKey: String? = null) {
+        if (!canPlay("forb_resolve", 400L, eventKey)) return
+        val vol = effectiveVolume(0.52f)
+        if (vol <= 0f) return
+        playNotes(
+            listOf(
+                ToneSpec(164.81, 329.63, 180, 0, harmonic = 0.30f, gain = 0.52f, softWave = true),
+                ToneSpec(98.0, 49.0, 360, 140, harmonic = 0.44f, gain = 0.92f, softWave = true),
+                ToneSpec(246.94, 196.0, 440, 160, harmonic = 0.26f, gain = 0.50f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
+    /** 10. Desvanecimiento ambiental suave hacia el sello de mesa. */
+    fun playForbiddenFade(eventKey: String? = null) {
+        if (!canPlay("forb_fade", 350L, eventKey)) return
+        val vol = effectiveVolume(0.24f)
+        if (vol <= 0f) return
+        playNotes(
+            listOf(
+                ToneSpec(293.66, 146.83, 460, 0, harmonic = 0.18f, gain = 0.46f, softWave = true)
+            ),
+            volume = vol
+        )
+    }
+
     fun release() {
+        stopAmbient()
         stopAll()
         scope.cancel()
     }

@@ -129,6 +129,7 @@ fun OnlineModeScreen(
                 }
             )
             val state by onlineVm.uiState.collectAsStateWithLifecycle()
+            val arcanaUiState by arcanaViewModel.uiState.collectAsStateWithLifecycle()
             val room = state.room
 
             LaunchedEffect(state.errorMessage) {
@@ -169,6 +170,9 @@ fun OnlineModeScreen(
                     errorMessage = state.errorMessage,
                     activeSkillPresentation = state.activeSkillPresentation,
                     skillAudio = arcanaViewModel.audio.skillAudio,
+                    gameSettings = arcanaUiState.gameSettings,
+                    muted = arcanaUiState.audioSettings.muted,
+                    onToggleMute = { arcanaViewModel.toggleMute() },
                     onlineVm = onlineVm,
                     onLeave = { onlineVm.leaveCurrentRoom() }
                 )
@@ -646,11 +650,29 @@ private fun OnlineGameTableScreen(
     errorMessage: String?,
     activeSkillPresentation: SkillPresentationState?,
     skillAudio: com.example.arcana.audio.ArcanaSkillAudio?,
+    gameSettings: GameSettings,
+    muted: Boolean,
+    onToggleMute: () -> Unit,
     onlineVm: OnlineViewModel,
     onLeave: () -> Unit
 ) {
     val onlineState by onlineVm.uiState.collectAsStateWithLifecycle()
-    val projected = remember(room, selfUid, myHand) { room.toProjectedGameState(selfUid, myHand) }
+    val projected = remember(
+        room,
+        selfUid,
+        myHand,
+        onlineState.lastActionEventId,
+        onlineState.recentlyExpired,
+        onlineState.publicHistory
+    ) {
+        room.toProjectedGameState(
+            selfUid = selfUid,
+            selfHand = myHand,
+            lastActionEventId = onlineState.lastActionEventId,
+            recentlyExpired = onlineState.recentlyExpired,
+            history = onlineState.publicHistory
+        )
+    }
     val selfSeat = room.players.find { it.uid == selfUid }
     val viewerPlayer = remember(projected, selfSeat) {
         selfSeat?.let { seat -> projected.players.find { it.id == seat.id } }
@@ -671,11 +693,21 @@ private fun OnlineGameTableScreen(
         room.pendingProcedurePublic == null &&
         room.currentSeat?.uid == selfUid &&
         onlineState.activeTurnTransfer == null &&
-        onlineState.activeMezclaAnim == null
+        onlineState.activeMezclaAnim == null &&
+        !onlineState.isDrawSequenceActive
 
     var inspectedSkill by remember { mutableStateOf<Pair<SkillSlot, Int?>?>(null) }
+    var showSelectedSkills by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     var isLocalPaused by remember { mutableStateOf(false) }
+    var showBeggarPicker by remember { mutableStateOf(false) }
     var interactionEpoch by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isMyTurn, viewerPlayer?.id, room.pendingProcedurePublic?.id) {
+        if (!isMyTurn || viewerPlayer == null || room.pendingProcedurePublic != null) {
+            showBeggarPicker = false
+        }
+    }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, room.roomCode) {
@@ -711,51 +743,236 @@ private fun OnlineGameTableScreen(
     }
 
     val context = LocalContext.current
-    val turnVibrationEnabled = remember(context) {
-        GameSettingsRepository(context).load().turnReminderVibrationEnabled
+    val turnVibrationEnabled = gameSettings.turnReminderVibrationEnabled
+    val eventHapticsEnabled = gameSettings.eventHapticsEnabled
+    val onlineHapticDedup = remember(room.roomCode) { com.example.arcana.audio.HapticEventDeduplicator() }
+    val vibService = remember(context) {
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                context.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(android.os.Vibrator::class.java)
+            }
+        }.getOrNull()
     }
-    LaunchedEffect(room.turnNumber, room.currentPlayerIndex, isMyTurn, isLocalPaused, turnVibrationEnabled, interactionEpoch) {
-        if (!isMyTurn || isLocalPaused || !turnVibrationEnabled) return@LaunchedEffect
-        delay(4000L)
-        if (!isLocalPaused && isMyTurn) {
-            val vib = context.getSystemService(android.os.Vibrator::class.java)
-            runCatching {
-                if (vib?.hasVibrator() == true) {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                        vib.vibrate(android.os.VibrationEffect.createOneShot(45L, 95))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        vib.vibrate(45L)
-                    }
+    fun emitOnlineHaptic(event: com.example.arcana.audio.ArcanaHapticEvent, key: String? = null) {
+        if (key != null && !onlineHapticDedup.shouldEmit(key)) return
+        runCatching {
+            val v = vibService ?: return
+            if (!v.hasVibrator()) return
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val eff = if (event.timingsMs.size <= 2) {
+                    android.os.VibrationEffect.createOneShot(
+                        event.timingsMs.last().coerceIn(20L, 120L),
+                        event.amplitudes.last().coerceIn(1, 255)
+                    )
+                } else {
+                    android.os.VibrationEffect.createWaveform(event.timingsMs, event.amplitudes, -1)
                 }
+                v.vibrate(eff)
+            } else {
+                @Suppress("DEPRECATION")
+                if (event.timingsMs.size <= 2) v.vibrate(event.timingsMs.last().coerceIn(20L, 120L))
+                else v.vibrate(event.timingsMs, -1)
             }
         }
     }
 
+    // Targeted event haptics in Online: strictly ONLY when THIS client's local player is affected!
+    var prevMyHandCount by remember(room.roomCode) { mutableIntStateOf(myHand.size) }
+    var prevMyEffectIds by remember(room.roomCode) { mutableStateOf(emptySet<String>()) }
+    val localSeatId = viewerPlayer?.id
+    LaunchedEffect(myHand.size, room.activeEffects.size, room.turnNumber, localSeatId, eventHapticsEnabled) {
+        if (!eventHapticsEnabled || localSeatId == null || room.status != OnlineRoomStatus.PLAYING) {
+            prevMyHandCount = myHand.size
+            prevMyEffectIds = room.activeEffects.filter { it.targetPlayerId == localSeatId }.map { it.id }.toSet()
+            return@LaunchedEffect
+        }
+        val currMyEffects = room.activeEffects.filter { it.targetPlayerId == localSeatId }
+        val newEffects = currMyEffects.filter { it.id !in prevMyEffectIds }
+        val gainedCards = myHand.size - prevMyHandCount
+        prevMyHandCount = myHand.size
+        prevMyEffectIds = currMyEffects.map { it.id }.toSet()
+
+        val newlyFrozen = newEffects.any { it.type == ActiveEffectType.BAJO_CERO }
+        val newlyNeg = newEffects.any {
+            it.type == ActiveEffectType.MALA_FORTUNA ||
+                it.type == ActiveEffectType.MALDICION_DEL_MENDIGO ||
+                it.type == ActiveEffectType.CADENAS_PERPETUAS ||
+                it.type == ActiveEffectType.VINCULO_DE_SANGRE
+        }
+        when {
+            newlyFrozen -> emitOnlineHaptic(com.example.arcana.audio.ArcanaHapticEvent.FREEZE, "on_frz_${room.turnNumber}_${newEffects.first().id}")
+            newlyNeg -> emitOnlineHaptic(com.example.arcana.audio.ArcanaHapticEvent.NEGATIVE_SKILL, "on_neg_${room.turnNumber}_${newEffects.first().id}")
+            gainedCards >= 2 -> emitOnlineHaptic(com.example.arcana.audio.ArcanaHapticEvent.PENALTY, "on_pen_${room.turnNumber}_${myHand.size}")
+            gainedCards == 1 -> emitOnlineHaptic(com.example.arcana.audio.ArcanaHapticEvent.CARD_DRAW, "on_drw_${room.turnNumber}_${myHand.size}")
+        }
+    }
+
+    // 4s inactivity turn reminder — max once per turn, strictly local human's playable turn
+    val hasOnlineBlockingAnim = activeSkillPresentation != null ||
+        onlineState.activeTurnTransfer != null ||
+        onlineState.activeMezclaAnim != null ||
+        onlineState.activeOjoExchange != null
+    var remindedOnlineTurnKey by remember(room.roomCode) { mutableStateOf<String?>(null) }
+    val onlineTurnKey = "${room.turnNumber}_${room.currentPlayerIndex}_$localSeatId"
+    LaunchedEffect(onlineTurnKey, isMyTurn, isLocalPaused, hasOnlineBlockingAnim, turnVibrationEnabled, interactionEpoch) {
+        val canRemind = com.example.arcana.audio.ArcanaHapticPolicy.canStartTurnReminder(
+            reminderEnabled = turnVibrationEnabled,
+            phase = projected.phase,
+            isLocalHumanTurn = isMyTurn,
+            isPaused = isLocalPaused,
+            hasBlockingAnimation = hasOnlineBlockingAnim,
+            alreadyRemindedThisTurn = remindedOnlineTurnKey == onlineTurnKey
+        )
+        if (!canRemind) return@LaunchedEffect
+        delay(com.example.arcana.audio.ArcanaHapticPolicy.TURN_REMINDER_DELAY_MS)
+        if (!isLocalPaused && isMyTurn && remindedOnlineTurnKey != onlineTurnKey) {
+            remindedOnlineTurnKey = onlineTurnKey
+            emitOnlineHaptic(com.example.arcana.audio.ArcanaHapticEvent.TURN_REMINDER)
+        }
+    }
+
     if (room.status == OnlineRoomStatus.FINISHED) {
-        val winnerName = room.players.find { it.id == room.winnerId }?.name ?: "Jugador"
+        val winnerSeat = room.players.find { it.id == room.winnerId }
+        val winnerName = winnerSeat?.name ?: "Jugador"
+        val sortedSeats = remember(room.players) { room.players.sortedBy { it.handCount } }
+        var victoryStage by remember(room.roomCode) { mutableIntStateOf(if (gameSettings.reducedMotion) 2 else 0) }
+        LaunchedEffect(room.roomCode, gameSettings.reducedMotion) {
+            if (!gameSettings.reducedMotion) {
+                delay(280L); victoryStage = 1
+                delay(320L); victoryStage = 2
+            }
+        }
+        val glowAlpha by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (victoryStage >= 1) 1f else 0.25f,
+            animationSpec = androidx.compose.animation.core.tween(600),
+            label = "online_victory_glow"
+        )
+        val badgeScale by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (victoryStage >= 1) 1f else 0.8f,
+            animationSpec = androidx.compose.animation.core.tween(500),
+            label = "online_victory_badge"
+        )
         ArcanaBackground {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(Icons.Rounded.EmojiEvents, null, tint = AntiqueGoldBright, modifier = Modifier.size(72.dp))
-                Spacer(Modifier.height(12.dp))
-                Text("¡VICTORIA DE ${winnerName.uppercase()}!", color = AntiqueGoldBright, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(8.dp))
-                Text(room.finishReason, color = ParchmentText, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(20.dp))
-                Button(
-                    onClick = onLeave,
-                    colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+            Box(modifier = Modifier.fillMaxSize()) {
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                            colors = listOf(AntiqueGoldBright.copy(alpha = 0.28f * glowAlpha), Color.Transparent),
+                            center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.26f),
+                            radius = size.minDimension * 0.65f
+                        )
+                    )
+                    if (victoryStage >= 1 && !gameSettings.reducedMotion) {
+                        for (i in 0 until 18) {
+                            val angle = (i * 20.0) * Math.PI / 180.0
+                            val rad = size.minDimension * (0.20f + (i % 3) * 0.11f)
+                            val px = size.width / 2f + kotlin.math.cos(angle).toFloat() * rad
+                            val py = size.height * 0.26f + kotlin.math.sin(angle).toFloat() * rad * 0.7f
+                            drawCircle(
+                                color = if (i % 2 == 0) AntiqueGoldBright.copy(alpha = 0.55f * glowAlpha) else ArcaneViolet.copy(alpha = 0.45f * glowAlpha),
+                                radius = (3f + (i % 4) * 1.5f),
+                                center = androidx.compose.ui.geometry.Offset(px, py)
+                            )
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text("VOLVER AL LOBBY", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        color = ObsidianElevated.copy(alpha = 0.92f),
+                        shape = CircleShape,
+                        border = BorderStroke(2.5.dp, AntiqueGoldBright),
+                        modifier = Modifier.size((100 * badgeScale).dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.EmojiEvents,
+                                contentDescription = "Victoria",
+                                tint = AntiqueGoldBright,
+                                modifier = Modifier.size((54 * badgeScale).dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (victoryStage == 0) "ÚLTIMA CARTA…" else "¡VICTORIA!",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = AntiqueGoldBright,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = winnerName,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = ArcaneShield,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center
+                    )
+                    if (room.finishReason.isNotBlank()) {
+                        Text(room.finishReason, color = ParchmentText, textAlign = TextAlign.Center)
+                    }
+                    AnimatedVisibility(visible = victoryStage >= 2) {
+                        Surface(
+                            color = ObsidianSurface,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, ObsidianCardBorder),
+                            modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp)
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "RESUMEN DE PARTICIPANTES",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = AntiqueGold
+                                )
+                                sortedSeats.forEach { seat ->
+                                    val seatIndex = room.players.indexOfFirst { it.id == seat.id }.coerceAtLeast(0)
+                                    val isWinner = seat.id == room.winnerId
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        com.example.arcana.ui.components.TavernMiniAvatar(
+                                            relSeatIndex = seatIndex,
+                                            size = 34.dp,
+                                            highlighted = isWinner,
+                                            characterId = seat.characterId.ifBlank { null }
+                                        )
+                                        Text(
+                                            text = if (isWinner) "♛ ${seat.name}" else seat.name,
+                                            color = if (isWinner) AntiqueGoldBright else ParchmentText,
+                                            fontWeight = if (isWinner) FontWeight.ExtraBold else FontWeight.Normal,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "${seat.handCount} cartas",
+                                            color = if (isWinner) ArcaneShield else MutedAsh,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isWinner) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = onLeave,
+                        colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp).height(52.dp).testTag("online_victory_return_button")
+                    ) {
+                        Text("VOLVER AL LOBBY", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -769,16 +986,87 @@ private fun OnlineGameTableScreen(
         viewerPlayer = viewerPlayer,
         anchorPlayerId = viewerPlayer?.id,
         isViewerTurn = isMyTurn,
-        seatCountsOverride = seatCounts,
+        seatCountsOverride = onlineState.drawSeatCountsOverride ?: seatCounts,
+        drawPileCountOverride = onlineState.drawPileCountOverride ?: room.drawPileCount,
+        hiddenHandCardIds = onlineState.hiddenHandCardIds,
         seatOfflineIds = offlineIds,
         bannerOverride = errorMessage,
         bannerAccent = ArcaneCrimson,
+        muted = muted,
+        onToggleMute = onToggleMute,
+        topBarActions = {
+            IconButton(
+                onClick = { showSelectedSkills = true },
+                modifier = Modifier.testTag("online_selected_skills")
+            ) {
+                Icon(
+                    Icons.Rounded.AutoAwesome,
+                    contentDescription = "Ver habilidades en partida",
+                    tint = AntiqueGoldBright
+                )
+            }
+            IconButton(
+                onClick = { showHistory = true },
+                modifier = Modifier.testTag("online_history")
+            ) {
+                Icon(
+                    Icons.Rounded.History,
+                    contentDescription = "Historial público",
+                    tint = AntiqueGold
+                )
+            }
+            IconButton(
+                onClick = {
+                    isLocalPaused = true
+                    onlineVm.setLocalPresenceConnected(false)
+                },
+                modifier = Modifier.testTag("online_pause")
+            ) {
+                Icon(
+                    Icons.Rounded.Pause,
+                    contentDescription = "Menú de partida",
+                    tint = AntiqueGoldBright
+                )
+            }
+        },
+        activeVisualEvent = onlineState.activeVisualEvent,
+        activeCardFlights = onlineState.activeCardFlights,
+        activeCardDraw = onlineState.activeCardDraw,
+        activeOjoExchange = onlineState.activeOjoExchange,
         activeSkillPresentation = activeSkillPresentation,
+        activeInstantNotification = onlineState.activeInstantNotification,
+        activeInstantNotifications = onlineState.activeInstantNotifications,
         activeTurnTransfer = onlineState.activeTurnTransfer,
         activeMezclaAnim = onlineState.activeMezclaAnim,
+        activeDivideArena = onlineState.activeDivideArena,
         activeReactions = onlineState.activeReactions,
+        activeNotification = onlineState.activeNotification,
+        hudMessageMs = com.example.arcana.engine.ArcanaPaceController.eventHudDurationMs(gameSettings),
+        isBotThinking = onlineState.isBotThinking,
+        thinkingBotName = onlineState.thinkingBotName,
+        animationsEnabled = gameSettings.animationsEnabled,
+        reducedMotion = gameSettings.reducedMotion,
         onSendReaction = { onlineVm.sendReaction(it) },
-        isInteractionLocked = onlineState.activeTurnTransfer != null || onlineState.activeMezclaAnim != null,
+        onEffectClick = { eff ->
+            val mappedSkill = when (eff.type) {
+                ActiveEffectType.VINCULO_DE_SANGRE -> SkillId.VINCULO_DE_SANGRE
+                ActiveEffectType.BAJO_CERO -> SkillId.BAJO_CERO
+                ActiveEffectType.COLOR_PROHIBIDO -> SkillId.COLOR_PROHIBIDO
+                ActiveEffectType.DALTONISMO_GLOBAL -> SkillId.DALTONISMO_GLOBAL
+                ActiveEffectType.MALDICION_DEL_MENDIGO -> SkillId.MALDICION_DEL_MENDIGO
+                ActiveEffectType.DOMO_IMPENETRABLE -> SkillId.DOMO_IMPENETRABLE
+                ActiveEffectType.MALA_FORTUNA -> SkillId.MALA_FORTUNA
+                ActiveEffectType.CADENAS_PERPETUAS -> SkillId.CADENAS_PERPETUAS
+                ActiveEffectType.EPIDEMIA -> SkillId.EPIDEMIA
+            }
+            inspectedSkill = SkillLibrary.byId(mappedSkill, gameSettings.skillOverrides) to null
+        },
+        isInteractionLocked = onlineState.isDrawSequenceActive ||
+            onlineState.activeTurnTransfer != null ||
+            onlineState.activeMezclaAnim != null ||
+            onlineState.activeOjoExchange != null ||
+            onlineState.activeDivideArena?.phase == DivideArenaPhase.DISINTEGRATING ||
+            activeSkillPresentation?.skillId == SkillId.OJO_DE_SENU,
         isPaused = isLocalPaused,
         onUserInteract = { interactionEpoch++ },
         skillAudio = skillAudio,
@@ -790,28 +1078,132 @@ private fun OnlineGameTableScreen(
             onlineVm.sendAction(OnlineActionType.PLAY_CARDS, cardIds = cardIds)
         },
         onDrawCard = {
-            onlineVm.sendAction(OnlineActionType.NORMAL_DRAW)
+            if (viewerPlayer != null && ArcanaGameEngine.hasBeggarCurse(projected, viewerPlayer.id)) {
+                showBeggarPicker = true
+            } else {
+                onlineVm.sendAction(OnlineActionType.NORMAL_DRAW)
+            }
         },
         onPassTurn = {
             onlineVm.sendAction(OnlineActionType.END_TURN)
         },
         onInspectSpecial = { card ->
             card.skillSlotNumber?.let { slot ->
-                SkillLibrary.bySlot(slot)?.let { skill ->
+                SkillLibrary.bySlot(slot, gameSettings.skillOverrides)?.let { skill ->
                     inspectedSkill = skill to card.specialDeckIndex
                 }
             }
         }
     )
 
-    if (room.pendingProcedurePublic != null && room.status == OnlineRoomStatus.PLAYING) {
+    val isOnlineUnoRaceProc = room.pendingProcedurePublic?.type == PendingProcedureType.EL_ULTIMO
+    val isOnlineRuletaProc = room.pendingProcedurePublic?.type == PendingProcedureType.RULETA_RUSA
+    if (room.pendingProcedurePublic != null &&
+        room.status == OnlineRoomStatus.PLAYING &&
+        (isOnlineUnoRaceProc || isOnlineRuletaProc || activeSkillPresentation == null)
+    ) {
         OnlineProcedureDialog(
             room = room,
             selfUid = selfUid,
             myHand = myHand,
+            gameSettings = gameSettings,
+            skillAudio = skillAudio,
+            activeShot = onlineState.activeRouletteShot,
             onSend = { type, cardIds, targetId, secondTargetId, color, direction, flag ->
                 onlineVm.sendAction(type, cardIds, targetId, secondTargetId, color, direction, flag)
             }
+        )
+    }
+
+    // Maldición del Mendigo en Online: manos rivales estrictamente opacas ("opaque_*"), cero filtración de cartas
+    if (showBeggarPicker && viewerPlayer != null && isMyTurn && !isLocalPaused) {
+        val beggarProjectedGame = remember(projected, room, selfUid, myHand) {
+            val opaqueLocked = mutableListOf<LockedCardState>()
+            val opaquePlayers = room.players.map { seat ->
+                if (seat.uid == selfUid) {
+                    val selfLocked = room.lockedCards.filter { it.ownerPlayerId == seat.id }
+                    opaqueLocked.addAll(selfLocked)
+                    Player(
+                        id = seat.id,
+                        name = seat.name,
+                        type = if (seat.isBot) PlayerType.BOT else PlayerType.HUMAN,
+                        difficulty = seat.difficulty,
+                        hand = myHand,
+                        isConnected = seat.connected,
+                        toolCardCount = seat.handCount,
+                        characterId = seat.characterId.ifBlank { null }
+                    )
+                } else {
+                    val lockedCount = room.lockedCards.count { it.ownerPlayerId == seat.id }
+                        .coerceIn(0, seat.handCount.coerceAtLeast(0))
+                    val opaqueHand = List(seat.handCount.coerceAtLeast(0)) { idx ->
+                        val oid = "opaque_${seat.id}_$idx"
+                        if (idx < lockedCount) {
+                            opaqueLocked.add(
+                                LockedCardState(
+                                    cardId = oid,
+                                    ownerPlayerId = seat.id,
+                                    effectId = "opaque_lock_${seat.id}_$idx"
+                                )
+                            )
+                        }
+                        ArcanaCard(id = oid, kind = CardKind.NUMERIC, color = null, number = 0)
+                    }
+                    Player(
+                        id = seat.id,
+                        name = seat.name,
+                        type = if (seat.isBot) PlayerType.BOT else PlayerType.HUMAN,
+                        difficulty = seat.difficulty,
+                        hand = opaqueHand,
+                        isConnected = seat.connected,
+                        toolCardCount = seat.handCount,
+                        characterId = seat.characterId.ifBlank { null }
+                    )
+                }
+            }
+            projected.copy(
+                players = opaquePlayers,
+                lockedCards = opaqueLocked,
+                drawPile = List(room.drawPileCount.coerceAtLeast(0)) { idx ->
+                    ArcanaCard(id = "opaque_deck_$idx", kind = CardKind.NUMERIC, color = null, number = 0)
+                }
+            )
+        }
+        com.example.arcana.ui.components.BeggarStealOverlay(
+            game = beggarProjectedGame,
+            beggarPlayer = viewerPlayer,
+            onStealCards = { donorId, cardIds ->
+                showBeggarPicker = false
+                onlineVm.sendAction(OnlineActionType.BEGGAR_TRANSFER, cardIds = cardIds, targetId = donorId)
+            },
+            onDrawFromDeck = {
+                showBeggarPicker = false
+                onlineVm.sendAction(OnlineActionType.NORMAL_DRAW)
+            },
+            onDismiss = { showBeggarPicker = false }
+        )
+    }
+
+    if (showSelectedSkills) {
+        val allSkills = remember(room.selectedSkillSlots, gameSettings.skillOverrides) {
+            room.selectedSkillSlots.mapNotNull { SkillLibrary.bySlot(it, gameSettings.skillOverrides) }
+        }
+        com.example.arcana.ui.components.Selected16Dialog(
+            skills = allSkills,
+            selectedSlots = room.selectedSkillSlots,
+            title = "HABILIDADES EN PARTIDA",
+            onInspectSkill = { skill ->
+                inspectedSkill = skill to null
+            },
+            onDismiss = { showSelectedSkills = false }
+        )
+    }
+
+    if (showHistory) {
+        com.example.arcana.ui.components.ArcanaHistoryDialog(
+            history = com.example.arcana.engine.ArcanaPaceController.publicHistory(onlineState.publicHistory),
+            onDeleteEntry = null,
+            onDismiss = { showHistory = false }
         )
     }
 

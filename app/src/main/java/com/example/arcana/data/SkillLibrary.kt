@@ -19,14 +19,14 @@ data class SkillPlainGuide(
 
 /**
  * Biblioteca oficial de 32 espacios:
- * - 23 habilidades implementadas con sus reglas exactas y asignaciones de color conocidas.
- * - 9 espacios reservados vacíos (no se inventan habilidades para rellenarlos).
+ * - 24 habilidades implementadas con sus reglas exactas y asignaciones de color conocidas.
+ * - 8 espacios reservados vacíos (no se inventan habilidades para rellenarlos).
  */
 object SkillLibrary {
 
     const val TOTAL_SLOTS = 32
     const val REQUIRED_MATCH_SKILLS = 16
-    const val IMPLEMENTED_COUNT = 23
+    const val IMPLEMENTED_COUNT = 24
     const val RESERVED_COUNT = TOTAL_SLOTS - IMPLEMENTED_COUNT
 
     private val officialGuides: Map<SkillId, SkillPlainGuide> = mapOf(
@@ -81,10 +81,10 @@ object SkillLibrary {
         ),
         SkillId.COLOR_PROHIBIDO to SkillPlainGuide(
             name = "Color Prohibido",
-            whatItDoes = "Bloquea un color durante los próximos 10 turnos de la mesa.",
-            howToUse = "Juega esta carta negra +2 y elige el color que nadie podrá usar.",
-            whatHappensNext = "Durante 10 turnos de la mesa nadie puede jugar cartas de ese color.",
-            important = "Es una carta negra +2 y no cambia el color activo. Si ningún jugador tiene una carta válida, la partida termina."
+            whatItDoes = "Bloquea un color durante los próximos 10 turnos de la mesa y luego cambias el color activo.",
+            howToUse = "Juega esta carta negra +2 y elige el color prohibido. Después elige el color que seguirá la partida entre los otros 3 colores.",
+            whatHappensNext = "Durante 10 turnos de la mesa los demás jugadores no pueden jugar cartas del color prohibido.",
+            important = "En el cambio de color no puedes elegir el color que acabas de prohibir. Quien la jugó sí puede usar y encadenar cartas de ese color (rompiendo la regla). Si ningún jugador tiene una carta válida, la partida termina."
         ),
         SkillId.MEZCLA_IMPERFECTA to SkillPlainGuide(
             name = "Mezcla Imperfecta",
@@ -109,9 +109,9 @@ object SkillLibrary {
         ),
         SkillId.RULETA_RUSA to SkillPlainGuide(
             name = "Ruleta Rusa",
-            whatItDoes = "Un revólver con 8 espacios (1 bala oculta y 7 vacíos) pone a prueba a los demás jugadores.",
+            whatItDoes = "Un revólver con 6 espacios (1 bala oculta y 5 vacíos) pone a prueba a los demás jugadores.",
             howToUse = "Tú no participas. Elige quién empieza. En cada turno, ese jugador decide si dispararse a sí mismo o a otro participante.",
-            whatHappensNext = "Si sale vacío y se disparó a sí mismo, vuelve a disparar (no pasa el turno). Si dispara a otro y sale vacío, sigue la ronda. Cuando sale la bala, el alcanzado roba 6 cartas y termina la ruleta.",
+            whatHappensNext = "Si sale vacío y se disparó a sí mismo, vuelve a disparar (no pasa el turno). Si dispara a otro y sale vacío, sigue la ronda. Cuando sale la bala, el alcanzado roba 8 cartas y termina la ruleta.",
             important = "Nadie puede ver dónde está la bala hasta el disparo."
         ),
         SkillId.EL_ULTIMO to SkillPlainGuide(
@@ -132,8 +132,8 @@ object SkillLibrary {
             name = "La Última Mentira",
             whatItDoes = "Pones a prueba a otro jugador para ver si te dice la verdad o te miente.",
             howToUse = "Elige un color y a un jugador. Ese jugador roba 1 carta real del mazo (se queda en su mano) y dice si es o no de ese color. Después tú eliges si dice la verdad o miente.",
-            whatHappensNext = "Si aciertas, ese jugador roba 8 cartas. Si fallas, tú robas 2 cartas.",
-            important = "Nadie puede espiar manos ni el mazo. El castigo de 8 cartas no se baja al límite de 4."
+            whatHappensNext = "Si aciertas, ese jugador roba 10 cartas. Si fallas, tú robas 2 cartas.",
+            important = "Nadie puede espiar manos ni el mazo. El castigo de 10 cartas no se baja al límite de 4."
         ),
         SkillId.JUICIO_FINAL to SkillPlainGuide(
             name = "Juicio Final",
@@ -190,6 +190,13 @@ object SkillLibrary {
             howToUse = "Juega la carta. No tienes que elegir a nadie.",
             whatHappensNext = "Cada vez que otro jugador lanza un «Pierde Turno» o un +2, ese mismo efecto cae también sobre todos los demás jugadores.",
             important = "Tú eres inmune mientras dure y quien lanzó la carta tampoco se afecta. No genera cadenas infinitas ni castigos dobles."
+        ),
+        SkillId.SACRIFICIO to SkillPlainGuide(
+            name = "Sacrificio",
+            whatItDoes = "Entrega parte de tus próximos turnos para condenar a tus rivales. Por cada turno que sacrifiques, todos los demás jugadores deberán robar dos cartas.",
+            howToUse = "Elige cuántos turnos deseas sacrificar (1 turno = 2 cartas, 2 turnos = 4 cartas, 3 turnos = 6 cartas por rival).",
+            whatHappensNext = "Cada rival elegible recibe todas sus cartas en orden de mesa antes de pasar al siguiente, y tú acumulas esos turnos perdidos para consumirlos uno a uno desde tu siguiente oportunidad normal.",
+            important = "El turno en el que activas Sacrificio no cuenta como sacrificado. Domo no protege al activador de su propio coste, pero sí protege individualmente a cada rival del robo de cartas."
         )
     )
 
@@ -329,11 +336,11 @@ object SkillLibrary {
             skillId = SkillId.COLOR_PROHIBIDO,
             name = "Color Prohibido",
             description = compactDescription(SkillId.COLOR_PROHIBIDO),
-            effectSummary = "Carta negra +2 · Nadie juega ese color (10 turnos mesa)",
+            effectSummary = "Carta negra +2 · Prohíbe color (10 turnos) y cambia color",
             restrictions = officialGuides.getValue(SkillId.COLOR_PROHIBIDO).important,
             durationLabel = "10 turnos mesa",
             confirmedColor = CardColor.NEGRO,
-            hasColorChange = false,
+            hasColorChange = true,
             category = EffectCategory.NEGATIVO,
             needs = listOf(SkillProcedureNeed.COLOR),
             symbolKey = "banned_color"
@@ -382,7 +389,7 @@ object SkillLibrary {
             skillId = SkillId.RULETA_RUSA,
             name = "Ruleta Rusa",
             description = compactDescription(SkillId.RULETA_RUSA),
-            effectSummary = "8 espacios y 1 bala oculta; si sale, roba 6 cartas",
+            effectSummary = "6 espacios y 1 bala oculta; si sale, roba 8 cartas",
             restrictions = officialGuides.getValue(SkillId.RULETA_RUSA).important,
             durationLabel = "Por turnos",
             confirmedColor = CardColor.AZUL,
@@ -421,7 +428,7 @@ object SkillLibrary {
             skillId = SkillId.LA_ULTIMA_MENTIRA,
             name = "La Última Mentira",
             description = compactDescription(SkillId.LA_ULTIMA_MENTIRA),
-            effectSummary = "Verdad o mentira: si aciertas roba 8; si fallas robas 2",
+            effectSummary = "Verdad o mentira: si aciertas roba 10; si fallas robas 2",
             restrictions = officialGuides.getValue(SkillId.LA_ULTIMA_MENTIRA).important,
             durationLabel = "Al instante",
             confirmedColor = CardColor.AZUL,
@@ -533,8 +540,21 @@ object SkillLibrary {
             category = EffectCategory.NEGATIVO,
             needs = emptyList(),
             symbolKey = "epidemic"
+        ),
+        SkillSlot(
+            slotNumber = 24,
+            skillId = SkillId.SACRIFICIO,
+            name = "Sacrificio",
+            description = compactDescription(SkillId.SACRIFICIO),
+            effectSummary = "Sacrificas 1, 2 o 3 turnos; cada rival roba 2, 4 o 6 cartas",
+            restrictions = officialGuides.getValue(SkillId.SACRIFICIO).important,
+            durationLabel = "Al instante",
+            confirmedColor = CardColor.ROJO,
+            category = EffectCategory.CASTIGO,
+            needs = listOf(SkillProcedureNeed.PENALTY_RESOLUTION),
+            symbolKey = "sacrifice"
         )
-    ) + (24..TOTAL_SLOTS).map { slot ->
+    ) + (25..TOTAL_SLOTS).map { slot ->
         SkillSlot(
             slotNumber = slot,
             skillId = null,
@@ -618,5 +638,6 @@ object SkillLibrary {
         SkillId.CADENAS_PERPETUAS -> PendingProcedureType.CADENAS_PERPETUAS
         SkillId.EQUILIBRIO_PERFECTO -> PendingProcedureType.EQUILIBRIO_PERFECTO
         SkillId.EPIDEMIA -> null // Al instante sin panel extra
+        SkillId.SACRIFICIO -> PendingProcedureType.SACRIFICIO
     }
 }

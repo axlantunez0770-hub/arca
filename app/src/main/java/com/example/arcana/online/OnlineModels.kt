@@ -45,6 +45,7 @@ enum class OnlineActionType {
     SELECT_CADENAS_TARGET,
     RESOLVE_CADENAS_LOCK,
     SUBMIT_EQUILIBRIO_CHOICE,
+    RESOLVE_SACRIFICIO,
     ACK_PROCEDURE_REVEAL,
     REGISTER_UNO_RESPONSE
 }
@@ -118,6 +119,7 @@ data class OnlineProcedurePublic(
     val claimedColor: CardColor? = null,
     val revealedMentiraCard: ArcanaCard? = null,
     val triggerColorWheelAfter: Boolean,
+    val excludedColorOverride: CardColor? = null,
     val quienDaMasQuota: Int? = null,
     val rouletteParticipantIds: List<String> = emptyList(),
     val unoRaceActive: Boolean = false,
@@ -130,7 +132,8 @@ data class OnlineProcedurePublic(
     val quienDaMasPotCount: Int = 0,
     val quienDaMasScores: Map<String, Int> = emptyMap(),
     val equilibriumMinHand: Int? = null,
-    val cadenasTargetUnlockedIds: List<String> = emptyList()
+    val cadenasTargetUnlockedIds: List<String> = emptyList(),
+    val sacrificedTurns: Int = 0
 ) {
     /** Convierte a PendingProcedure seguro para UI (sin secretChoices, bulletChamber ni drawnMentiraCardId). */
     fun toUiProcedure(): PendingProcedure = PendingProcedure(
@@ -155,6 +158,7 @@ data class OnlineProcedurePublic(
         claimedHasColor = claimedHasColor,
         claimedColor = claimedColor,
         triggerColorWheelAfter = triggerColorWheelAfter,
+        excludedColorOverride = excludedColorOverride,
         statusMessage = statusMessage,
         revealReady = revealReady,
         revealSummary = revealSummary,
@@ -172,7 +176,8 @@ data class OnlineProcedurePublic(
         quienDaMasPotCount = quienDaMasPotCount,
         quienDaMasScores = quienDaMasScores,
         drawnMentiraCardId = null, // NEVER leaked to public room document!
-        equilibriumMinHand = equilibriumMinHand
+        equilibriumMinHand = equilibriumMinHand,
+        sacrificedTurns = sacrificedTurns
     )
 
     fun toMap(): Map<String, Any> = buildMap<String, Any?> {
@@ -203,6 +208,7 @@ data class OnlineProcedurePublic(
         put("claimedColor", claimedColor?.name)
         put("revealedMentiraCard", if (revealReady) revealedMentiraCard?.let { cardToMap(it) } else null)
         put("triggerColorWheelAfter", triggerColorWheelAfter)
+        put("excludedColorOverride", excludedColorOverride?.name)
         put("quienDaMasQuota", quienDaMasQuota)
         put("rouletteParticipantIds", rouletteParticipantIds)
         put("unoRaceActive", unoRaceActive)
@@ -216,6 +222,7 @@ data class OnlineProcedurePublic(
         put("quienDaMasScores", quienDaMasScores)
         put("equilibriumMinHand", equilibriumMinHand)
         put("cadenasTargetUnlockedIds", cadenasTargetUnlockedIds)
+        put("sacrificedTurns", sacrificedTurns)
     }.filterValues { it != null }.mapValues { it.value!! }
 
     companion object {
@@ -265,6 +272,7 @@ data class OnlineProcedurePublic(
                     state.players.find { it.id == proc.targetPlayerId }?.hand?.firstOrNull { it.id == proc.drawnMentiraCardId }
                 } else null,
                 triggerColorWheelAfter = proc.triggerColorWheelAfter,
+                excludedColorOverride = proc.excludedColorOverride,
                 quienDaMasQuota = proc.quienDaMasQuota,
                 rouletteParticipantIds = proc.rouletteParticipantIds,
                 unoRaceActive = proc.unoRaceActive,
@@ -277,7 +285,8 @@ data class OnlineProcedurePublic(
                 quienDaMasPotCount = proc.quienDaMasPotCount,
                 quienDaMasScores = proc.quienDaMasScores,
                 equilibriumMinHand = proc.equilibriumMinHand,
-                cadenasTargetUnlockedIds = cadenasOpaqueIds
+                cadenasTargetUnlockedIds = cadenasOpaqueIds,
+                sacrificedTurns = proc.sacrificedTurns
             )
         }
 
@@ -314,6 +323,7 @@ data class OnlineProcedurePublic(
                 }
             } else null,
             triggerColorWheelAfter = (map["triggerColorWheelAfter"] as? Boolean) ?: false,
+            excludedColorOverride = (map["excludedColorOverride"] as? String)?.let { safeEnumOrNull<CardColor>(it) },
             quienDaMasQuota = (map["quienDaMasQuota"] as? Number)?.toInt(),
             rouletteParticipantIds = map.stringList("rouletteParticipantIds"),
             unoRaceActive = (map["unoRaceActive"] as? Boolean) ?: false,
@@ -330,7 +340,8 @@ data class OnlineProcedurePublic(
                 if (ks != null && vi != null) ks to vi else null
             }?.toMap().orEmpty(),
             equilibriumMinHand = (map["equilibriumMinHand"] as? Number)?.toInt(),
-            cadenasTargetUnlockedIds = map.stringList("cadenasTargetUnlockedIds")
+            cadenasTargetUnlockedIds = map.stringList("cadenasTargetUnlockedIds"),
+            sacrificedTurns = ((map["sacrificedTurns"] as? Number)?.toInt() ?: 0).coerceIn(0, 3)
         )
     }
 }
@@ -363,13 +374,20 @@ data class OnlineRoomSnapshot(
     val deckRecycleCount: Int = 0,
     val lockedCards: List<LockedCardState> = emptyList(),
     val lastPresentationEvent: SharedPresentationEvent? = null,
-    val lastReaction: PlayerReactionEvent? = null
+    val lastReaction: PlayerReactionEvent? = null,
+    val lastEpidemiaChain: EpidemiaChainEvent? = null
 ) {
     val currentSeat: OnlineSeat?
         get() = players.getOrNull(currentPlayerIndex)
 
     /** Construye un EnCasaGameState local proyectado SOLO con la mano del usuario actual. */
-    fun toProjectedGameState(selfUid: String, selfHand: List<ArcanaCard>): EnCasaGameState {
+    fun toProjectedGameState(
+        selfUid: String,
+        selfHand: List<ArcanaCard>,
+        lastActionEventId: Long = 0L,
+        recentlyExpired: List<ExpiredEffectEvent> = emptyList(),
+        history: List<HistoryEntry> = emptyList()
+    ): EnCasaGameState {
         val projectedPlayers = players.map { seat ->
             val hand = if (seat.uid == selfUid) selfHand else emptyList()
             Player(
@@ -410,8 +428,12 @@ data class OnlineRoomSnapshot(
             manualEndTurnMode = manualEndTurnMode,
             handRevealedForCurrentPlayer = true,
             lastEffectBanner = lastEffectBanner,
+            lastActionEventId = lastActionEventId,
+            recentlyExpired = recentlyExpired,
+            history = history,
             deckRecycleCount = deckRecycleCount,
-            lockedCards = lockedCards
+            lockedCards = lockedCards,
+            lastEpidemiaChain = lastEpidemiaChain
         )
     }
 
@@ -452,10 +474,49 @@ data class OnlineRoomSnapshot(
                 deckRecycleCount = (map["deckRecycleCount"] as? Number)?.toInt() ?: 0,
                 lockedCards = rawLocked.map { lockedCardFromMap(it) },
                 lastPresentationEvent = SharedPresentationEvent.fromMap(map["lastPresentationEvent"]),
-                lastReaction = (map["lastReaction"] as? Map<*, *>)?.let { reactionFromMap(it) }
+                lastReaction = (map["lastReaction"] as? Map<*, *>)?.let { reactionFromMap(it) },
+                lastEpidemiaChain = (map["lastEpidemiaChain"] as? Map<*, *>)?.let { epidemiaChainFromMap(it) }
             )
         }
     }
+}
+
+fun epidemiaChainToMap(e: EpidemiaChainEvent): Map<String, Any?> = mapOf(
+    "id" to e.id,
+    "ownerId" to e.ownerId,
+    "ownerName" to e.ownerName,
+    "casterId" to e.casterId,
+    "casterName" to e.casterName,
+    "kind" to e.kind.take(32),
+    "primaryVictimId" to e.primaryVictimId,
+    "orderedVictimIds" to e.orderedVictimIds.take(8),
+    "blockedVictimIds" to e.blockedVictimIds.take(8),
+    "orderedStepIds" to e.authoritativeSteps().take(8),
+    "issuedAtMs" to e.issuedAtMs
+)
+
+@Suppress("UNCHECKED_CAST")
+fun epidemiaChainFromMap(map: Map<*, *>): EpidemiaChainEvent? {
+    val id = (map["id"] as? Number)?.toLong() ?: return null
+    val ownerId = (map["ownerId"] as? String).orEmpty()
+    val casterId = (map["casterId"] as? String).orEmpty()
+    val primaryId = (map["primaryVictimId"] as? String).orEmpty()
+    val ordered = (map["orderedVictimIds"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+    val blocked = (map["blockedVictimIds"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+    val steps = (map["orderedStepIds"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+    return EpidemiaChainEvent(
+        id = id,
+        ownerId = ownerId,
+        ownerName = (map["ownerName"] as? String).orEmpty(),
+        casterId = casterId,
+        casterName = (map["casterName"] as? String).orEmpty(),
+        kind = (map["kind"] as? String).orEmpty(),
+        primaryVictimId = primaryId,
+        orderedVictimIds = ordered,
+        blockedVictimIds = blocked,
+        issuedAtMs = (map["issuedAtMs"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+        orderedStepIds = steps
+    )
 }
 
 data class OnlineActionCommand(
@@ -614,6 +675,7 @@ internal fun procedureToMap(proc: PendingProcedure): Map<String, Any> = buildMap
     put("claimedHasColor", proc.claimedHasColor)
     put("claimedColor", proc.claimedColor?.name)
     put("triggerColorWheelAfter", proc.triggerColorWheelAfter)
+    put("excludedColorOverride", proc.excludedColorOverride?.name)
     put("statusMessage", proc.statusMessage)
     put("revealReady", proc.revealReady)
     put("revealSummary", proc.revealSummary)
@@ -632,6 +694,7 @@ internal fun procedureToMap(proc: PendingProcedure): Map<String, Any> = buildMap
     put("quienDaMasScores", proc.quienDaMasScores)
     put("drawnMentiraCardId", proc.drawnMentiraCardId)
     put("equilibriumMinHand", proc.equilibriumMinHand)
+    put("sacrificedTurns", proc.sacrificedTurns)
 }.filterValues { it != null }.mapValues { it.value!! }
 
 @Suppress("UNCHECKED_CAST")
@@ -667,6 +730,7 @@ internal fun procedureFromMap(map: Map<String, Any?>): PendingProcedure {
         claimedHasColor = map["claimedHasColor"] as? Boolean,
         claimedColor = (map["claimedColor"] as? String)?.let { safeEnumOrNull<CardColor>(it) },
         triggerColorWheelAfter = (map["triggerColorWheelAfter"] as? Boolean) ?: false,
+        excludedColorOverride = (map["excludedColorOverride"] as? String)?.let { safeEnumOrNull<CardColor>(it) },
         statusMessage = (map["statusMessage"] as? String).orEmpty(),
         revealReady = (map["revealReady"] as? Boolean) ?: false,
         revealSummary = (map["revealSummary"] as? String).orEmpty(),
@@ -688,7 +752,8 @@ internal fun procedureFromMap(map: Map<String, Any?>): PendingProcedure {
             if (ks != null && vi != null) ks to vi else null
         }?.toMap().orEmpty(),
         drawnMentiraCardId = map["drawnMentiraCardId"] as? String,
-        equilibriumMinHand = (map["equilibriumMinHand"] as? Number)?.toInt()
+        equilibriumMinHand = (map["equilibriumMinHand"] as? Number)?.toInt(),
+        sacrificedTurns = ((map["sacrificedTurns"] as? Number)?.toInt() ?: 0).coerceIn(0, 3)
     )
 }
 
@@ -726,6 +791,9 @@ internal fun engineStateToMap(state: EnCasaGameState): Map<String, Any> = buildM
     put("lockedCards", state.lockedCards.map { lockedCardToMap(it) })
     put("deckRecycleCount", state.deckRecycleCount)
     put("pendingForcedSkips", state.pendingForcedSkips)
+    put("pendingSkipReasons", state.pendingSkipReasons)
+    put("lastEpidemiaChain", state.lastEpidemiaChain?.let { epidemiaChainToMap(it) })
+    put("pendingColorWheelForActivatorId", state.pendingColorWheelForActivatorId)
 }.filterValues { it != null }.mapValues { it.value!! }
 
 internal fun engineStateFromMap(map: Map<String, Any?>): EnCasaGameState {
@@ -740,6 +808,12 @@ internal fun engineStateFromMap(map: Map<String, Any?>): EnCasaGameState {
         val vi = (v as? Number)?.toInt()
         if (ks != null && vi != null) ks to vi else null
     }?.toMap().orEmpty()
+    val rawSkipReasons = (map["pendingSkipReasons"] as? Map<*, *>)?.entries?.mapNotNull { (k, v) ->
+        val ks = k as? String
+        val vs = v as? String
+        if (ks != null && vs != null) ks to vs else null
+    }?.toMap().orEmpty()
+    val rawEpidemia = (map["lastEpidemiaChain"] as? Map<*, *>)?.let { epidemiaChainFromMap(it) }
     val procMap = map["pendingProcedure"] as? Map<String, Any?>
     return EnCasaGameState(
         matchId = (map["matchId"] as? String).orEmpty(),
@@ -776,6 +850,9 @@ internal fun engineStateFromMap(map: Map<String, Any?>): EnCasaGameState {
         beggarTransferPending = (map["beggarTransferPending"] as? Boolean) ?: false,
         lockedCards = rawLocked.map { lockedCardFromMap(it) },
         deckRecycleCount = (map["deckRecycleCount"] as? Number)?.toInt() ?: 0,
-        pendingForcedSkips = rawSkips
+        pendingForcedSkips = rawSkips,
+        pendingSkipReasons = rawSkipReasons,
+        lastEpidemiaChain = rawEpidemia,
+        pendingColorWheelForActivatorId = map["pendingColorWheelForActivatorId"] as? String
     )
 }

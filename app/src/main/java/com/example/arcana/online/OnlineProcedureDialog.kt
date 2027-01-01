@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.arcana.data.*
+import com.example.arcana.engine.ArcanaGameEngine
 import com.example.arcana.ui.components.ArcanaCardView
 import com.example.arcana.ui.components.ArcanaLockedCardBack
 import com.example.arcana.ui.components.ArcanaSkillEmblem
@@ -43,11 +45,17 @@ import com.example.arcana.ui.components.skillIconFor
 import com.example.arcana.ui.components.skillVisualTheme
 import com.example.ui.theme.*
 
+import com.example.arcana.audio.ArcanaSkillAudio
+import com.example.arcana.ui.components.RouletteShotPresentation
+
 @Composable
 fun OnlineProcedureDialog(
     room: OnlineRoomSnapshot,
     selfUid: String,
     myHand: List<ArcanaCard>,
+    gameSettings: GameSettings = GameSettings.DEFAULT,
+    skillAudio: ArcanaSkillAudio? = null,
+    activeShot: RouletteShotPresentation? = null,
     onSend: (
         OnlineActionType,
         cardIds: List<String>?,
@@ -64,7 +72,7 @@ fun OnlineProcedureDialog(
     val others = room.players.filter { it.id != selfSeat.id }
     val skillId = proc.skillSlotNumber?.let { SkillId.fromSlot(it) }
     val theme = skillVisualTheme(skillId)
-    val meta = proc.skillSlotNumber?.let { SkillLibrary.bySlot(it) }
+    val meta = proc.skillSlotNumber?.let { SkillLibrary.bySlot(it, gameSettings.skillOverrides) }
 
     // Shared 6-phase cinematic Ruleta Rusa presentation (server/host stays 100% authoritative!)
     if (proc.type == PendingProcedureType.RULETA_RUSA) {
@@ -91,7 +99,10 @@ fun OnlineProcedureDialog(
                 phase = GamePhase.PROCEDURE_PAUSED
             )
         }
-        val readOnlyProc = remember(proc) {
+        val resolvedShooterId = proc.currentResponderId?.takeIf { it.isNotBlank() }
+            ?: proc.rouletteParticipantIds.firstOrNull { it != proc.activatorPlayerId }
+            ?: room.players.firstOrNull { it.id != proc.activatorPlayerId }?.id
+        val readOnlyProc = remember(proc, resolvedShooterId) {
             PendingProcedure(
                 id = proc.id,
                 type = proc.type,
@@ -99,7 +110,7 @@ fun OnlineProcedureDialog(
                 skillSlotNumber = proc.skillSlotNumber,
                 skillName = proc.skillName,
                 step = proc.step,
-                currentResponderId = proc.currentResponderId,
+                currentResponderId = resolvedShooterId,
                 statusMessage = proc.statusMessage,
                 revealReady = proc.revealReady,
                 revealSummary = proc.revealSummary,
@@ -107,17 +118,17 @@ fun OnlineProcedureDialog(
                 currentChamber = proc.currentChamber,
                 bulletChamber = -1, // NEVER sent or exposed to clients!
                 rouletteParticipantIds = proc.rouletteParticipantIds,
-                rouletteShooterId = proc.currentResponderId
+                rouletteShooterId = resolvedShooterId
             )
         }
         val canConfigure = proc.step == 0 && !proc.revealReady && selfSeat.id == proc.activatorPlayerId
-        val canFire = proc.step == 1 && !proc.revealReady && selfSeat.id == proc.currentResponderId
+        val canFire = proc.step == 1 && !proc.revealReady && selfSeat.id == resolvedShooterId
         RuletaRusaCinematicOverlay(
             game = readOnlyGame,
             proc = readOnlyProc,
-            settings = GameSettings.DEFAULT.copy(paceMode = GamePaceMode.NORMAL),
-            skillAudio = null,
-            activeShot = null,
+            settings = gameSettings,
+            skillAudio = skillAudio,
+            activeShot = activeShot,
             canHumanConfigure = canConfigure,
             canHumanFire = canFire,
             onConfigureRoulette = { _, starter ->
@@ -238,7 +249,7 @@ fun OnlineProcedureDialog(
                             SkillPlainGuideBlock(
                                 skill = meta,
                                 compact = true,
-                                includeName = true,
+                                includeName = false,
                                 modifier = Modifier.padding(12.dp)
                             )
                         }
@@ -283,7 +294,8 @@ fun OnlineProcedureDialog(
                                 com.example.arcana.ui.components.UltimaMentiraRevealCard(
                                     revealedCard = proc.revealedMentiraCard,
                                     requestedColor = proc.publicSelectedColor,
-                                    declaredColor = proc.claimedColor
+                                    declaredColor = proc.claimedColor,
+                                    claimedHasRequested = proc.claimedHasColor
                                 )
                             }
                             Text(
@@ -294,16 +306,41 @@ fun OnlineProcedureDialog(
                             )
                         }
                     }
+                    val hasQdmChart = proc.type == PendingProcedureType.QUIEN_DA_MAS && proc.quienDaMasScores.isNotEmpty()
+                    var qdmMinElapsed by remember(proc.id) { mutableStateOf(!hasQdmChart) }
+                    if (hasQdmChart) {
+                        val chartPlayers = remember(room.players) {
+                            room.players.map { seat ->
+                                Player(
+                                    id = seat.id,
+                                    name = seat.name,
+                                    type = if (seat.isBot) PlayerType.BOT else PlayerType.HUMAN,
+                                    characterId = seat.characterId
+                                )
+                            }
+                        }
+                        com.example.arcana.ui.components.QuienDaMasResultsChart(
+                            procId = proc.id,
+                            players = chartPlayers,
+                            scores = proc.quienDaMasScores,
+                            penalizedPlayerIds = proc.penalizedPlayerIds,
+                            tiedPlayerIds = proc.tiedPlayerIds,
+                            potCount = proc.quienDaMasPotCount,
+                            activatorPlayerId = proc.activatorPlayerId,
+                            onMinDurationElapsed = { qdmMinElapsed = it }
+                        )
+                    }
                     if (isMyTurn) {
                         Button(
                             onClick = { onSend(OnlineActionType.ACK_PROCEDURE_REVEAL, null, null, null, null, null, null) },
+                            enabled = qdmMinElapsed,
                             colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = ObsidianNight),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("online_proc_ack_button")
                         ) {
-                            Text("CONTINUAR", fontWeight = FontWeight.Bold)
+                            Text(if (qdmMinElapsed) "CONTINUAR" else "REVELANDO…", fontWeight = FontWeight.Bold)
                         }
                     } else {
-                        Text("Esperando…", color = MutedAsh, fontSize = 12.sp)
+                        Text(if (qdmMinElapsed) "Esperando…" else "Mostrando resultados…", color = MutedAsh, fontSize = 12.sp)
                     }
                 } else if (!isMyTurn) {
                     Text(
@@ -320,7 +357,7 @@ fun OnlineProcedureDialog(
                 } else {
                     when (proc.type) {
                         PendingProcedureType.CHOOSE_COLOR_WHEEL -> BlackCardColorWheel(
-                            disabledColor = room.activeColor,
+                            disabledColor = proc.excludedColorOverride ?: room.activeColor,
                             onSelectColor = { c ->
                                 onSend(OnlineActionType.RESOLVE_COLOR_WHEEL, null, null, null, c, null, null)
                             }
@@ -438,13 +475,36 @@ fun OnlineProcedureDialog(
                                     onSend(OnlineActionType.SET_ROULETTE_STARTER, null, id, null, null, null, null)
                                 }
                             } else {
-                                Text("Cámara ${proc.currentChamber + 1} / 8", color = ArcaneCrimson, fontWeight = FontWeight.Bold)
-                                Button(
-                                    onClick = { onSend(OnlineActionType.FIRE_ROULETTE, null, selfSeat.id, null, null, null, null) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                                ) {
-                                    Text("DISPARAR TAMBOR", fontWeight = FontWeight.Bold)
+                                val shooter = room.players.find { it.id == proc.currentResponderId } ?: selfSeat
+                                Text("Cámara ${proc.currentChamber.coerceIn(0, ArcanaGameEngine.DEFAULT_ROULETTE_CHAMBERS - 1) + 1} / ${ArcanaGameEngine.DEFAULT_ROULETTE_CHAMBERS}", color = ArcaneCrimson, fontWeight = FontWeight.Bold)
+                                if (shooter.isBot || selfSeat.isBot || shooter.id != selfSeat.id) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFF3A0F18),
+                                        border = BorderStroke(1.3.dp, ArcaneCrimson),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (shooter.isBot) {
+                                                "¡ATENCIÓN! ${shooter.name} (BOT) va a disparar automáticamente…"
+                                            } else {
+                                                "Turno de ${shooter.name} para apretar el gatillo…"
+                                            },
+                                            color = Color(0xFFFFC4CE),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onSend(OnlineActionType.FIRE_ROULETTE, null, selfSeat.id, null, null, null, null) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ArcaneCrimson),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
+                                        Text("DISPARAR TAMBOR", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -541,7 +601,7 @@ fun OnlineProcedureDialog(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            TavernMiniAvatar(relSeatIndex = relIdx, size = 42.dp)
+                                            TavernMiniAvatar(relSeatIndex = relIdx, size = 42.dp, characterId = p.characterId)
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(p.name, color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                                 Text("${seatTheme.label} · ${p.handCount} cartas", color = seatTheme.rim.copy(alpha = 0.85f), fontSize = 11.sp)
@@ -574,7 +634,7 @@ fun OnlineProcedureDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    TavernMiniAvatar(relSeatIndex = relIdx, size = 38.dp, highlighted = true)
+                                    TavernMiniAvatar(relSeatIndex = relIdx, size = 38.dp, highlighted = true, characterId = selectedTarget.characterId)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(selectedTarget.name, color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                         Text(
@@ -648,6 +708,7 @@ fun OnlineProcedureDialog(
                                 step = proc.step,
                                 requestedColor = proc.publicSelectedColor,
                                 declaredColor = proc.claimedColor,
+                                claimedHasRequested = proc.claimedHasColor,
                                 targetName = targetSeat?.name ?: "Participante",
                                 activatorName = activatorSeat?.name ?: "Retador",
                                 otherPlayers = others.map { it.id to it.name },
@@ -662,6 +723,9 @@ fun OnlineProcedureDialog(
                                 },
                                 onDeclareColor = { c ->
                                     onSend(OnlineActionType.SUBMIT_MENTIRA_DECLARE_COLOR, null, null, null, c, null, null)
+                                },
+                                onDeclareClaim = { hasRequested ->
+                                    onSend(OnlineActionType.SUBMIT_MENTIRA_CLAIM, null, null, null, null, null, hasRequested)
                                 },
                                 onDecision = { accepts ->
                                     onSend(OnlineActionType.RESOLVE_MENTIRA, null, null, null, null, null, accepts)
@@ -840,6 +904,62 @@ fun OnlineProcedureDialog(
                                 modifier = Modifier.fillMaxWidth().height(48.dp)
                             ) { Text("OK", fontWeight = FontWeight.Bold) }
                         }
+                        PendingProcedureType.SACRIFICIO -> {
+                            Text(
+                                text = "Elige cuántos de tus próximos turnos deseas sacrificar (no son cartas):",
+                                color = AntiqueGoldBright,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "No cuenta el turno actual · Domo no bloquea tu propio coste · Rivales con Domo bloquean individualmente.",
+                                color = MutedAsh,
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            listOf(1, 2, 3).forEach { turns ->
+                                val cards = turns * 2
+                                val title = if (turns == 1) "Sacrificar 1 próximo turno" else "Sacrificar $turns próximos turnos"
+                                Surface(
+                                    onClick = { onSend(OnlineActionType.RESOLVE_SACRIFICIO, listOf(turns.toString()), null, null, null, null, null) },
+                                    color = Color(0xFF3A0F18),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.5.dp, Color(0xFFFF5E73)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp)
+                                        .testTag("online_sacrificio_turns_$turns")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(title, color = ParchmentText, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                            Text("Cada rival debe robar $cards cartas", color = Color(0xFFFFB5C0), fontSize = 11.sp)
+                                        }
+                                        Surface(
+                                            color = Color(0xFFD6324B),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text(
+                                                text = "+$cards c/u",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 12.5.sp,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -876,7 +996,7 @@ private fun PlayerPickerList(seats: List<OnlineSeat>, onPick: (String) -> Unit) 
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    TavernMiniAvatar(relSeatIndex = seatIdx, size = 44.dp)
+                    TavernMiniAvatar(relSeatIndex = seatIdx, size = 44.dp, characterId = seat.characterId)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = seat.name,

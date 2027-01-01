@@ -40,7 +40,7 @@ class ArcanaEngineTest {
         assertEquals(CardColor.ROJO, deck.first { it.skillSlotNumber == 6 }.color)
         val colorProhibido = deck.first { it.skillSlotNumber == 8 }
         assertEquals(CardColor.NEGRO, colorProhibido.color)
-        assertFalse(colorProhibido.hasColorChange)
+        assertTrue(colorProhibido.hasColorChange)
         assertTrue(colorProhibido.showsPlusTwoSymbol)
         assertEquals(CardColor.AMARILLO, deck.first { it.skillSlotNumber == 10 }.color)
         assertEquals(CardColor.AZUL, deck.first { it.skillSlotNumber == 12 }.color)
@@ -70,29 +70,29 @@ class ArcanaEngineTest {
     }
 
     @Test
-    fun skillLibraryHas23OfficialAnd9ReservedSlots() {
+    fun skillLibraryHas24OfficialAnd8ReservedSlots() {
         val slots = SkillLibrary.officialSlots()
         assertEquals(32, slots.size)
-        assertEquals(23, SkillLibrary.IMPLEMENTED_COUNT)
-        assertEquals(9, SkillLibrary.RESERVED_COUNT)
-        assertEquals(23, slots.count { !it.isReserved && it.skillId != null })
-        assertEquals(9, slots.count { it.isReserved && it.skillId == null })
+        assertEquals(24, SkillLibrary.IMPLEMENTED_COUNT)
+        assertEquals(8, SkillLibrary.RESERVED_COUNT)
+        assertEquals(24, slots.count { !it.isReserved && it.skillId != null })
+        assertEquals(8, slots.count { it.isReserved && it.skillId == null })
     }
 
     @Test
     fun randomizationBlocksWhenFewerThan16Enabled() {
         val tooFew = SkillLibrary.officialSlots().map {
-            if (it.slotNumber in 16..23) it.copy(enabled = false) else it
+            if (it.slotNumber in 16..24) it.copy(enabled = false) else it
         }
         assertFalse(SkillSelectorEngine.canRandomize(tooFew))
     }
 
     @Test
     fun manualSelectionAutoIncludesWhenRemainingMatchesNeeded() {
-        val pool = SkillLibrary.officialSlots().filter { !it.isReserved } // 23 enabled
+        val pool = SkillLibrary.officialSlots().filter { !it.isReserved } // 24 enabled
         var st = SkillSelectorEngine.startManualSelection(pool)
-        // Reject 7 skills -> 16 remain and 16 slots needed -> auto-include all 16!
-        repeat(7) {
+        // Reject 8 skills -> 16 remain and 16 slots needed -> auto-include all 16!
+        repeat(8) {
             st = SkillSelectorEngine.decide(st, accept = false)
         }
         assertTrue(st.isComplete)
@@ -462,7 +462,7 @@ class ArcanaEngineTest {
     }
 
     @Test
-    fun allBotsResolveAll23SkillsWithoutDeadlocking() {
+    fun allBotsResolveAll24SkillsWithoutDeadlocking() {
         val botPlayers = (1..4).map { i ->
             Player(
                 id = "b$i",
@@ -480,7 +480,7 @@ class ArcanaEngineTest {
             manualEndTurnMode = false
         ).copy(phase = GamePhase.PLAYING)
 
-        assertEquals(23, SkillId.entries.size)
+        assertEquals(24, SkillId.entries.size)
         SkillId.entries.forEach { skillId ->
             var state = ArcanaGameEngine.initiateSkillProcedure(base, "b1", skillId, Random(skillId.ordinal + 10))
             var steps = 0
@@ -662,7 +662,7 @@ class ArcanaEngineTest {
         // 4 players: activator p1 strictly excluded even if passed explicitly
         var state = ArcanaGameEngine.startNewGame(samplePlayers(4), default16Skills, 0, TurnDirection.CLOCKWISE, random = Random(21))
         state = ArcanaGameEngine.initiateSkillProcedure(state, "p1", SkillId.RULETA_RUSA, Random(21))
-        state = state.copy(pendingProcedure = state.pendingProcedure?.copy(bulletChamber = 7, currentChamber = 0))
+        state = state.copy(pendingProcedure = state.pendingProcedure?.copy(bulletChamber = 5, currentChamber = 0))
         state = ArcanaGameEngine.configureRoulette(state, listOf("p1", "p2", "p3", "p4"), "p3")
         val participants = state.pendingProcedure?.rouletteParticipantIds.orEmpty()
         assertFalse("Activador jamás debe participar en Ruleta Rusa", "p1" in participants)
@@ -810,7 +810,7 @@ class ArcanaEngineTest {
         assertEquals(GamePhase.FINISHED, winBySpecial.phase)
         assertEquals("p1", winBySpecial.winnerId)
 
-        // Beggar transfer emptying donor's hand declares donor winner immediately
+        // Beggar transfer can NEVER reduce a 1-card donor to 0 cards (donor stays at 1, no false victory)
         val s2 = EnCasaGameState(
             phase = GamePhase.PLAYING,
             players = listOf(
@@ -821,9 +821,10 @@ class ArcanaEngineTest {
             activeColor = CardColor.ROJO,
             currentPlayerIndex = 0
         )
-        val winByDonor = ArcanaGameEngine.beggarReceiveCard(s2, "don", "g1")
-        assertEquals(GamePhase.FINISHED, winByDonor.phase)
-        assertEquals("don", winByDonor.winnerId)
+        val rejectedLastCard = ArcanaGameEngine.beggarReceiveCard(s2, "don", "g1")
+        assertEquals(GamePhase.PLAYING, rejectedLastCard.phase)
+        assertEquals(1, rejectedLastCard.players.first { it.id == "don" }.hand.size)
+        assertEquals(1, rejectedLastCard.players.first { it.id == "beg" }.hand.size)
     }
 
     @Test
@@ -1654,22 +1655,22 @@ class ArcanaEngineTest {
                 )
             )
 
-            // All rivals have 1 card -> deck draw allowed AND donors still eligible
+            // All rivals have 1 card -> deck draw allowed and NO 1-card donor can be stolen down to 0
             assertTrue("Con $playerCount jugadores todos a 1 carta debe permitir robar del mazo", ArcanaGameEngine.canBeggarDrawFromDeck(state, "p1"))
-            assertEquals(playerCount - 1, ArcanaGameEngine.beggarEligibleDonors(state, "p1").size)
+            assertEquals(0, ArcanaGameEngine.beggarEligibleDonors(state, "p1").size)
 
-            // Draw repeatedly -> hand MUST NEVER exceed 4 cards!
+            // Draw repeatedly -> drawsThisTurn MUST NEVER exceed 4 (hand starts at 1 -> ends at 5)
             repeat(6) {
                 state = ArcanaGameEngine.beggarDrawFromDeck(state, 1)
             }
-            val p1Size = state.players.first { it.id == "p1" }.hand.size
-            assertEquals("Límite estricto de 4 cartas con $playerCount jugadores", 4, p1Size)
-            assertFalse("No debe permitir robar más con 4 cartas", ArcanaGameEngine.canBeggarDrawFromDeck(state, "p1"))
+            assertEquals("Límite estricto de 4 robos por turno con $playerCount jugadores", 4, state.drawsThisTurn)
+            assertEquals("Mano inicial (1) + 4 robos = 5 cartas", 5, state.players.first { it.id == "p1" }.hand.size)
+            assertFalse("No debe permitir robar más tras 4 robos", ArcanaGameEngine.canBeggarDrawFromDeck(state, "p1"))
 
-            // Attempting donor transfer while already at 4 cards must be rejected (no overflow)
+            // Attempting donor transfer while already at 4 draws (or donor at 1 card) must be rejected
             val donor = state.players[1]
             val afterOverflowAttempt = ArcanaGameEngine.beggarReceiveCard(state, donor.id, donor.hand.first().id)
-            assertEquals(4, afterOverflowAttempt.players.first { it.id == "p1" }.hand.size)
+            assertEquals(5, afterOverflowAttempt.players.first { it.id == "p1" }.hand.size)
             assertEquals(1, afterOverflowAttempt.players.first { it.id == donor.id }.hand.size)
         }
     }
@@ -2187,9 +2188,14 @@ class ArcanaEngineTest {
         assertEquals(CardColor.AMARILLO, mappedForSeat2.colorParam)
         assertEquals("p3", mappedForSeat2.targetId)
 
+        val returnedCards = listOf(
+            ArcanaCard("ret1", CardKind.NUMERIC, CardColor.ROJO, 1),
+            ArcanaCard("ret2", CardKind.NUMERIC, CardColor.AZUL, 2)
+        )
         val beforeDivide = EnCasaGameState(
             phase = GamePhase.PROCEDURE_PAUSED,
             players = players,
+            drawPile = emptyList(),
             activeColor = CardColor.ROJO,
             pendingProcedure = PendingProcedure(
                 id = "div1",
@@ -2199,10 +2205,15 @@ class ArcanaEngineTest {
                 skillName = "Divide y Vencerás"
             )
         )
-        val afterDivide = beforeDivide.copy(pendingProcedure = null, phase = GamePhase.PLAYING)
+        val afterDivide = beforeDivide.copy(
+            drawPile = returnedCards,
+            pendingProcedure = null,
+            phase = GamePhase.PLAYING
+        )
         val divideEv = SkillPresentationBuilder.buildSharedEvent(beforeDivide, afterDivide, eventId = 4L)
-        assertNotNull(divideEv)
+        assertNotNull("Divide y Vencerás debe emitir el evento compartido de Arena de Polvo", divideEv)
         assertEquals(SkillId.DIVIDE_Y_VENCERAS, divideEv!!.skillId)
+        assertEquals(2, divideEv.amount)
         assertEquals("p2", divideEv.activatorId)
     }
 
